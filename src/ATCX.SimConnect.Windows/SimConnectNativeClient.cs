@@ -49,6 +49,8 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     private readonly Dictionary<uint, SimConnectTrafficSnapshot> trafficSnapshot = new();
     private DateTimeOffset nextTrafficRequestUtc = DateTimeOffset.MinValue;
     private Task? worker;
+    private readonly TaskCompletionSource connectionStarted =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
     private volatile bool connected;
     private volatile string state = "Disconnected";
 
@@ -73,11 +75,16 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             Environment.SetEnvironmentVariable("ATCX_SIMCONNECT_DLL", dllPath);
     }
 
+    /// <summary>
+    /// Starts the background dispatch loop and completes when the required telemetry
+    /// request has been registered, or faults/cancels if connection startup fails.
+    /// The dispatch loop continues until disposal or simulator shutdown.
+    /// </summary>
     public Task StartAsync(CancellationToken cancellationToken = default)
     {
         if (worker is not null) throw new InvalidOperationException("SimConnect client has already been started.");
         worker = Task.Run(() => RunAsync(cancellationToken), CancellationToken.None);
-        return Task.CompletedTask;
+        return connectionStarted.Task.WaitAsync(cancellationToken);
     }
 
     private async Task RunAsync(CancellationToken externalToken)
@@ -98,6 +105,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             if (traffic) TryOptional(() => RequestTrafficSnapshot(handle), "AI");
             nextTrafficRequestUtc = DateTimeOffset.UtcNow.AddMilliseconds(TrafficRefreshMilliseconds);
             SetState($"Connected; telemetry requested, COM request={com}, AI request={traffic}");
+            connectionStarted.TrySetResult();
 
             while (!linked.IsCancellationRequested)
             {
@@ -114,20 +122,25 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         }
         catch (OperationCanceledException) when (linked.IsCancellationRequested)
         {
+            connectionStarted.TrySetCanceled(linked.Token);
             SetState("Disconnecting");
         }
         catch (DllNotFoundException ex)
         {
+            connectionStarted.TrySetException(ex);
             SetState("SimConnect native DLL not found: " + ex.Message);
             throw;
         }
         catch (Exception ex)
         {
+            connectionStarted.TrySetException(ex);
             SetState("Connection error: " + ex.Message);
             throw;
         }
         finally
         {
+            if (!connectionStarted.Task.IsCompleted)
+                connectionStarted.TrySetException(new InvalidOperationException("SimConnect stopped before startup completed."));
             connected = false;
             if (handle != IntPtr.Zero)
             {
