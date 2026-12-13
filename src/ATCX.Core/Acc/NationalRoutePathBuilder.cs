@@ -54,7 +54,7 @@ public sealed class NationalRoutePathBuilder
             "Synthetic great-circle sampled training paths; not official airway centerlines or navigational fixes.");
     }
 
-    internal static GeoPoint InterpolateGreatCircle(GeoPoint from, GeoPoint to, double fraction)
+    public static GeoPoint InterpolateGreatCircle(GeoPoint from, GeoPoint to, double fraction)
     {
         if (!double.IsFinite(fraction) || fraction < 0 || fraction > 1)
             throw new ArgumentOutOfRangeException(nameof(fraction));
