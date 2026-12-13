@@ -14,7 +14,8 @@ public sealed record AccAircraftTrack(
     string Callsign, GeoPoint Position, double AltitudeFeet,
     double GroundSpeedKnots, double TrackDegrees,
     string? AssignedRoute = null, string? CurrentSectorId = null,
-    double VerticalSpeedFpm = 0);
+    double VerticalSpeedFpm = 0,
+    double TurnRateDegreesPerMinute = 0);
 public sealed record SectorAssignment(string Callsign, string? SectorId, string Status);
 public sealed record ConflictAlert(
     string CallsignA, string CallsignB, double HorizontalNm,
