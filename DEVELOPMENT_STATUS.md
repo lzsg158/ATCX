@@ -207,3 +207,13 @@
 - 尚未完成 Windows x64 + MSFS 2024 实机验证；SimConnect 原生 ABI、字符串布局和目标枚举结果仍须在运行环境验收。在线多人玩家交通需单独设计与验证。
 
 - 最终修正后的 CI run 49100397034：88/88 tests passed，0 warnings、0 errors；覆盖 Core 层 AI 轨迹映射和雷达投影逻辑。CI 不运行 MSFS 原生 SimConnect，因此仍不能替代实机测试。
+
+
+## ACC 扇区识别与冲突提示第一阶段（2026-12-13）
+- 新增 `AccRadarAutomationMonitor`：把雷达目标转换为 ACC 轨迹，调用现有 `AccAutomationEngine` 执行模拟扇区归属、首次分配/跨扇区移交建议和水平/垂直近距提示；按 TrackId 记忆扇区状态，目标消失后清理状态。
+- 雷达增加 ACC 自动化状态面板，显示已分配扇区数量、移交建议数、冲突 caution/warning 数；目标标签可附带模拟扇区 ID；冲突目标间绘制黄色/红色连线和距离/高度差。
+- 增加 `MainWindow.ConfigureRadarAirspace(NationalAirportDataset)`，可把已导入的 CN/HK/MO/TW 机场坐标转换为全国模拟网格扇区并配置雷达。当前启动流程尚未自动加载/注入 NationalAirportDataset，因此未导入数据前雷达会显示“尚未加载模拟扇区数据”。
+- 新增 `AccRadarAutomationMonitorTests`，覆盖扇区归属、首次分配和跨区移交、冲突提示、目标消失后状态清理。
+- CI run 49101244088：92/92 tests passed，0 warnings、0 errors。随后只调整雷达 UI 文案，最终提交的 CI 仍需确认。
+- 扇区网格与频率均为模拟训练数据，不是真实 FIR/CTA/ACC 扇区或运行频率；冲突告警使用当前水平距离/垂直距离阈值，不是预测冲突，也不是经认证的航空间隔标准。
+- 下一步：接入已导入机场数据的实际启动流程，并实现 CPA/TCPA 预测冲突告警与扇区移交状态展示；之后进行 MSFS 2024 实机验收。
