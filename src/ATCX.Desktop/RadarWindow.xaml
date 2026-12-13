@@ -1,8 +1,8 @@
 <Window x:Class="ATCX.Desktop.RadarWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="ATCX | ACC Radar" Width="1100" Height="760"
-        MinWidth="760" MinHeight="560" Background="#08111F" Foreground="#E5EDF7"
+        Title="ATCX | ACC Radar" Width="1180" Height="800"
+        MinWidth="820" MinHeight="600" Background="#08111F" Foreground="#E5EDF7"
         FontFamily="Segoe UI">
     <Grid Margin="18">
         <Grid.RowDefinitions>
@@ -22,26 +22,33 @@
                 <Canvas x:Name="RadarCanvas" SizeChanged="RadarCanvasSizeChanged"/>
                 <Border HorizontalAlignment="Left" VerticalAlignment="Top" Background="#C0112030" CornerRadius="6" Padding="10" Margin="12">
                     <StackPanel>
-                        <TextBlock Text="TRAFFIC FILTER" Foreground="#67E8F9" FontSize="10"/>
-                        <TextBlock Text="OWN AIRCRAFT" Foreground="#E5EDF7" FontSize="11" Margin="0,4,0,0"/>
-                        <TextBlock Text="AI / MULTIPLAYER: NOT CONNECTED" Foreground="#FBBF24" FontSize="10" Margin="0,3,0,0"/>
+                        <TextBlock Text="TRAFFIC" Foreground="#67E8F9" FontSize="10"/>
+                        <TextBlock x:Name="TrafficCountText" Text="0 TARGETS" Foreground="#E5EDF7" FontSize="11" Margin="0,4,0,0"/>
+                        <TextBlock Text="OWN AIRCRAFT ONLY · AI / MULTIPLAYER NOT CONNECTED" Foreground="#FBBF24" FontSize="9" Margin="0,3,0,0"/>
                     </StackPanel>
                 </Border>
                 <Border HorizontalAlignment="Right" VerticalAlignment="Top" Background="#C0112030" CornerRadius="6" Padding="10" Margin="12">
                     <StackPanel>
-                        <TextBlock Text="DISPLAY" Foreground="#67E8F9" FontSize="10"/>
-                        <TextBlock Text="SIMULATED TRAINING RADAR" FontSize="10" Margin="0,4,0,0"/>
-                        <TextBlock Text="NOT FOR REAL-WORLD ATC" Foreground="#FBBF24" FontSize="10"/>
+                        <TextBlock Text="SCOPE" Foreground="#67E8F9" FontSize="10"/>
+                        <TextBlock Text="80 NM RANGE · NORTH UP" FontSize="10" Margin="0,4,0,0"/>
+                        <TextBlock Text="SIMULATED TRAINING RADAR" Foreground="#FBBF24" FontSize="10"/>
                     </StackPanel>
                 </Border>
             </Grid>
         </Border>
-        <UniformGrid Grid.Row="2" Columns="5" Margin="0,12,0,0">
-            <StackPanel><TextBlock Text="CALLSIGN" Foreground="#91A5BD" FontSize="10"/><TextBlock x:Name="CallsignText" Text="—" FontSize="16"/></StackPanel>
-            <StackPanel><TextBlock Text="ALTITUDE" Foreground="#91A5BD" FontSize="10"/><TextBlock x:Name="AltitudeText" Text="—" FontSize="16"/></StackPanel>
-            <StackPanel><TextBlock Text="SPEED" Foreground="#91A5BD" FontSize="10"/><TextBlock x:Name="SpeedText" Text="—" FontSize="16"/></StackPanel>
-            <StackPanel><TextBlock Text="HEADING" Foreground="#91A5BD" FontSize="10"/><TextBlock x:Name="HeadingText" Text="—" FontSize="16"/></StackPanel>
-            <StackPanel><TextBlock Text="POSITION" Foreground="#91A5BD" FontSize="10"/><TextBlock x:Name="PositionText" Text="—" FontSize="12"/></StackPanel>
-        </UniformGrid>
+        <Border Grid.Row="2" Background="#101E30" CornerRadius="8" Padding="12" Margin="0,12,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.1*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/><ColumnDefinition Width="1.3*"/><ColumnDefinition Width="1.2*"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel><TextBlock Text="CALLSIGN" Foreground="#91A5BD" FontSize="10"/><TextBlock x:Name="CallsignText" Text="—" FontSize="16"/></StackPanel>
+                <StackPanel Grid.Column="1"><TextBlock Text="ALTITUDE" Foreground="#91A5BD" FontSize="10"/><TextBlock x:Name="AltitudeText" Text="—" FontSize="16"/></StackPanel>
+                <StackPanel Grid.Column="2"><TextBlock Text="IAS" Foreground="#91A5BD" FontSize="10"/><TextBlock x:Name="SpeedText" Text="—" FontSize="16"/></StackPanel>
+                <StackPanel Grid.Column="3"><TextBlock Text="HEADING" Foreground="#91A5BD" FontSize="10"/><TextBlock x:Name="HeadingText" Text="—" FontSize="16"/></StackPanel>
+                <StackPanel Grid.Column="4"><TextBlock Text="POSITION" Foreground="#91A5BD" FontSize="10"/><TextBlock x:Name="PositionText" Text="—" FontSize="12"/></StackPanel>
+                <StackPanel Grid.Column="5"><TextBlock Text="ROUTE STATUS" Foreground="#91A5BD" FontSize="10"/><TextBlock x:Name="RouteStatusText" Text="未分配航路" FontSize="12"/></StackPanel>
+            </Grid>
+        </Border>
     </Grid>
 </Window>
