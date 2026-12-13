@@ -1,0 +1,53 @@
+name: Windows installer build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "main" ]
+    paths:
+      - "src/**"
+      - "installer/**"
+      - ".github/workflows/windows-installer.yml"
+      - "ATCX.sln"
+
+permissions:
+  contents: read
+
+jobs:
+  build-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore
+        run: dotnet restore ATCX.sln
+
+      - name: Build and test
+        run: |
+          dotnet build ATCX.sln --configuration Release --no-restore
+          dotnet test ATCX.sln --configuration Release --no-build --verbosity normal
+
+      - name: Publish self-contained Windows x64 app
+        run: dotnet publish src/ATCX.Desktop/ATCX.Desktop.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=false -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false --output publish
+
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build unified per-user installer
+        shell: cmd
+        run: |
+          iscc installer\ATCX.iss
+          if not exist artifacts\ATCX-Setup.exe exit /b 1
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ATCX-Windows-Installer
+          path: artifacts/ATCX-Setup.exe
+          if-no-files-found: error
+          retention-days: 30
