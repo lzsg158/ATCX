@@ -33,3 +33,9 @@
 7. 受限网络/安全软件环境的错误提示。
 
 此版本只实现统一 per-user 安装流程与 CI 打包。没有声称已完成上述全部验收。
+
+## 首次成功构建（2026-12-13）
+- Windows installer workflow run: https://github.com/lzsg158/ATCX/actions/runs/49088549627
+- Artifact: `ATCX-Windows-Installer`，大小约 50.8 MB，保留至 2027-01-12。
+- Windows x64 self-contained publish 成功；Inno Setup 编译成功；artifact 上传成功。
+- 该 artifact 是 CI 测试安装包，不是签名正式发行版。尚未在真实 Windows 电脑/网吧环境安装验收。
