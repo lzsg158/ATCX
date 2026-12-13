@@ -9,7 +9,7 @@ public class AccRadarTrackTests
     public void MapsValidSimulatedTelemetryToOwnAircraftRadarTrack()
     {
         var received = DateTimeOffset.UtcNow;
-        var track = SimConnectAccTrackAdapter.FromOwnAircraft(31.2, 121.4, 28000, 430, 92, received);
+        var track = SimConnectAccTrackAdapter.FromOwnAircraft(31.2, 121.4, 28000, 430, 92, received, verticalSpeedFpm: 1200);
 
         Assert.Equal("MSFS-USER-AIRCRAFT", track.TrackId);
         Assert.Equal("OWN", track.Callsign);
@@ -39,7 +39,7 @@ public class AccRadarTrackTests
     {
         var received = DateTimeOffset.UtcNow;
         var track = SimConnectAccTrackAdapter.FromAiAircraft(
-            "MSFS-AI-42", "CCA123", 31.2, 121.4, 28000, 440, 92, received);
+            "MSFS-AI-42", "CCA123", 31.2, 121.4, 28000, 440, 92, received, 800);
 
         Assert.Equal("MSFS-AI-42", track.TrackId);
         Assert.Equal("CCA123", track.Callsign);
@@ -47,6 +47,7 @@ public class AccRadarTrackTests
         Assert.Equal(440, track.GroundSpeedKnots);
         Assert.Equal(0, track.IndicatedAirspeedKnots);
         Assert.Equal(received, track.UpdatedAtUtc);
+        Assert.Equal(800, track.VerticalSpeedFpm);
     }
 
     [Fact]
