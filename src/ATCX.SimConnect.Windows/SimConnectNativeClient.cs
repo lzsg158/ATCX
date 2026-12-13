@@ -24,11 +24,18 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     public event EventHandler<string>? StatusChanged;
     public event EventHandler<SimConnectMessageHeader>? MessageReceived;
 
+    private static readonly string? configuredDllPath = Environment.GetEnvironmentVariable("ATCX_SIMCONNECT_DLL");
+
+    static SimConnectNativeClient()
+    {
+        NativeLibrary.SetDllImportResolver(typeof(SimConnectNativeClient).Assembly, ResolveNativeLibrary);
+    }
+
     public SimConnectNativeClient(string clientName = "ATCX", string? dllPath = null)
     {
         this.clientName = string.IsNullOrWhiteSpace(clientName) ? "ATCX" : clientName;
-        this.dllPath = dllPath ?? Environment.GetEnvironmentVariable("ATCX_SIMCONNECT_DLL");
-        NativeLibrary.SetDllImportResolver(typeof(SimConnectNativeClient).Assembly, ResolveNativeLibrary);
+        if (!string.IsNullOrWhiteSpace(dllPath))
+            Environment.SetEnvironmentVariable("ATCX_SIMCONNECT_DLL", dllPath);
     }
 
     public Task StartAsync(CancellationToken cancellationToken = default)
@@ -99,7 +106,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         StatusChanged?.Invoke(this, value);
     }
 
-    private IntPtr ResolveNativeLibrary(string libraryName, System.Reflection.Assembly assembly,
+    private static IntPtr ResolveNativeLibrary(string libraryName, System.Reflection.Assembly assembly,
         DllImportSearchPath? searchPath)
     {
         if (!libraryName.Equals("SimConnect.dll", StringComparison.OrdinalIgnoreCase) &&
@@ -108,7 +115,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
 
         var candidates = new[]
         {
-            dllPath,
+            Environment.GetEnvironmentVariable("ATCX_SIMCONNECT_DLL") ?? configuredDllPath,
             Path.Combine(AppContext.BaseDirectory, "SimConnect.dll"),
             Path.Combine(AppContext.BaseDirectory, "vendor", "SimConnect.dll")
         };
