@@ -20,6 +20,7 @@ public class AccRadarTrackTests
         Assert.Equal(430, track.IndicatedAirspeedKnots);
         Assert.Equal(92, track.TrackDegrees);
         Assert.Equal(received, track.UpdatedAtUtc);
+        Assert.Equal(1200, track.VerticalSpeedFpm);
     }
 
     [Theory]
