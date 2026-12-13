@@ -24,7 +24,7 @@ public partial class RadarWindow : Window
         ConnectionStatus.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
         CallsignText.Text = track.Callsign;
         AltitudeText.Text = $"{track.AltitudeFeet:N0} ft";
-        SpeedText.Text = $"{track.GroundSpeedKnots:N0} kt";
+        SpeedText.Text = $"{track.IndicatedAirspeedKnots:N0} kt";
         HeadingText.Text = $"{track.TrackDegrees:000}°";
         PositionText.Text = $"{track.Position.Latitude:F3}, {track.Position.Longitude:F3}";
         TrafficCountText.Text = $"{tracks.Count} TARGET{(tracks.Count == 1 ? "" : "S")}";
@@ -124,7 +124,7 @@ public partial class RadarWindow : Window
             Canvas.SetLeft(marker, point.X);
             Canvas.SetTop(marker, point.Y);
             AddText(track.Callsign, point.X + 12, point.Y - 8, isOwn ? "#67E8F9" : "#86EFAC");
-            AddText($"{track.AltitudeFeet / 100:000} · {track.GroundSpeedKnots:000}", point.X + 12, point.Y + 5, "#E5EDF7");
+            AddText($"{track.AltitudeFeet / 100:000} · {track.IndicatedAirspeedKnots:000}", point.X + 12, point.Y + 5, "#E5EDF7");
         }
     }
 
