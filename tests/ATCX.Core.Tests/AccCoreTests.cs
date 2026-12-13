@@ -110,4 +110,54 @@ public class AccCoreTests
             new[] { new RouteFix("FIXA", new GeoPoint(1, 101)) },
             new[] { new SimulatedAirway("A1", new[] { "FIXA", "MISSING" }) }));
     }
+    [Fact]
+    public void PredictsConvergingAircraftAtClosestPointOfApproach()
+    {
+        var detector = new AccConflictDetector(5, 1000, 10);
+        var tracks = new[]
+        {
+            new AccAircraftTrack("CCA123", new GeoPoint(0, 0), 30000, 300, 90),
+            new AccAircraftTrack("CES456", new GeoPoint(5.0 / 60, 10.0 / 60), 30000, 300, 180)
+        };
+
+        var alert = Assert.Single(detector.Detect(tracks));
+
+        Assert.True(alert.HorizontalNm > 5);
+        Assert.NotNull(alert.PredictedHorizontalNm);
+        Assert.InRange(alert.PredictedHorizontalNm!.Value, 0, 0.1);
+        Assert.InRange(alert.TimeToClosestPointMinutes!.Value, 0.9, 1.1);
+        Assert.Equal(0, alert.PredictedVerticalFeet);
+    }
+
+    [Fact]
+    public void DoesNotPredictConflictForAircraftDivergingFromEachOther()
+    {
+        var detector = new AccConflictDetector(5, 1000, 10);
+        var tracks = new[]
+        {
+            new AccAircraftTrack("CCA123", new GeoPoint(0, 0), 30000, 300, 270),
+            new AccAircraftTrack("CES456", new GeoPoint(0, 0.05), 30000, 300, 90)
+        };
+
+        Assert.Empty(detector.Detect(tracks));
+    }
+
+    [Fact]
+    public void CpaPredictionRespectsConfiguredTimeHorizon()
+    {
+        var detector = new AccConflictDetector(5, 1000, 2);
+        var a = new AccAircraftTrack("CCA123", new GeoPoint(0, 0), 30000, 300, 90);
+        var b = new AccAircraftTrack("CES456", new GeoPoint(10.0 / 60, 30.0 / 60), 30000, 300, 180);
+
+        Assert.True(detector.TryCalculateCpa(a, b, out var cpa));
+        Assert.Equal(2, cpa.TimeMinutes, 6);
+    }
+
+    [Fact]
+    public void RejectsInvalidCpaPredictionHorizon()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new AccConflictDetector(5, 1000, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new AccConflictDetector(5, 1000, 61));
+    }
+
 }
