@@ -7,7 +7,7 @@ public sealed class AccControlAdvisor
     {
         ArgumentNullException.ThrowIfNull(conflicts);
         return conflicts.Where(x => x.Phase is AccConflictPhase.New or AccConflictPhase.Escalated or AccConflictPhase.Active)
-            .Where(x => x.Level >= AccAlertLevel.Caution)
+            .Where(x => (int)x.Level >= (int)AccAlertLevel.Caution)
             .OrderByDescending(x => x.Level)
             .Select(x => new AccControlAdvisory(x.CallsignA, x.CallsignB, x.Level,
                 $"{x.CallsignA}/{x.CallsignB}: review separation options; verify traffic, route and pilot response.",
