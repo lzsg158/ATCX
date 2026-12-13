@@ -1,6 +1,7 @@
 using ATCX.Core.Airports;
 using ATCX.SimConnect.Windows;
 using Xunit;
+using System.Runtime.InteropServices;
 
 namespace ATCX.Core.Tests;
 
@@ -58,4 +59,100 @@ public class TelemetryIsolationTests
         Assert.Equal("D", Assert.Single(dataset.Airports).Ident);
         Assert.Equal("D", Assert.Single(dataset.Navaids).Ident);
     }
+
+    [Fact]
+    public async Task MissingNativeDllOrOpenFailureIsReportedWithoutLeakingHandle()
+    {
+        var api = new FakeNativeApi { OpenResult = unchecked((int)0x80004005) };
+        var client = new SimConnectNativeClient(api);
+
+        await Assert.ThrowsAsync<COMException>(async () => await client.StartAsync());
+
+        Assert.False(client.IsConnected);
+        Assert.Equal(0, api.CloseCalls);
+        try { await client.DisposeAsync(); } catch (COMException) { }
+    }
+
+    [Fact]
+    public async Task RequiredTelemetryRegistrationFailureFailsStartupAndClosesHandle()
+    {
+        var api = new FakeNativeApi();
+        api.FailedDefinitionIds.Add(1);
+        var client = new SimConnectNativeClient(api);
+
+        await Assert.ThrowsAsync<COMException>(async () => await client.StartAsync());
+
+        Assert.False(client.IsConnected);
+        Assert.Equal(1, api.CloseCalls);
+        try { await client.DisposeAsync(); } catch (COMException) { }
+    }
+
+    [Fact]
+    public async Task OptionalRadioAndTrafficFailuresDoNotBlockRequiredTelemetry()
+    {
+        var api = new FakeNativeApi();
+        api.FailedDefinitionIds.Add(2); // AI traffic
+        api.FailedDefinitionIds.Add(3); // COM radio
+        var client = new SimConnectNativeClient(api);
+
+        await client.StartAsync();
+        Assert.True(client.IsConnected);
+        Assert.Contains("COM request=False", client.State);
+        Assert.Contains("AI request=False", client.State);
+
+        await client.DisposeAsync();
+        Assert.False(client.IsConnected);
+        Assert.Equal(1, api.CloseCalls);
+    }
+
+    [Fact]
+    public async Task DispatchFailureAfterStartupClosesNativeHandleAndMarksDisconnected()
+    {
+        var api = new FakeNativeApi { DispatchResult = unchecked((int)0x80004005) };
+        var client = new SimConnectNativeClient(api);
+
+        await client.StartAsync();
+        for (var i = 0; i < 100 && client.IsConnected; i++)
+            await Task.Delay(5);
+
+        Assert.False(client.IsConnected);
+        Assert.Equal("Disconnected", client.State);
+        Assert.Equal(1, api.CloseCalls);
+        await Assert.ThrowsAsync<COMException>(async () => await client.DisposeAsync());
+    }
+
+    private sealed class FakeNativeApi : ISimConnectNativeApi
+    {
+        public int OpenResult { get; init; }
+        public int DispatchResult { get; init; }
+        public HashSet<uint> FailedDefinitionIds { get; } = [];
+        public int CloseCalls { get; private set; }
+
+        public int SimConnect_Open(out IntPtr handle, string applicationName, IntPtr windowHandle,
+            uint userEventWin32, IntPtr eventHandle, uint configIndex)
+        {
+            handle = OpenResult < 0 ? IntPtr.Zero : new IntPtr(123);
+            return OpenResult;
+        }
+
+        public int SimConnect_CallDispatch(IntPtr handle, SimConnectDispatchProc callback, IntPtr context) =>
+            DispatchResult;
+
+        public int SimConnect_AddToDataDefinition(IntPtr handle, uint definitionId, string datumName,
+            string unitsName, uint datumType, float epsilon, uint datumId) =>
+            FailedDefinitionIds.Contains(definitionId) ? unchecked((int)0x80004005) : 0;
+
+        public int SimConnect_RequestDataOnSimObject(IntPtr handle, uint requestId, uint definitionId,
+            uint objectId, uint period, uint flags, uint origin, uint interval, uint limit) => 0;
+
+        public int SimConnect_RequestDataOnSimObjectType(IntPtr handle, uint requestId, uint definitionId,
+            uint radiusMeters, uint objectType) => 0;
+
+        public int SimConnect_Close(IntPtr handle)
+        {
+            CloseCalls++;
+            return 0;
+        }
+    }
+
 }
