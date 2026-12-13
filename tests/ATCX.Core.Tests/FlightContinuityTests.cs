@@ -14,6 +14,8 @@ public class FlightContinuityTests
     [Theory]
     [InlineData("2001","2001",NavigationMode.MatchingLabels)]
     [InlineData("2610","2610",NavigationMode.MatchingLabels)]
+    [InlineData("2613","2613",NavigationMode.MatchingLabels)]
+    [InlineData("2614","2614",NavigationMode.Partial)]
     [InlineData("2001","2610",NavigationMode.Mismatch)]
     [InlineData("2610","2001",NavigationMode.Mismatch)]
     [InlineData("9999","9999",NavigationMode.Partial)]
