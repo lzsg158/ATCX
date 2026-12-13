@@ -14,8 +14,10 @@ public sealed class AccRadarAutomationMonitor
     public AccAutomationSnapshot Evaluate(IReadOnlyList<AccRadarTrack> radarTracks)
     {
         ArgumentNullException.ThrowIfNull(radarTracks);
-        var tracks = radarTracks
+        var eligibleTracks = radarTracks
             .Where(x => x.Source is AccTrafficSource.OwnAircraft or AccTrafficSource.AiAircraft or AccTrafficSource.MultiplayerAircraft or AccTrafficSource.TrainingTarget)
+            .ToArray();
+        var tracks = eligibleTracks
             .Select(x => new AccAircraftTrack(
                 x.Callsign, x.Position, x.AltitudeFeet,
                 x.GroundSpeedKnots ?? x.IndicatedAirspeedKnots,
@@ -26,7 +28,7 @@ public sealed class AccRadarAutomationMonitor
         var snapshot = engine.Evaluate(tracks);
         for (var i = 0; i < snapshot.Assignments.Count; i++)
         {
-            var track = radarTracks[i];
+            var track = eligibleTracks[i];
             var assignment = snapshot.Assignments[i];
             if (assignment.SectorId is null) currentSectors.Remove(track.TrackId);
             else currentSectors[track.TrackId] = assignment.SectorId;
