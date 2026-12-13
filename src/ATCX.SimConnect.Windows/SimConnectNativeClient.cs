@@ -383,34 +383,63 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         public readonly uint MessageId;
     }
 
-        private sealed class NativeMethods : ISimConnectNativeApi
+    private sealed class NativeMethods : ISimConnectNativeApi
+    {
+        public int SimConnect_Open(out IntPtr handle, string applicationName, IntPtr windowHandle,
+            uint userEventWin32, IntPtr eventHandle, uint configIndex) =>
+            NativeMethodsPInvoke.SimConnect_Open(out handle, applicationName, windowHandle,
+                userEventWin32, eventHandle, configIndex);
+
+        public int SimConnect_CallDispatch(IntPtr handle, SimConnectDispatchProc callback, IntPtr context) =>
+            NativeMethodsPInvoke.SimConnect_CallDispatch(handle, callback, context);
+
+        public int SimConnect_AddToDataDefinition(IntPtr handle, uint definitionId, string datumName,
+            string unitsName, uint datumType, float epsilon, uint datumId) =>
+            NativeMethodsPInvoke.SimConnect_AddToDataDefinition(handle, definitionId, datumName,
+                unitsName, datumType, epsilon, datumId);
+
+        public int SimConnect_RequestDataOnSimObject(IntPtr handle, uint requestId, uint definitionId,
+            uint objectId, uint period, uint flags, uint origin, uint interval, uint limit) =>
+            NativeMethodsPInvoke.SimConnect_RequestDataOnSimObject(handle, requestId, definitionId,
+                objectId, period, flags, origin, interval, limit);
+
+        public int SimConnect_RequestDataOnSimObjectType(IntPtr handle, uint requestId, uint definitionId,
+            uint radiusMeters, uint objectType) =>
+            NativeMethodsPInvoke.SimConnect_RequestDataOnSimObjectType(handle, requestId, definitionId,
+                radiusMeters, objectType);
+
+        public int SimConnect_Close(IntPtr handle) => NativeMethodsPInvoke.SimConnect_Close(handle);
+    }
+
+    private static class NativeMethodsPInvoke
     {
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_Open", CharSet = CharSet.Ansi,
             CallingConvention = CallingConvention.StdCall)]
-        public extern int SimConnect_Open(out IntPtr handle, string applicationName,
+        internal static extern int SimConnect_Open(out IntPtr handle, string applicationName,
             IntPtr windowHandle, uint userEventWin32, IntPtr eventHandle, uint configIndex);
 
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_CallDispatch",
             CallingConvention = CallingConvention.StdCall)]
-        public extern int SimConnect_CallDispatch(IntPtr handle, SimConnectDispatchProc callback, IntPtr context);
+        internal static extern int SimConnect_CallDispatch(IntPtr handle, SimConnectDispatchProc callback, IntPtr context);
 
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_AddToDataDefinition", CharSet = CharSet.Ansi,
             CallingConvention = CallingConvention.StdCall)]
-        public extern int SimConnect_AddToDataDefinition(IntPtr handle, uint definitionId,
+        internal static extern int SimConnect_AddToDataDefinition(IntPtr handle, uint definitionId,
             string datumName, string unitsName, uint datumType, float epsilon, uint datumId);
 
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_RequestDataOnSimObject",
             CallingConvention = CallingConvention.StdCall)]
-        public extern int SimConnect_RequestDataOnSimObject(IntPtr handle, uint requestId,
+        internal static extern int SimConnect_RequestDataOnSimObject(IntPtr handle, uint requestId,
             uint definitionId, uint objectId, uint period, uint flags, uint origin, uint interval, uint limit);
 
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_RequestDataOnSimObjectType",
             CallingConvention = CallingConvention.StdCall)]
-        public extern int SimConnect_RequestDataOnSimObjectType(IntPtr handle, uint requestId,
+        internal static extern int SimConnect_RequestDataOnSimObjectType(IntPtr handle, uint requestId,
             uint definitionId, uint radiusMeters, uint objectType);
 
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_Close",
             CallingConvention = CallingConvention.StdCall)]
-        public extern int SimConnect_Close(IntPtr handle);
+        internal static extern int SimConnect_Close(IntPtr handle);
     }
+}
 }
