@@ -38,7 +38,7 @@ public sealed class DoubaoTtsProvider : ITtsProvider
         if (string.IsNullOrWhiteSpace(apiKey)) apiKey = _options.ApiKey;
         if (string.IsNullOrWhiteSpace(apiKey))
             throw new InvalidOperationException($"Missing Doubao API key. Set {DoubaoTtsOptions.ApiKeyEnvironmentVariable}.");
-        if (request.Speed < 0.5 || request.Speed > 2.0)
+        if (!double.IsFinite(request.Speed) || request.Speed < 0.5 || request.Speed > 2.0)
             throw new ArgumentOutOfRangeException(nameof(request), "Doubao speech speed must be between 0.5x and 2.0x.");
 
         var voiceId = request.VoiceId;
@@ -146,7 +146,7 @@ public sealed class DoubaoTtsProvider : ITtsProvider
             throw new InvalidDataException("Doubao TTS completed without returning audio.");
 
         audio.Position = 0;
-        return new SpeechAudio(audio, "audio/mpeg", Name,
+        return new SpeechAudio(new MemoryStream(audio.ToArray(), writable: false), _options.OutputFormat == "wav" ? "audio/wav" : "audio/mpeg", Name,
             requestId);
     }
 }
