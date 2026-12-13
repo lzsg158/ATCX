@@ -43,3 +43,18 @@ Project: `src/ATCX.SimConnect.Windows`
 - Register and send the COM standby/swap client events.
 - Decode and verify the actual COM frequency representation and channel spacing.
 - Run the Windows x64 application against a running MSFS 2024 session. CI compilation alone cannot validate native DLL loading or simulator connection.
+
+
+## Periodic flight and radio telemetry (first implementation)
+
+The native host now registers a single periodic SimObject data definition (one update per simulation second) for:
+- Position: `PLANE LATITUDE`, `PLANE LONGITUDE`
+- Flight state: `PLANE ALTITUDE`, `AIRSPEED INDICATED`, `PLANE HEADING DEGREES TRUE`, `VERTICAL SPEED`
+- COM1/COM2 active and standby frequencies, availability and spacing mode.
+
+It requests data for `SIMCONNECT_OBJECT_ID_USER` and parses `SIMCONNECT_RECV_ID_SIMOBJECT_DATA` using the documented base-header + SimObject-data layout. Values are exposed through the `TelemetryUpdated` event.
+
+Important limits:
+- This is read-only telemetry. It does not yet dispatch COM key events or write to any aircraft.
+- Frequency values are requested as MHz FLOAT64 and must be checked against actual MSFS 2024 runtime values; if the SDK reports a different representation, the decoder must be corrected before enabling tuning.
+- A successful CI build does not verify native ABI, DLL compatibility, SimVar names/units or runtime packet layout. Windows/MSFS 2024 integration testing is still required.
