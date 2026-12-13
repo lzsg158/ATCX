@@ -1,44 +1,48 @@
-# Doubao TTS integration
+# Doubao TTS 2.0 integration
 
-ATCX will use Volcano Engine Doubao Speech as its primary TTS provider, behind the provider-neutral `ITtsProvider` interface.
+ATCX uses the Volcano Engine Doubao Speech V3 unidirectional WebSocket TTS API for one-shot text input with streamed audio output.
 
-## Recommended API
+## Official API
 
-For conversational ATC playback, evaluate the V3 bidirectional WebSocket streaming API:
-
-- Endpoint: `wss://openspeech.bytedance.com/api/v3/tts/bidirection`
-- Authentication header: `X-Api-Key`
-- Resource header: `X-Api-Resource-Id`
-- Recommended resource documented by Volcano Engine: `seed-tts-2.0`
+- WSS endpoint: `wss://openspeech.bytedance.com/api/v3/tts/unidirectional/stream`
+- Required headers: `X-Api-Key`, `X-Api-Resource-Id`, `X-Api-Request-Id`
+- Resource ID for Doubao Speech 2.0 voices: `seed-tts-2.0`
+- Audio format default: MP3, 24 kHz
+- Request body: `req_params.text`, `req_params.speaker`, `req_params.audio_params`
 
 Official documentation:
-- https://docs.volcengine.com/docs/doubao-voice/bidirectional-streaming-text-to-speech-websocket?lang=zh
 - https://docs.volcengine.com/docs/doubao-voice/unidirectional-streaming-text-to-speech-websocket?lang=zh
 
-The V3 WebSocket protocol is event/binary framed. Implement it against the current official protocol specification and validate server event parsing before enabling it in the desktop client. Do not replace it with an invented JSON-only WebSocket implementation.
+## Runtime configuration
 
-## Configuration
+Set these environment variables on the trusted machine running ATCX:
 
-Set secrets locally or in the deployment secret store. Never commit credentials.
+- `ATCX_SPEECH_DOUBAO_API_KEY` — required API Key
+- `ATCX_SPEECH_DOUBAO_RESOURCE_ID` — optional; defaults to `seed-tts-2.0`
+- `ATCX_SPEECH_DOUBAO_MANDARIN_VOICE_ID` — your enabled Mandarin voice ID
+- `ATCX_SPEECH_DOUBAO_ENGLISH_VOICE_ID` — your enabled English voice ID
 
-Example environment variable names:
-- `ATCX_SPEECH_DOUBAO_API_KEY`
-- `ATCX_SPEECH_DOUBAO_RESOURCE_ID`
-- `ATCX_SPEECH_DOUBAO_MANDARIN_VOICE_ID`
-- `ATCX_SPEECH_DOUBAO_ENGLISH_VOICE_ID`
+Example PowerShell configuration for the current user (replace values locally; never commit them):
 
-Voice IDs must be selected from the voices enabled in the user's Volcano Engine console. Availability, language support, account region and pricing depend on the account/model entitlement.
+```powershell
+[Environment]::SetEnvironmentVariable("ATCX_SPEECH_DOUBAO_API_KEY", "YOUR_API_KEY", "User")
+[Environment]::SetEnvironmentVariable("ATCX_SPEECH_DOUBAO_RESOURCE_ID", "seed-tts-2.0", "User")
+[Environment]::SetEnvironmentVariable("ATCX_SPEECH_DOUBAO_MANDARIN_VOICE_ID", "YOUR_MANDARIN_VOICE_ID", "User")
+[Environment]::SetEnvironmentVariable("ATCX_SPEECH_DOUBAO_ENGLISH_VOICE_ID", "YOUR_ENGLISH_VOICE_ID", "User")
+```
 
-## ATCX voice behavior
+Restart the application after setting variables. Voice IDs must be enabled in the Volcano Engine console and compatible with the selected resource. Do not paste API keys into GitHub source, issue comments, or chat.
 
-- Chinese controller output: Mandarin voice profile.
-- English controller output: International English voice profile.
-- Keep callsign, runway designators, frequencies, headings, altitudes and flight levels in a pronunciation dictionary.
-- Queue audio by controller position and priority.
-- Allow interruption for urgent safety advisories.
-- Do not synthesize a clearance until the deterministic ATC safety engine has produced an allowed simulation decision.
-- Online network integration remains read-only unless the network explicitly authorizes an integration.
+## Current code
 
-## Current implementation status
+- `ITtsProvider`: provider-neutral TTS contract.
+- `DoubaoTtsProvider`: V3 unidirectional WebSocket client that sends a text request and collects returned audio chunks into an MP3 stream.
+- `DoubaoTtsOptions.FromEnvironment()`: reads the API key, resource ID and bilingual voice IDs from runtime environment variables.
+- `DoubaoVoiceProfile`: selects the configured Mandarin or English voice.
+- Tests verify language-to-voice mapping and fail-closed behavior when a voice ID is missing.
 
-This commit adds the provider contract, settings model and bilingual voice selection. It does **not** yet make a live Doubao API call or play audio. The next task is implementing and testing the official V3 WebSocket framing/event lifecycle, then wiring decoded audio to the Windows audio output layer.
+## Validation status and limitations
+
+The code is compile/test validated by GitHub Actions, but it has **not yet been live-tested with the user's API account or voice IDs**. The current provider buffers the returned audio into memory; Windows audio playback, interruption, streaming playback, retry/timeout policy and live API verification remain future work. CI must not call the paid API or contain the user's API key.
+
+For ATC safety, generated speech is output only after the ATCX deterministic rules engine has produced the relevant simulation response. The application is for flight simulation, not real aviation operations.
