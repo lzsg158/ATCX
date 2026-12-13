@@ -10,11 +10,20 @@ public partial class RadarWindow : Window
     private readonly Dictionary<string, AccRadarTrack> tracks = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<GeoPoint> routePath = [];
     private double rangeNm = 80;
+    private AccRadarAutomationMonitor? automationMonitor;
+    private readonly Dictionary<string, string> sectorByTrack = new(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyList<ConflictAlert> conflictAlerts = [];
 
     public RadarWindow()
     {
         InitializeComponent();
         DrawRadar();
+    }
+
+    public void ConfigureAutomation(AccSectorDirectory sectors, AccConflictDetector? detector = null)
+    {
+        automationMonitor = new AccRadarAutomationMonitor(sectors, detector);
+        EvaluateAutomation();
     }
 
     public void UpdateOwnAircraft(AccRadarTrack track)
@@ -30,6 +39,7 @@ public partial class RadarWindow : Window
         HeadingText.Text = $"{track.TrackDegrees:000}°";
         PositionText.Text = $"{track.Position.Latitude:F3}, {track.Position.Longitude:F3}";
         TrafficCountText.Text = $"{tracks.Count} TARGET{(tracks.Count == 1 ? "" : "S")}";
+        EvaluateAutomation();
         DrawRadar();
     }
 
@@ -58,6 +68,36 @@ public partial class RadarWindow : Window
             throw new ArgumentOutOfRangeException(nameof(nauticalMiles));
         rangeNm = nauticalMiles;
         DrawRadar();
+    }
+
+
+    private void EvaluateAutomation()
+    {
+        sectorByTrack.Clear();
+        if (automationMonitor is null)
+        {
+            conflictAlerts = [];
+            AutomationText.Text = "尚未加载模拟扇区数据";
+            return;
+        }
+
+        var orderedTracks = tracks.Values.ToArray();
+        var snapshot = automationMonitor.Evaluate(orderedTracks);
+        for (var i = 0; i < snapshot.Assignments.Count && i < orderedTracks.Length; i++)
+        {
+            var assignment = snapshot.Assignments[i];
+            if (assignment.SectorId is not null)
+                sectorByTrack[orderedTracks[i].TrackId] = assignment.SectorId;
+        }
+        conflictAlerts = snapshot.Conflicts;
+        var warnings = conflictAlerts.Count(x => x.Level == AccAlertLevel.Warning);
+        var cautions = conflictAlerts.Count(x => x.Level == AccAlertLevel.Caution);
+        AutomationText.Text = $"扇区归属 {snapshot.Assignments.Count(x => x.SectorId is not null)}/{tracks.Count} · 移交建议 {snapshot.Handoffs.Count}\n冲突提示：警告 {warnings} · 注意 {cautions}";
+        AutomationText.Foreground = warnings > 0
+            ? new SolidColorBrush(Color.FromRgb(248, 113, 113))
+            : cautions > 0
+                ? new SolidColorBrush(Color.FromRgb(251, 191, 36))
+                : new SolidColorBrush(Color.FromRgb(134, 239, 172));
     }
 
     private void RadarCanvasSizeChanged(object sender, SizeChangedEventArgs e) => DrawRadar();
@@ -110,6 +150,18 @@ public partial class RadarWindow : Window
             }
         }
 
+        foreach (var alert in conflictAlerts)
+        {
+            var a = tracks.Values.FirstOrDefault(x => string.Equals(x.Callsign, alert.CallsignA, StringComparison.OrdinalIgnoreCase));
+            var b = tracks.Values.FirstOrDefault(x => string.Equals(x.Callsign, alert.CallsignB, StringComparison.OrdinalIgnoreCase));
+            if (a is null || b is null) continue;
+            var pa = ToCanvas(projection.Project(a.Position), centerX, centerY, radius);
+            var pb = ToCanvas(projection.Project(b.Position), centerX, centerY, radius);
+            var alertBrush = alert.Level == AccAlertLevel.Warning ? new SolidColorBrush(Color.FromRgb(248, 113, 113)) : new SolidColorBrush(Color.FromRgb(251, 191, 36));
+            AddLine(pa.X, pa.Y, pb.X, pb.Y, alertBrush, 2);
+            AddText($"{alert.Level.ToString().ToUpperInvariant()} {alert.HorizontalNm:F1}NM/{alert.VerticalFeet:F0}FT", (pa.X + pb.X) / 2, (pa.Y + pb.Y) / 2 - 14, alert.Level == AccAlertLevel.Warning ? "#F87171" : "#FBBF24");
+        }
+
         foreach (var track in tracks.Values)
         {
             var offset = projection.Project(track.Position);
@@ -127,7 +179,8 @@ public partial class RadarWindow : Window
             RadarCanvas.Children.Add(marker);
             Canvas.SetLeft(marker, point.X);
             Canvas.SetTop(marker, point.Y);
-            AddText(track.Callsign, point.X + 12, point.Y - 8, isOwn ? "#67E8F9" : "#86EFAC");
+            var sectorLabel = sectorByTrack.TryGetValue(track.TrackId, out var sectorId) ? $" [{sectorId}]" : "";
+            AddText(track.Callsign + sectorLabel, point.X + 12, point.Y - 8, isOwn ? "#67E8F9" : "#86EFAC");
             var speed = track.GroundSpeedKnots ?? track.IndicatedAirspeedKnots;
             AddText($"{track.AltitudeFeet / 100:000} · {speed:000}", point.X + 12, point.Y + 5, "#E5EDF7");
         }
