@@ -1,22 +1,30 @@
 using ATCX.Core.Domain;
+using ATCX.Speech;
 
 namespace ATCX.Speech.Doubao;
 
-/// <summary>
-/// Maps ATCX language selection to a console-enabled Doubao voice.
-/// Do not assume a voice ID is available until enabled for the account.
-/// </summary>
+/// <summary>Maps ATCX language selection to a console-enabled Doubao voice.</summary>
 public static class DoubaoVoiceProfile
 {
     public static string SelectVoice(Language language, DoubaoTtsOptions options)
+        => SelectVoice(language == Language.ChineseMandarin
+            ? SpeechLanguage.ChineseMandarin
+            : SpeechLanguage.InternationalEnglish, options);
+
+    public static string SelectVoice(SpeechLanguage language, DoubaoTtsOptions options)
     {
-        var voice = language == Language.ChineseMandarin
+        ArgumentNullException.ThrowIfNull(options);
+        var voice = language == SpeechLanguage.ChineseMandarin
             ? options.MandarinVoiceId
             : options.EnglishVoiceId;
 
         if (string.IsNullOrWhiteSpace(voice))
-            throw new InvalidOperationException(
-                $"No Doubao voice ID configured for {language}. Configure it in user secrets/environment.");
+        {
+            var variable = language == SpeechLanguage.ChineseMandarin
+                ? DoubaoTtsOptions.MandarinVoiceEnvironmentVariable
+                : DoubaoTtsOptions.EnglishVoiceEnvironmentVariable;
+            throw new InvalidOperationException($"No Doubao voice ID configured. Set {variable}.");
+        }
 
         return voice;
     }
