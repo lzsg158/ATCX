@@ -33,4 +33,30 @@ public class AccRadarTrackTests
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             SimConnectAccTrackAdapter.FromOwnAircraft(latitude, longitude, 10000, 250, 90, DateTimeOffset.UtcNow));
     }
+    [Fact]
+    public void MapsAiTelemetryWithGroundSpeedAndAiSource()
+    {
+        var received = DateTimeOffset.UtcNow;
+        var track = SimConnectAccTrackAdapter.FromAiAircraft(
+            "MSFS-AI-42", "CCA123", 31.2, 121.4, 28000, 440, 92, received);
+
+        Assert.Equal("MSFS-AI-42", track.TrackId);
+        Assert.Equal("CCA123", track.Callsign);
+        Assert.Equal(AccTrafficSource.AiAircraft, track.Source);
+        Assert.Equal(440, track.GroundSpeedKnots);
+        Assert.Equal(0, track.IndicatedAirspeedKnots);
+        Assert.Equal(received, track.UpdatedAtUtc);
+    }
+
+    [Fact]
+    public void RejectsInvalidAiTrackIdentityAndTelemetry()
+    {
+        Assert.Throws<ArgumentException>(() => SimConnectAccTrackAdapter.FromAiAircraft(
+            "", "CCA123", 31.2, 121.4, 28000, 440, 92, DateTimeOffset.UtcNow));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SimConnectAccTrackAdapter.FromAiAircraft(
+            "AI-1", "CCA123", 31.2, 181, 28000, 440, 92, DateTimeOffset.UtcNow));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SimConnectAccTrackAdapter.FromAiAircraft(
+            "AI-1", "CCA123", 31.2, 121.4, 28000, 440, 360, DateTimeOffset.UtcNow));
+    }
+
 }
