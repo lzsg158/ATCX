@@ -137,3 +137,15 @@
 - 新增 ACC 单元测试：扇区覆盖/高度筛选、重复扇区拒绝、自动扇区分配、移交建议、无覆盖提示、近距告警、垂直间隔过滤、模拟航路查找及无效航路校验。
 - 首次 CI run 49082604083：60/61 通过，失败原因是测试几何落入 Warning 子阈值；已修正测试场景。最新 CI run 49082701083：Build 成功，0 warnings、0 errors；61/61 tests passed。
 - 尚未完成：MSFS 实时交通轨迹接入、航路跟踪/偏航检测、预测冲突、人工确认/移交状态机、ACC 雷达 UI、豆包语音对话联动、真实 Windows/MSFS 实机验证。
+
+
+## 全国覆盖补充工程（2026-12-13）
+- 用户明确要求此前所有非全国覆盖部分补齐，目标范围为 CN/HK/MO/TW。
+- 新增 OurAirportsCsvImporter：从 airports.csv、runways.csv、airport-frequencies.csv、navaids.csv 导入四地区数据，并按 airport_ident 关联跑道/机场频率；导航设施按地区代码筛选。
+- 新增 NationalAirportDataset：统一数据模型、地区筛选、机场关联跑道/频率查询、转为 ACC 空域生成输入。
+- 新增 NationalAirspaceBuilder：按四地区机场坐标包络生成全国模拟网格；每格分 Low 0–18,000 ft、High 18,000–36,000 ft、Upper 36,000–60,000 ft 三层；合成 SIM-ACC 频率，不冒充真实频率。
+- 当前上传 OurAirports 快照统计：CN 790、HK 153、MO 5、TW 125，共 1,073 条机场/设施记录；关联跑道 397、机场频率 293、导航设施 336。机场类型混合包含机场、直升机场、水上机场、气球港和关闭机场，并非运输机场总数。
+- 本轮全国覆盖为模拟数据库/算法覆盖：网格以机场坐标包络生成矩形范围，会覆盖部分海面/非运行区域；不是官方 FIR/CTA 或精确空域边界。
+- 新增 NationalCoverageTests；CI run 49086085427：Build 成功，0 warnings、0 errors；65/65 tests passed。
+- 文档：docs/NATIONAL-COVERAGE-PLAN.md。
+- 尚未完成：CSV 快照随产品打包/桌面导入 UI、全国航路网络生成、雷达 UI、实时 MSFS 交通接入、预测冲突和人工确认移交状态机、实机验证。不要宣称上述功能已完成。
