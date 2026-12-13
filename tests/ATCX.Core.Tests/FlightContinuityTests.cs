@@ -54,6 +54,31 @@ public class FlightContinuityTests
         Assert.Equal(Sample(7), inputs.Observe(Now.AddSeconds(7)).Sample);
     }
 
+
+    [Fact]
+    public async Task ConcurrentTelemetrySourcesCanPublishAndBeObservedSafely()
+    {
+        var inputs = new FlightInputs();
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var publishers = Enum.GetValues<FlightSource>().Select(source => Task.Run(async () =>
+        {
+            await start.Task;
+            for (var i = 1; i <= 2000; i++)
+            {
+                var at = Now.AddMilliseconds(i);
+                inputs.Publish(source, Sample((int)(i / 1000)) with { At = at }, at);
+                _ = inputs.Observe(at);
+            }
+        })).ToArray();
+
+        start.SetResult();
+        await Task.WhenAll(publishers);
+
+        var observation = inputs.Observe(Now.AddSeconds(3));
+        Assert.NotNull(observation.Sample);
+        Assert.Contains(observation.Mode, new[] { TrackingMode.Simulator, TrackingMode.AircraftAdapter, TrackingMode.Conflicting });
+    }
+
     [Fact]
     public void ConflictsSuspendAutomationAndFailureIsIsolated()
     {
