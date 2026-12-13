@@ -173,12 +173,16 @@ public partial class RadarWindow : Window
             if (a is null || b is null) continue;
             var pa = ToCanvas(projection.Project(a.Position), centerX, centerY, radius);
             var pb = ToCanvas(projection.Project(b.Position), centerX, centerY, radius);
-            var alertBrush = (int)alert.Level >= (int)AccAlertLevel.Warning ? new SolidColorBrush(Color.FromRgb(248, 113, 113)) : new SolidColorBrush(Color.FromRgb(251, 191, 36));
+            var alertBrush = alert.Level == AccAlertLevel.Emergency
+                ? new SolidColorBrush(Color.FromRgb(220, 38, 38))
+                : alert.Level == AccAlertLevel.Warning
+                    ? new SolidColorBrush(Color.FromRgb(248, 113, 113))
+                    : new SolidColorBrush(Color.FromRgb(251, 191, 36));
             AddLine(pa.X, pa.Y, pb.X, pb.Y, alertBrush, 2);
             var cpaText = alert.TimeToClosestPointMinutes is double cpaMinutes && alert.PredictedHorizontalNm is double cpaDistance
                 ? $"CPA {cpaDistance:F1}NM/{cpaMinutes:F1}MIN · V {alert.PredictedVerticalFeet ?? alert.VerticalFeet:F0}FT"
                 : $"{alert.HorizontalNm:F1}NM/{alert.VerticalFeet:F0}FT";
-            AddText($"{alert.Level.ToString().ToUpperInvariant()} {cpaText}", (pa.X + pb.X) / 2, (pa.Y + pb.Y) / 2 - 14, alert.Level >= AccAlertLevel.Warning ? "#F87171" : "#FBBF24");
+            AddText($"{alert.Level.ToString().ToUpperInvariant()} {cpaText}", (pa.X + pb.X) / 2, (pa.Y + pb.Y) / 2 - 14, alert.Level == AccAlertLevel.Emergency ? "#DC2626" : alert.Level == AccAlertLevel.Warning ? "#F87171" : "#FBBF24");
         }
 
         foreach (var track in tracks.Values)
