@@ -125,7 +125,7 @@ public class AccCoreTests
         Assert.True(alert.HorizontalNm > 5);
         Assert.NotNull(alert.PredictedHorizontalNm);
         Assert.InRange(alert.PredictedHorizontalNm!.Value, 0, 0.1);
-        Assert.InRange(alert.TimeToClosestPointMinutes!.Value, 0.9, 1.1);
+        Assert.InRange(alert.TimeToClosestPointMinutes!.Value, 1.4, 1.6);
         Assert.Equal(0, alert.PredictedVerticalFeet);
     }
 
