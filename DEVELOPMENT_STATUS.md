@@ -86,3 +86,11 @@
 - 随后的提交已补上事件处理方法并接入 SimConnect host；该故障已修复。
 - 最新 run #86（75388b4）结果：Build 成功，0 warnings、0 errors；30/30 tests passed。
 - 当前 Actions 最新记录未发现新的失败 run；若用户界面又出现更新的失败，请提供 run 编号或日志截图以定位对应提交。
+
+
+## 飞行遥测与 COM 状态读取（2026-12-13）
+- native SimConnect host 新增每秒一次的用户飞机 SimObject 数据请求。
+- 读取变量：经纬度、海拔、指示空速、真航向、垂直速度；COM1/COM2 active/standby MHz、available、spacing mode。
+- 新增 `TelemetryUpdated` 事件输出结构化快照；当前只读，不发送调频事件、不写飞机数据。
+- 依据 MSFS 2024 官方 API：`SimConnect_AddToDataDefinition`、`SimConnect_RequestDataOnSimObject` 和 `SIMCONNECT_RECV_SIMOBJECT_DATA`；用户飞机对象使用 `SIMCONNECT_OBJECT_ID_USER`，适用于联机模式下读取用户自身飞机。
+- COM 频率按 MHz FLOAT64 请求，真实模拟器返回值/单位和 native 数据包布局仍需 Windows + MSFS 2024 实机核验；在此之前不启用真实调频。
