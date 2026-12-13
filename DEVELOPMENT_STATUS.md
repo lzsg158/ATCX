@@ -149,3 +149,13 @@
 - 新增 NationalCoverageTests；CI run 49086085427：Build 成功，0 warnings、0 errors；65/65 tests passed。
 - 文档：docs/NATIONAL-COVERAGE-PLAN.md。
 - 尚未完成：CSV 快照随产品打包/桌面导入 UI、全国航路网络生成、雷达 UI、实时 MSFS 交通接入、预测冲突和人工确认移交状态机、实机验证。不要宣称上述功能已完成。
+
+
+## 统一 Windows 安装器第一版（2026-12-13）
+- 新增 `installer/ATCX.iss`：统一 `ATCX-Setup.exe`，Windows x64，Inno Setup，当前用户级安装到 `%LOCALAPPDATA%\\Programs\\ATCX`，不要求管理员权限；提供开始菜单入口、可选桌面快捷方式和安装后启动。
+- 安装器采用 .NET 8 self-contained 发布，不要求用户单独安装 .NET Runtime。
+- 新增 `.github/workflows/windows-installer.yml`：Windows runner 构建解决方案、运行测试、发布 win-x64 自包含应用、生成 Inno Setup 安装包并上传 `ATCX-Windows-Installer` Actions artifact（保留 30 天）。
+- 卸载只删除安装目录，保留 `%LOCALAPPDATA%\\ATCX` 用户配置。
+- 实施说明：`docs/UNIFIED-INSTALLER-IMPLEMENTATION.md`。
+- 限制：当前是 per-user 统一安装；尚无代码签名、云端配置同步、自动更新、DPAPI 凭据保险库、公共电脑退出清理及网吧还原环境验收。受限网吧策略可能阻止未签名程序、SimConnect 或网络连接，产品不绕过这些限制。
+- Windows installer workflow run 49088090045 正在执行；未完成前不宣称安装包已成功生成。
