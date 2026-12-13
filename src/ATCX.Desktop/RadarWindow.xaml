@@ -28,9 +28,18 @@
                     </StackPanel>
                 </Border>
                 <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Background="#E0112030" CornerRadius="6" Padding="10" Margin="12">
-                    <StackPanel MaxWidth="360">
+                    <StackPanel MaxWidth="440">
                         <TextBlock Text="ACC AUTOMATION" Foreground="#67E8F9" FontSize="10"/>
                         <TextBlock x:Name="AutomationText" Text="等待配置模拟扇区" Foreground="#E5EDF7" FontSize="10" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                        <TextBlock x:Name="ConflictStatusText" Text="冲突：无活动告警" Foreground="#86EFAC" FontSize="10" Margin="0,3,0,0"/>
+                        <TextBlock x:Name="HandoffStatusText" Text="移交：无待处理项目" Foreground="#E5EDF7" FontSize="10" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                        <TextBlock x:Name="ControlAdvisoryText" Text="管制建议：无" Foreground="#FBBF24" FontSize="10" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                        <DockPanel Margin="0,6,0,0">
+                            <TextBox x:Name="HandoffCallsignInput" Width="90" Height="24" Background="#17283A" Foreground="#E5EDF7" BorderBrush="#49627A" ToolTip="输入呼号"/>
+                            <Button Content="接受移交" Click="AcceptHandoff" Margin="6,0,0,0" Padding="8,2"/>
+                            <Button Content="完成移交" Click="CompleteHandoff" Margin="6,0,0,0" Padding="8,2"/>
+                            <Button Content="拒绝" Click="RejectHandoff" Margin="6,0,0,0" Padding="8,2"/>
+                        </DockPanel>
                     </StackPanel>
                 </Border>
                 <Border HorizontalAlignment="Right" VerticalAlignment="Top" Background="#C0112030" CornerRadius="6" Padding="10" Margin="12">
