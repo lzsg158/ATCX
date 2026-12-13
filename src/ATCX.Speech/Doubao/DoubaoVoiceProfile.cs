@@ -3,36 +3,42 @@ using ATCX.Speech;
 
 namespace ATCX.Speech.Doubao;
 
-public enum VoiceGender { Default, Female, Male }
+/// <summary>
+/// Explicit per-controller-seat voice assignments. No seat or language receives
+/// an implicit default; every selection must be made by the user.
+/// </summary>
+public sealed record ControllerSeatVoiceSelection(
+    ControllerPosition Position,
+    string? ChineseVoiceId,
+    string? EnglishVoiceId);
 
-/// <summary>Maps language and optional voice gender to an enabled Doubao voice.</summary>
-public static class DoubaoVoiceProfile
+public sealed class ControllerVoiceAssignments
 {
-    public static string SelectVoice(Language language, DoubaoTtsOptions options)
-        => SelectVoice(language == Language.ChineseMandarin
-            ? SpeechLanguage.ChineseMandarin
-            : SpeechLanguage.InternationalEnglish, VoiceGender.Default, options);
+    private readonly Dictionary<ControllerPosition, ControllerSeatVoiceSelection> _selections = new();
 
-    public static string SelectVoice(SpeechLanguage language, DoubaoTtsOptions options)
-        => SelectVoice(language, VoiceGender.Default, options);
+    public IReadOnlyCollection<ControllerSeatVoiceSelection> Selections => _selections.Values;
 
-    public static string SelectVoice(SpeechLanguage language, VoiceGender gender, DoubaoTtsOptions options)
+    public void SetSelection(ControllerSeatVoiceSelection selection)
     {
-        ArgumentNullException.ThrowIfNull(options);
-        var voice = language == SpeechLanguage.ChineseMandarin
-            ? gender == VoiceGender.Male ? options.MandarinMaleVoiceId : options.MandarinVoiceId
-            : options.EnglishVoiceId;
+        ArgumentNullException.ThrowIfNull(selection);
+        _selections[selection.Position] = selection;
+    }
 
-        if (string.IsNullOrWhiteSpace(voice))
-        {
-            var variable = language == SpeechLanguage.ChineseMandarin
-                ? gender == VoiceGender.Male
-                    ? DoubaoTtsOptions.MandarinMaleVoiceEnvironmentVariable
-                    : DoubaoTtsOptions.MandarinVoiceEnvironmentVariable
-                : DoubaoTtsOptions.EnglishVoiceEnvironmentVariable;
-            throw new InvalidOperationException($"No Doubao voice ID configured. Set {variable}.");
-        }
+    public bool RemoveSelection(ControllerPosition position) => _selections.Remove(position);
 
-        return voice;
+    public string GetVoice(ControllerPosition position, SpeechLanguage language)
+    {
+        if (!_selections.TryGetValue(position, out var selection))
+            throw new InvalidOperationException($"No voice selected for {position}. Please choose a voice in ATCX settings.");
+
+        var voiceId = language == SpeechLanguage.ChineseMandarin
+            ? selection.ChineseVoiceId
+            : selection.EnglishVoiceId;
+
+        if (string.IsNullOrWhiteSpace(voiceId))
+            throw new InvalidOperationException(
+                $"No {(language == SpeechLanguage.ChineseMandarin ? "Chinese" : "English")} voice selected for {position}.");
+
+        return voiceId;
     }
 }
