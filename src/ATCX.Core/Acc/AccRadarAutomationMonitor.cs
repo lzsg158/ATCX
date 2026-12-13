@@ -5,7 +5,7 @@ public sealed class AccRadarAutomationMonitor
 {
     private readonly AccAutomationEngine engine;
     private readonly Dictionary<string, string> currentSectors = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, (double Heading, DateTimeOffset AtUtc)> previousHeadings = new(StringComparer.OrdinalIgnoreCase);
+    private readonly AccTurnRateEstimator turnRateEstimator = new();
     private readonly AccConflictLifecycleTracker conflictLifecycle = new();
     private readonly AccHandoffCoordinator handoffCoordinator = new();
     private readonly AccControlAdvisor controlAdvisor = new();
@@ -27,7 +27,7 @@ public sealed class AccRadarAutomationMonitor
                 x.GroundSpeedKnots ?? x.IndicatedAirspeedKnots,
                 NormalizeHeading(x.TrackDegrees),
                 null, CurrentSectorFor(x.TrackId), x.VerticalSpeedFpm,
-                EstimateTurnRate(x.TrackId, x.TrackDegrees, x.UpdatedAtUtc)))
+                turnRateEstimator.Update(x.TrackId, NormalizeHeading(x.TrackDegrees), x.UpdatedAtUtc)))
             .ToArray();
 
         var snapshot = engine.Evaluate(tracks);
@@ -42,8 +42,7 @@ public sealed class AccRadarAutomationMonitor
         var activeIds = radarTracks.Select(x => x.TrackId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var staleId in currentSectors.Keys.Where(x => !activeIds.Contains(x)).ToArray())
             currentSectors.Remove(staleId);
-        foreach (var staleId in previousHeadings.Keys.Where(x => !activeIds.Contains(x)).ToArray())
-            previousHeadings.Remove(staleId);
+        turnRateEstimator.RemoveMissing(activeIds);
 
         var nowUtc = eligibleTracks.Length == 0 ? DateTimeOffset.UtcNow : eligibleTracks.Max(x => x.UpdatedAtUtc).ToUniversalTime();
         var conflictEvents = conflictLifecycle.Update(snapshot.Conflicts, nowUtc);
@@ -59,21 +58,6 @@ public sealed class AccRadarAutomationMonitor
 
     public bool TrySetHandoffStatus(string callsign, AccHandoffStatus status, DateTimeOffset nowUtc) =>
         handoffCoordinator.TrySetStatus(callsign, status, nowUtc);
-
-    private double EstimateTurnRate(string trackId, double heading, DateTimeOffset atUtc)
-    {
-        var normalized = NormalizeHeading(heading);
-        if (!previousHeadings.TryGetValue(trackId, out var previous))
-        {
-            previousHeadings[trackId] = (normalized, atUtc);
-            return 0;
-        }
-        var elapsedMinutes = (atUtc - previous.AtUtc).TotalMinutes;
-        previousHeadings[trackId] = (normalized, atUtc);
-        if (elapsedMinutes <= 0 || elapsedMinutes > 1) return 0;
-        var delta = ((normalized - previous.Heading + 540) % 360) - 180;
-        return Math.Clamp(delta / elapsedMinutes, -360, 360);
-    }
 
     private string? CurrentSectorFor(string trackId) =>
         currentSectors.TryGetValue(trackId, out var sectorId) ? sectorId : null;
