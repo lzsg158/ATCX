@@ -26,3 +26,20 @@ Do not assume `vendor/SimConnect/SimConnect.dll` is the managed MSFS 2024 assemb
 ## Aircraft profiles
 
 `AircraftRadioProfileRegistry` only enables aircraft-specific capabilities when a unique explicit title match exists. The initial registry is empty by design. Do not add PMDG/Fenix support claims until each adapter is verified with the relevant vendor aircraft and SDK/API permissions.
+
+
+## Native connection host implementation (first slice)
+
+Project: `src/ATCX.SimConnect.Windows`
+
+- `SimConnectNativeClient` opens the native SimConnect client, serializes `SimConnect_CallDispatch` on one worker, and closes the handle on shutdown.
+- The WPF client now has a “连接 MSFS 2024” action that starts this connection host and displays its state.
+- The project is x64 and copies `$(MSFS2024_SDK)\\SimConnect SDK\\lib\\SimConnect.dll` only when the official SDK environment variable points to an existing file. Alternatively set `ATCX_SIMCONNECT_DLL` to the native runtime DLL path.
+- The previously copied `vendor/SimConnect/SimConnect.dll` is not silently treated as official; verify its SDK provenance before using it.
+
+## Remaining before live radio telemetry
+
+- Implement SimConnect data definitions and request/receive parsing for aircraft title and COM values.
+- Register and send the COM standby/swap client events.
+- Decode and verify the actual COM frequency representation and channel spacing.
+- Run the Windows x64 application against a running MSFS 2024 session. CI compilation alone cannot validate native DLL loading or simulator connection.
