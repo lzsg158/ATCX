@@ -110,6 +110,7 @@ public class AccAutomationLifecycleTests
         Assert.NotEmpty(snapshot.ConflictEvents!);
         Assert.NotEmpty(snapshot.ControlAdvisories!);
         Assert.NotEmpty(snapshot.ControlAdvisories![0].ReviewOptions);
+        Assert.Equal(2, snapshot.HandoffWorkflows!.Count(x => x.Status == AccHandoffStatus.Pending));
     }
 
     [Fact]
