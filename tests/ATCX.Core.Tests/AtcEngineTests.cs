@@ -41,29 +41,38 @@ public class AtcEngineTests
 public class DoubaoConfigurationTests
 {
     [Fact]
-    public void VoiceProfileSelectsConfiguredLanguageVoice()
+    public void EachSeatCanHaveItsOwnChineseAndEnglishVoice()
     {
-        var options = new ATCX.Speech.Doubao.DoubaoTtsOptions
-        {
-            MandarinVoiceId = "mandarin-test-voice",
-            EnglishVoiceId = "english-test-voice"
-        };
+        var assignments = new ATCX.Speech.Doubao.ControllerVoiceAssignments();
+        assignments.SetSelection(new ATCX.Speech.Doubao.ControllerSeatVoiceSelection(
+            ControllerPosition.Ground, "ground-zh", "ground-en"));
+        assignments.SetSelection(new ATCX.Speech.Doubao.ControllerSeatVoiceSelection(
+            ControllerPosition.Tower, "tower-zh", "tower-en"));
 
-        Assert.Equal("mandarin-test-voice",
-            ATCX.Speech.Doubao.DoubaoVoiceProfile.SelectVoice(
-                ATCX.Core.Domain.Language.ChineseMandarin, options));
-        Assert.Equal("english-test-voice",
-            ATCX.Speech.Doubao.DoubaoVoiceProfile.SelectVoice(
-                ATCX.Core.Domain.Language.InternationalEnglish, options));
+        Assert.Equal("ground-zh", assignments.GetVoice(
+            ControllerPosition.Ground, ATCX.Speech.SpeechLanguage.ChineseMandarin));
+        Assert.Equal("tower-en", assignments.GetVoice(
+            ControllerPosition.Tower, ATCX.Speech.SpeechLanguage.InternationalEnglish));
     }
 
     [Fact]
-    public void MissingVoiceFailsWithEnvironmentVariableHint()
+    public void MissingSeatSelectionDoesNotFallBackToADefault()
     {
-        var options = new ATCX.Speech.Doubao.DoubaoTtsOptions();
+        var assignments = new ATCX.Speech.Doubao.ControllerVoiceAssignments();
         var error = Assert.Throws<InvalidOperationException>(() =>
-            ATCX.Speech.Doubao.DoubaoVoiceProfile.SelectVoice(
-                ATCX.Speech.SpeechLanguage.InternationalEnglish, options));
-        Assert.Contains("ATCX_SPEECH_DOUBAO_ENGLISH_VOICE_ID", error.Message);
+            assignments.GetVoice(ControllerPosition.Tower, ATCX.Speech.SpeechLanguage.ChineseMandarin));
+        Assert.Contains("No voice selected for Tower", error.Message);
+    }
+
+    [Fact]
+    public void MissingLanguageVoiceForSeatMustBeSelectedExplicitly()
+    {
+        var assignments = new ATCX.Speech.Doubao.ControllerVoiceAssignments();
+        assignments.SetSelection(new ATCX.Speech.Doubao.ControllerSeatVoiceSelection(
+            ControllerPosition.Approach, "approach-zh", null));
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            assignments.GetVoice(ControllerPosition.Approach, ATCX.Speech.SpeechLanguage.InternationalEnglish));
+        Assert.Contains("No English voice selected for Approach", error.Message);
     }
 }
