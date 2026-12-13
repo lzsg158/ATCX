@@ -69,7 +69,7 @@ public partial class MainWindow : Window
                 var tracks = traffic.Select(item => ATCX.Core.Acc.SimConnectAccTrackAdapter.FromAiAircraft(
                     item.TrackId, item.Callsign, item.LatitudeDegrees, item.LongitudeDegrees,
                     item.AltitudeFeet, item.GroundSpeedKnots, item.TrueHeadingDegrees,
-                    item.ReceivedAtUtc)).ToArray();
+                    item.ReceivedAtUtc, item.VerticalSpeedFpm)).ToArray();
                 radarWindow?.UpdateTrafficTracks(tracks);
                 Status.Text = $"已接收模拟器 AI 飞机目标：{tracks.Length} 架";
             });
@@ -80,7 +80,8 @@ public partial class MainWindow : Window
                 {
                     var track = ATCX.Core.Acc.SimConnectAccTrackAdapter.FromOwnAircraft(
                         telemetry.LatitudeDegrees, telemetry.LongitudeDegrees, telemetry.AltitudeFeet,
-                        telemetry.IndicatedAirspeedKnots, telemetry.TrueHeadingDegrees, telemetry.ReceivedAtUtc);
+                        telemetry.IndicatedAirspeedKnots, telemetry.TrueHeadingDegrees, telemetry.ReceivedAtUtc,
+                        verticalSpeedFpm: telemetry.VerticalSpeedFpm);
                     radarWindow?.UpdateOwnAircraft(track);
                 }
                 catch (ArgumentOutOfRangeException)
