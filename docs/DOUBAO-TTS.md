@@ -47,3 +47,18 @@ Restart the application after setting variables. Voice IDs must be enabled in th
 The code is compile/test validated by GitHub Actions, but it has **not yet been live-tested with the user's API account or voice IDs**. The current provider buffers the returned audio into memory; Windows audio playback, interruption, streaming playback, retry/timeout policy and live API verification remain future work. CI must not call the paid API or contain the user's API key.
 
 For ATC safety, generated speech is output only after the ATCX deterministic rules engine has produced the relevant simulation response. The application is for flight simulation, not real aviation operations.
+
+
+## Per-seat voice selection policy
+
+ATCX does not assign a default voice to any controller position. The user selects voices independently for each position:
+- Clearance
+- Ground
+- Tower
+- Approach
+- Departure
+- Center
+
+Each position has separate Chinese Mandarin and English voice selections. If either selection is missing, ATCX reports that the user must choose a voice; it does not silently fall back to another seat or a global default.
+
+The current core API is `ControllerVoiceAssignments.SetSelection(...)` and `GetVoice(position, language)`. Persistence and the settings UI are planned next.
