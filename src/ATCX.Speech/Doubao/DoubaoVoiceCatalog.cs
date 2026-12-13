@@ -11,7 +11,6 @@ public sealed class DoubaoVoiceCatalog
     {
         Add(new("zh_female_tianmeitaozi_uranus_bigtts", "甜美桃子", "中文", "女"));
         Add(new("zh_male_dayi_uranus_bigtts", "大益", "中文", "男"));
-        Add(new("zh_female_vv_uranus_bigtts", "Vivi 2.0", "中文", "女"));
     }
 
     public int ImportOfficialPage(Stream json)
