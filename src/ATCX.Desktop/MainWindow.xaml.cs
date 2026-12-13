@@ -28,6 +28,14 @@ public partial class MainWindow : Window
     private RadarWindow? radarWindow;
     private ATCX.Core.Acc.AccSectorDirectory? radarSectors;
 
+    public void ConfigureRadarAirspace(ATCX.Core.Airports.NationalAirportDataset dataset, int gridCellDegrees = 5)
+    {
+        ArgumentNullException.ThrowIfNull(dataset);
+        var result = new ATCX.Core.Acc.NationalAirspaceBuilder().Build(dataset.ToAirspacePoints(), gridCellDegrees);
+        ConfigureRadarSectors(new ATCX.Core.Acc.AccSectorDirectory(result.Sectors));
+        Status.Text = $"已加载 {result.Sectors.Count} 个模拟训练扇区；非真实管制边界。";
+    }
+
     public void ConfigureRadarSectors(ATCX.Core.Acc.AccSectorDirectory sectors)
     {
         radarSectors = sectors ?? throw new ArgumentNullException(nameof(sectors));
