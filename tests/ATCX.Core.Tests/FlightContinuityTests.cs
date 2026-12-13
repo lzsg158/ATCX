@@ -144,4 +144,24 @@ public class FlightContinuityTests
             Assert.Equal(i == 5 ? FlightPhase.Climb : FlightPhase.Takeoff, engine.Phase);
         }
     }
+
+    [Fact]
+    public void OutOfOrderReportsAndTicksCannotMoveFlightStateOrClockBackwards()
+    {
+        var engine = new FlightContinuityEngine(Flight);
+        var firstAt = Now.AddSeconds(10);
+        Assert.Equal(FlightPhase.Pushback, engine.Report(FlightPhase.Pushback, firstAt, En).Phase);
+
+        var staleReport = engine.Report(FlightPhase.TaxiOut, firstAt.AddSeconds(-1), En);
+        Assert.Equal(FlightPhase.Pushback, engine.Phase);
+        Assert.Equal(FlightPhase.Pushback, staleReport.Phase);
+        Assert.Contains("older", staleReport.Message);
+
+        Assert.Null(engine.Tick(firstAt.AddSeconds(-1)));
+        Assert.Equal(FlightPhase.Pushback, engine.Phase);
+
+        Assert.Equal(FlightPhase.TaxiOut,
+            engine.Report(FlightPhase.TaxiOut, firstAt.AddSeconds(1), En).Phase);
+    }
+
 }
