@@ -86,4 +86,30 @@ public class AccAutomationLifecycleTests
         Assert.True(coordinator.TrySetStatus("CES456", AccHandoffStatus.Rejected, now.AddSeconds(1)));
         Assert.False(coordinator.TrySetStatus("CES456", AccHandoffStatus.Accepted, now.AddSeconds(2)));
     }
+    [Fact]
+    public void RadarAutomationSnapshotIncludesLifecycleHandoffAndControllerAdvisory()
+    {
+        var sector = new AccSector("EAST", "East training sector", "SIM-ACC", "132.000",
+            AccAltitudeBand.High, 18000, 36000,
+            new[]
+            {
+                new GeoPoint(0, 100), new GeoPoint(0, 110),
+                new GeoPoint(10, 110), new GeoPoint(10, 100)
+            });
+        var monitor = new AccRadarAutomationMonitor(new AccSectorDirectory(new[] { sector }));
+        var now = DateTimeOffset.UtcNow;
+        var tracks = new[]
+        {
+            SimConnectAccTrackAdapter.FromAiAircraft("AI-1", "CCA123", 5, 105, 30000, 300, 90, now),
+            SimConnectAccTrackAdapter.FromAiAircraft("AI-2", "CES456", 5, 105.03, 30000, 300, 270, now)
+        };
+
+        var snapshot = monitor.Evaluate(tracks);
+
+        Assert.Equal(2, snapshot.Assignments.Count(x => x.SectorId == "EAST"));
+        Assert.NotEmpty(snapshot.ConflictEvents!);
+        Assert.NotEmpty(snapshot.ControlAdvisories!);
+        Assert.NotEmpty(snapshot.ControlAdvisories![0].ReviewOptions);
+    }
+
 }
