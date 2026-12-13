@@ -27,6 +27,7 @@ public partial class MainWindow : Window
     private SimConnectNativeClient? simConnectClient;
     private RadarWindow? radarWindow;
     private ATCX.Core.Acc.AccSectorDirectory? radarSectors;
+    private ATCX.Core.Acc.SimulatedRouteDirectory? simulatedRouteDirectory;
 
     private void ImportNationalAirportData(object sender, RoutedEventArgs e)
     {
@@ -63,14 +64,45 @@ public partial class MainWindow : Window
             if (dataset.Airports.Count == 0)
                 throw new InvalidDataException("所选机场 CSV 中没有可用的 CN/HK/MO/TW 机场坐标记录。");
 
-            var grid = new ATCX.Core.Acc.NationalAirspaceBuilder().Build(dataset.ToAirspacePoints());
+            var airportPoints = dataset.ToAirspacePoints();
+            var grid = new ATCX.Core.Acc.NationalAirspaceBuilder().Build(airportPoints);
             ConfigureRadarSectors(new ATCX.Core.Acc.AccSectorDirectory(grid.Sectors));
-            Status.Text = $"导入完成：机场 {dataset.Airports.Count}、跑道 {dataset.Runways.Count}、频率 {dataset.Frequencies.Count}、导航设施 {dataset.Navaids.Count}；已生成 {grid.Sectors.Count} 个模拟训练扇区（非真实管制边界/频率）。";
+
+            var network = new ATCX.Core.Acc.NationalRouteNetworkBuilder().Build(airportPoints);
+            var routePaths = new ATCX.Core.Acc.NationalRoutePathBuilder().Build(network);
+            simulatedRouteDirectory = new ATCX.Core.Acc.SimulatedRouteDirectory(routePaths.Fixes, routePaths.Airways);
+            RouteSelector.ItemsSource = routePaths.Airways;
+            RouteSelector.DisplayMemberPath = nameof(ATCX.Core.Acc.SimulatedAirway.Ident);
+            RouteSelector.SelectedIndex = routePaths.Airways.Count > 0 ? 0 : -1;
+
+            Status.Text = $"导入完成：机场 {dataset.Airports.Count}、跑道 {dataset.Runways.Count}、频率 {dataset.Frequencies.Count}、导航设施 {dataset.Navaids.Count}；模拟扇区 {grid.Sectors.Count}、航路 {routePaths.Airways.Count}、中间航路点 {routePaths.IntermediateFixCount}、跨地区连接 {network.CrossRegionLinkCount}、孤立机场 {network.IsolatedAirportIdents.Count}。所有航路/扇区均为训练用合成数据。";
         }
         catch (Exception ex)
         {
             Status.Text = "全国机场数据导入失败：" + ex.Message;
         }
+    }
+
+    private void ShowSelectedRoute(object sender, RoutedEventArgs e)
+    {
+        if (simulatedRouteDirectory is null || RouteSelector.SelectedItem is not ATCX.Core.Acc.SimulatedAirway airway)
+        {
+            Status.Text = "请先导入全国机场数据并选择一条模拟航路。";
+            return;
+        }
+
+        var fixes = simulatedRouteDirectory.GetRouteFixes(airway.Ident);
+        if (fixes.Count < 2)
+        {
+            Status.Text = $"模拟航路 {airway.Ident} 缺少有效航路点。";
+            return;
+        }
+
+        if (radarWindow is null || !radarWindow.IsVisible)
+            OpenRadar(this, new RoutedEventArgs());
+        radarWindow?.SetRoutePath(fixes.Select(x => x.Position),
+            $"合成航路 {airway.Ident} · {fixes.Count} 点 · 非真实航路");
+        Status.Text = $"已在 ACC 雷达显示模拟航路 {airway.Ident}（{fixes.Count} 个航路点）。";
     }
 
     public void ConfigureRadarAirspace(ATCX.Core.Airports.NationalAirportDataset dataset, int gridCellDegrees = 5)
