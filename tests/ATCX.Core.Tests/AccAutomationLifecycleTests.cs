@@ -135,9 +135,8 @@ public class AccAutomationLifecycleTests
         var rate = estimator.Update("AI-1", 10, now.AddSeconds(10));
 
         Assert.InRange(rate, 59.9, 60.1);
-        var next = estimator.Update("AI-1", 20, now.AddSeconds(20));
-        Assert.True(next > 30);
-        Assert.True(next < 60);
+        var next = estimator.Update("AI-1", 25, now.AddSeconds(20));
+        Assert.InRange(next, 74.9, 75.1);
     }
 
     [Fact]
