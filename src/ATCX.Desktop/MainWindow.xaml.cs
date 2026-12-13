@@ -25,6 +25,21 @@ public partial class MainWindow : Window
     private readonly VoicePreviewService preview = new(new DoubaoTtsProvider(DoubaoTtsOptions.FromEnvironment()), new WindowsAudioOutput());
     private CancellationTokenSource? previewCancellation;
     private SimConnectNativeClient? simConnectClient;
+    private RadarWindow? radarWindow;
+
+    private void OpenRadar(object sender, RoutedEventArgs e)
+    {
+        if (radarWindow is null || !radarWindow.IsVisible)
+        {
+            radarWindow = new RadarWindow();
+            radarWindow.Closed += (_, _) => radarWindow = null;
+            radarWindow.Show();
+        }
+        else
+        {
+            radarWindow.Activate();
+        }
+    }
 
     private async void ConnectSimulator(object sender, RoutedEventArgs e)
     {
