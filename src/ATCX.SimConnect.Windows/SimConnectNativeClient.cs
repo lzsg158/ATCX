@@ -13,7 +13,6 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     private const uint DispatchPollMilliseconds = 10;
     private const int HResultOk = 0;
     private readonly string clientName;
-    private readonly string? dllPath;
     private readonly CancellationTokenSource stop = new();
     private Task? worker;
     private volatile bool connected;
