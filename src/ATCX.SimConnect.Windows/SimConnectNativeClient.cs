@@ -3,10 +3,9 @@ using System.Runtime.InteropServices;
 namespace ATCX.SimConnect.Windows;
 
 /// <summary>
-/// Minimal native SimConnect connection host for MSFS 2024/2020.
+/// Native SimConnect connection host for MSFS 2024/2020.
 /// All SimConnect calls are serialized on one dedicated worker thread.
-/// This class intentionally implements connection/dispatch only; data definitions and
-/// event registration are added separately after the native SDK version is verified.
+/// Reads user-aircraft telemetry and periodically snapshots nearby AI aircraft.
 /// </summary>
 public sealed class SimConnectNativeClient : IAsyncDisposable
 {
@@ -158,7 +157,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             ("PLANE ALTITUDE", "feet", 0),
             ("GROUND VELOCITY", "knots", 0),
             ("PLANE HEADING DEGREES TRUE", "degrees", 0),
-            ("ATC ID", "string", 6)
+            ("ATC ID", "NULL", 6)
         };
         for (uint i = 0; i < fields.Length; i++)
         {
