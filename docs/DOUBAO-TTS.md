@@ -19,7 +19,8 @@ Set these environment variables on the trusted machine running ATCX:
 
 - `ATCX_SPEECH_DOUBAO_API_KEY` — required API Key
 - `ATCX_SPEECH_DOUBAO_RESOURCE_ID` — optional; defaults to `seed-tts-2.0`
-- `ATCX_SPEECH_DOUBAO_MANDARIN_VOICE_ID` — your enabled Mandarin voice ID
+- `ATCX_SPEECH_DOUBAO_MANDARIN_VOICE_ID` — optional override for Mandarin female/default voice (default: `zh_female_tianmeitaozi_uranus_bigtts`)
+- `ATCX_SPEECH_DOUBAO_MANDARIN_MALE_VOICE_ID` — optional override for Mandarin male voice (default: `zh_male_dayi_uranus_bigtts`)
 - `ATCX_SPEECH_DOUBAO_ENGLISH_VOICE_ID` — your enabled English voice ID
 
 Example PowerShell configuration for the current user (replace values locally; never commit them):
@@ -38,8 +39,8 @@ Restart the application after setting variables. Voice IDs must be enabled in th
 - `ITtsProvider`: provider-neutral TTS contract.
 - `DoubaoTtsProvider`: V3 unidirectional WebSocket client that sends a text request and collects returned audio chunks into an MP3 stream.
 - `DoubaoTtsOptions.FromEnvironment()`: reads the API key, resource ID and bilingual voice IDs from runtime environment variables.
-- `DoubaoVoiceProfile`: selects the configured Mandarin or English voice.
-- Tests verify language-to-voice mapping and fail-closed behavior when a voice ID is missing.
+- `DoubaoVoiceProfile`: selects Mandarin female/default, Mandarin male, or English voice.
+- Tests verify language-to-voice mapping, both supplied Mandarin voice profiles and fail-closed behavior when a voice ID is missing.
 
 ## Validation status and limitations
 
