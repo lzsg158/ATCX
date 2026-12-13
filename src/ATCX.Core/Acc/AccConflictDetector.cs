@@ -86,7 +86,7 @@ public sealed class AccConflictDetector
         var cpaNorth = north + relativeNorth * timeHoursClamped;
         var distance = Math.Sqrt(cpaEast * cpaEast + cpaNorth * cpaNorth);
         var vertical = Math.Abs(a.AltitudeFeet - b.AltitudeFeet);
-        result = new CpaResult(distance, timeMinutes, vertical, currentHorizontalNm: Math.Sqrt(east * east + north * north));
+        result = new CpaResult(distance, timeMinutes, vertical, Math.Sqrt(east * east + north * north));
         return true;
     }
 
