@@ -71,3 +71,11 @@
 - 仅从本机 `MSFS2024_SDK` 环境变量指向的官方 SDK 路径复制 native `SimConnect.dll`；也支持运行时用 `ATCX_SIMCONNECT_DLL` 指定路径。未将旧仓库 DLL 默认为可信 SDK 文件。
 - CI 编译仅能验证托管代码/项目结构；不能验证 Windows native DLL 加载或 MSFS 连接。
 - 尚未实现 SimVar 数据定义、飞机标题和 COM 数据回读、COM client event 注册/发送；所以此阶段只建立连接/dispatch 骨架，尚不能读取或调节真实无线电。
+
+
+## Native SimConnect 连接宿主实现（2026-12-13）
+- 新增 `src/ATCX.SimConnect.Windows` x64 项目，封装 native `SimConnect_Open`、`SimConnect_CallDispatch`、`SimConnect_Close`，在单一后台 worker 串行 dispatch。
+- WPF 主界面加入“连接 MSFS 2024”入口，并显示连接状态。
+- 仅当本机 `MSFS2024_SDK` 环境变量存在时，从官方 SDK `SimConnect SDK/lib/SimConnect.dll` 复制 native runtime；也可用 `ATCX_SIMCONNECT_DLL` 指定路径。旧仓库中的 DLL 未被默认打包或信任。
+- CI run 49070447850：Build 成功，0 warnings、0 errors；30/30 tests passed。
+- 本轮完成连接生命周期骨架，尚未实机运行；尚未实现 SimVar 定义/回读、飞机标题读取、COM 数据解析、COM 事件注册和真实调频。需要在安装 MSFS 2024 SDK、已启动模拟器的 Windows x64 环境完成下一轮。
