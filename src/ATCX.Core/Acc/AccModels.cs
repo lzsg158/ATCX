@@ -2,7 +2,7 @@ namespace ATCX.Core.Acc;
 
 public enum AccAltitudeBand { Low, High, Upper }
 public enum AccAlertLevel { Information, Caution, Warning, Emergency }
-public enum AccConflictPhase { New, Active, Escalated, Cleared }
+public enum AccConflictPhase { New, Active, Escalated, Deescalated, Cleared }
 public enum AccHandoffStatus { Pending, Accepted, Completed, Rejected }
 
 public sealed record GeoPoint(double Latitude, double Longitude);
