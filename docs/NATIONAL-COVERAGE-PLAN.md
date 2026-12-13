@@ -95,3 +95,5 @@ CI run 49086085427：Build 成功，0 warnings、0 errors；65/65 tests passed�
 - 本次仅实现手动选择并分配给本机；尚未接入 SimBrief/飞行计划解析、AI/多人飞机自动分配航路、航路高度约束、SID/STAR 或限制区绕飞。
 - 网络和路径算法已有 `NationalRouteNetworkTests`、`NationalRoutePathAndTrackingTests` 覆盖；本次桌面接线需以本 PR 的 Windows/.NET CI 结果为准。
 - 所有航路和航路点仍是模拟训练数据，不代表真实航路、导航点、管制许可或实际飞行计划。
+
+- 本次桌面航路接入 CI run 49145947522：Build 成功，0 warnings、0 errors；112/112 tests passed。该 CI 覆盖航路网络生成、路径插值、目录加载、偏航计算及现有 ACC Core 测试。
