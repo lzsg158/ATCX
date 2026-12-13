@@ -226,3 +226,12 @@
 - 修正 `AccRadarAutomationMonitor` 对过滤后目标数组的索引映射，避免非监控目标造成扇区状态写错；雷达每次接收 AI 交通快照时现在重新计算自动化结果。
 - 新增收敛、发散、预测时间窗口和非法窗口测试。CI run 49102163203：96/96 tests passed，0 warnings、0 errors。
 - 该预测为模拟训练辅助，不是经认证的安全告警或标准间隔判断。需进一步加入垂直速度、转弯/航路意图和数据时效质量评估，并在 MSFS 2024 Windows 实机验证。
+
+
+## CPA 垂直速度预测第一阶段（2026-12-13）
+- ACC 轨迹模型新增 `VerticalSpeedFpm`，将爬升/下降率纳入 CPA 时间点的预测高度差。
+- 用户飞机继续使用已有 SimConnect `VERTICAL SPEED` 遥测；AI 快照新增同一变量，数据定义现在读取六个 double 值，并将 STRING32 呼号偏移调整到六个 double 之后。
+- `SimConnectAccTrackAdapter` 和雷达主界面将用户飞机及 AI 飞机垂直速度送入 ACC 监控；雷达目标标签显示 V/S，冲突标签显示预测垂直间隔。
+- `AccConflictDetector` 在 TCPA 时刻用两机垂直速度线性外推高度差；新增爬升/下降趋势测试。
+- CI run 49103114354：98/98 tests passed，0 warnings、0 errors。后续新增的适配器断言和雷达标签格式修改已触发新 CI，待最终结果确认。
+- 限制：假设垂直速度在预测窗口内保持恒定；未建模加速度、垂直速度变化、飞行阶段限制和高度层意图。仍为模拟训练提示，不是认证安全系统；原生 SimConnect AI 数据包布局需在 Windows + MSFS 2024 实机验证。
