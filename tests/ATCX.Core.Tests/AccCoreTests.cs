@@ -187,4 +187,41 @@ public class AccCoreTests
         Assert.Empty(detector.Detect(new[] { a, b }));
     }
 
+    [Fact]
+    public void TurningTrajectoryChangesPredictedClosestApproach()
+    {
+        var detector = new AccConflictDetector(5, 1000, 10);
+        var turning = new AccAircraftTrack("CCA123", new GeoPoint(0, 0), 30000,
+            300, 90, TurnRateDegreesPerMinute: 60);
+        var stationary = new AccAircraftTrack("CES456", new GeoPoint(0, 10.0 / 60), 30000, 0, 0);
+
+        Assert.True(detector.TryCalculateCpa(turning, stationary, out var cpa));
+
+        Assert.True(cpa.HorizontalNm > 5);
+        Assert.True(cpa.TimeMinutes < 2);
+    }
+
+    [Fact]
+    public void StraightTrackKeepsLinearCpaWhenTurnRateIsZero()
+    {
+        var detector = new AccConflictDetector(5, 1000, 10);
+        var a = new AccAircraftTrack("CCA123", new GeoPoint(0, 0), 30000, 300, 90);
+        var b = new AccAircraftTrack("CES456", new GeoPoint(0, 10.0 / 60), 30000, 0, 0);
+
+        Assert.True(detector.TryCalculateCpa(a, b, out var cpa));
+        Assert.InRange(cpa.HorizontalNm, 0, 0.01);
+        Assert.InRange(cpa.TimeMinutes, 1.9, 2.1);
+    }
+
+    [Fact]
+    public void RejectsUnreasonableTurnRate()
+    {
+        var detector = new AccConflictDetector();
+        var a = new AccAircraftTrack("CCA123", new GeoPoint(0, 0), 30000, 300, 90,
+            TurnRateDegreesPerMinute: 361);
+        var b = new AccAircraftTrack("CES456", new GeoPoint(0, 1), 30000, 300, 270);
+
+        Assert.False(detector.TryCalculateCpa(a, b, out _));
+    }
+
 }
