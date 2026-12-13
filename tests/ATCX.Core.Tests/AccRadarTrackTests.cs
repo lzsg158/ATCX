@@ -17,7 +17,7 @@ public class AccRadarTrackTests
         Assert.Equal(31.2, track.Position.Latitude);
         Assert.Equal(121.4, track.Position.Longitude);
         Assert.Equal(28000, track.AltitudeFeet);
-        Assert.Equal(430, track.GroundSpeedKnots);
+        Assert.Equal(430, track.IndicatedAirspeedKnots);
         Assert.Equal(92, track.TrackDegrees);
         Assert.Equal(received, track.UpdatedAtUtc);
     }
