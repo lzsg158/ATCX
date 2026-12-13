@@ -11,17 +11,16 @@ public sealed record AccRadarTrack(
 public static class SimConnectAccTrackAdapter
 {
     public static AccRadarTrack FromOwnAircraft(
-        ATCX.SimConnect.Windows.SimConnectNativeClient.SimConnectTelemetrySnapshot telemetry,
+        double latitudeDegrees, double longitudeDegrees, double altitudeFeet,
+        double groundSpeedKnots, double trackDegrees, DateTimeOffset receivedAtUtc,
         string callsign = "OWN")
     {
-        ArgumentNullException.ThrowIfNull(telemetry);
-        if (!double.IsFinite(telemetry.LatitudeDegrees) || telemetry.LatitudeDegrees is < -90 or > 90 ||
-            !double.IsFinite(telemetry.LongitudeDegrees) || telemetry.LongitudeDegrees is < -180 or > 180)
-            throw new ArgumentOutOfRangeException(nameof(telemetry), "SimConnect returned invalid aircraft coordinates.");
+        if (!double.IsFinite(latitudeDegrees) || latitudeDegrees is < -90 or > 90 ||
+            !double.IsFinite(longitudeDegrees) || longitudeDegrees is < -180 or > 180)
+            throw new ArgumentOutOfRangeException(nameof(latitudeDegrees), "Aircraft coordinates are invalid.");
 
         return new AccRadarTrack("MSFS-USER-AIRCRAFT", callsign,
-            new GeoPoint(telemetry.LatitudeDegrees, telemetry.LongitudeDegrees),
-            telemetry.AltitudeFeet, telemetry.IndicatedAirspeedKnots,
-            telemetry.TrueHeadingDegrees, AccTrafficSource.OwnAircraft, telemetry.ReceivedAtUtc);
+            new GeoPoint(latitudeDegrees, longitudeDegrees), altitudeFeet,
+            groundSpeedKnots, trackDegrees, AccTrafficSource.OwnAircraft, receivedAtUtc);
     }
 }
