@@ -26,12 +26,20 @@ public partial class MainWindow : Window
     private CancellationTokenSource? previewCancellation;
     private SimConnectNativeClient? simConnectClient;
     private RadarWindow? radarWindow;
+    private ATCX.Core.Acc.AccSectorDirectory? radarSectors;
+
+    public void ConfigureRadarSectors(ATCX.Core.Acc.AccSectorDirectory sectors)
+    {
+        radarSectors = sectors ?? throw new ArgumentNullException(nameof(sectors));
+        radarWindow?.ConfigureAutomation(radarSectors);
+    }
 
     private void OpenRadar(object sender, RoutedEventArgs e)
     {
         if (radarWindow is null || !radarWindow.IsVisible)
         {
             radarWindow = new RadarWindow();
+            if (radarSectors is not null) radarWindow.ConfigureAutomation(radarSectors);
             radarWindow.Closed += (_, _) => radarWindow = null;
             radarWindow.Show();
         }
