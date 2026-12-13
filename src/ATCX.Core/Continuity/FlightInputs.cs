@@ -24,7 +24,7 @@ public sealed record NavigationEvidence(string? Origin = null, string? Destinati
     private static bool Different(string? a, string b) =>
         !string.IsNullOrWhiteSpace(a) && !string.Equals(a.Trim(), b, StringComparison.OrdinalIgnoreCase);
     private static bool Valid(string? cycle) =>
-        cycle is not null && Regex.IsMatch(cycle, @"\A[0-9]{2}(0[1-9]|1[0-4])\z");
+        cycle is not null && Regex.IsMatch(cycle, @"\A[0-9]{2}(0[1-9]|1[0-3])\z");
 
     // Optional local OFP JSON subset. No external request, routes or constraints are trusted.
     public static NavigationEvidence FromPlanJson(string json)
