@@ -1,5 +1,8 @@
 using System.Collections.ObjectModel;
 using System.IO;
+using ATCX.Speech;
+using ATCX.Speech.Audio;
+using ATCX.Audio.Windows;
 using System.Windows;
 using System.Windows.Controls;
 using ATCX.Core.Domain;
@@ -17,6 +20,34 @@ public partial class MainWindow : Window
         new("甜美桃子", "zh_female_tianmeitaozi_uranus_bigtts", "中文", "女声"),
         new("大益", "zh_male_dayi_uranus_bigtts", "中文", "男声")
     ];
+
+    private readonly VoicePreviewService preview = new(new DoubaoTtsProvider(DoubaoTtsOptions.FromEnvironment()), new WindowsAudioOutput());
+    private CancellationTokenSource? previewCancellation;
+
+    private async void PreviewVoice(object sender, RoutedEventArgs e) => await RunPreviewAsync(false);
+    private async void PreviewSeat(object sender, RoutedEventArgs e) => await RunPreviewAsync(true);
+    private void StopPreview(object sender, RoutedEventArgs e) => previewCancellation?.Cancel();
+
+    private async Task RunPreviewAsync(bool seatVoice)
+    {
+        if (previewCancellation is not null) { Status.Text = "请先停止当前试听。"; return; }
+        var language = TargetLanguage.SelectedIndex == 0 ? SpeechLanguage.ChineseMandarin : SpeechLanguage.InternationalEnglish;
+        string? id = seatVoice
+            ? TargetSeat.SelectedItem is SeatRow row ? (language == SpeechLanguage.ChineseMandarin ? row.Chinese : row.English) : null
+            : (VoiceResults.SelectedItem as VoiceOption)?.Id;
+        if (string.IsNullOrWhiteSpace(id)) { Status.Text = "请先选择音色。"; return; }
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        previewCancellation = cancellation;
+        try
+        {
+            Status.Text = "正在合成及播放试听（可能产生 API 费用）…";
+            await preview.PreviewAsync(id.Trim(), language, PreviewSpeed.Value, cancellation.Token);
+            Status.Text = "试听完成。";
+        }
+        catch (OperationCanceledException) { Status.Text = "试听已取消或超时。"; }
+        catch (Exception) { Status.Text = "试听失败，请检查 API Key、音色权限及网络连接。"; }
+        finally { previewCancellation = null; }
+    }
 
     public MainWindow() { InitializeComponent(); VoiceResults.ItemsSource = voiceResults; }
 
