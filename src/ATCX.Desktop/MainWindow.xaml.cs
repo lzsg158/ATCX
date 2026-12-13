@@ -35,7 +35,7 @@ public partial class MainWindow : Window
             simConnectClient.StatusChanged += (_, message) => Dispatcher.Invoke(() => { Status.Text = message; SimulatorBadge.Text = message.Contains("Connected", StringComparison.OrdinalIgnoreCase) ? "●  SimConnect 已连接" : "●  " + message; });
             simConnectClient.TelemetryUpdated += (_, telemetry) => Dispatcher.Invoke(() =>
             {
-                TelemetryText.Text = $"位置 {telemetry.LatitudeDegrees:F4}, {telemetry.LongitudeDegrees:F4}  |  高度 {telemetry.AltitudeFeet:F0} ft\\n空速 {telemetry.IndicatedAirspeedKnots:F0} kt  |  航向 {telemetry.TrueHeadingDegrees:F0}°  |  垂直速度 {telemetry.VerticalSpeedFpm:F0} fpm\\nCOM1 {telemetry.Com1ActiveMhz:F3} / {telemetry.Com1StandbyMhz:F3} MHz  |  COM2 {telemetry.Com2ActiveMhz:F3} / {telemetry.Com2StandbyMhz:F3} MHz";
+                TelemetryText.Text = $"位置 {telemetry.LatitudeDegrees:F4}, {telemetry.LongitudeDegrees:F4}  |  高度 {telemetry.AltitudeFeet:F0} ft\n空速 {telemetry.IndicatedAirspeedKnots:F0} kt  |  航向 {telemetry.TrueHeadingDegrees:F0}°  |  垂直速度 {telemetry.VerticalSpeedFpm:F0} fpm\nCOM1 {telemetry.Com1ActiveMhz:F3} / {telemetry.Com1StandbyMhz:F3} MHz  |  COM2 {telemetry.Com2ActiveMhz:F3} / {telemetry.Com2StandbyMhz:F3} MHz";
             });
             Status.Text = "正在启动 SimConnect 连接……请先启动 MSFS 2024 并载入飞机。";
             await simConnectClient.StartAsync();
