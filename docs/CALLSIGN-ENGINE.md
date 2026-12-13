@@ -1,41 +1,49 @@
-# ATCX Callsign Engine
+# ATCX 国内呼号引擎
 
-## What it does
+## 产品范围
 
-`ATCX.Core.Radio.CallsignEngine` converts the flight-plan callsign into separate Chinese-Mandarin and ICAO-style English speech strings.
+ATCX 第一阶段只服务中国大陆、香港、澳门、台湾地区的民航模拟运行。默认航空公司目录不加载欧美、日韩或其他海外运营商；未知/海外呼号只按 ICAO 字母表逐字拼读，不猜测运营商。
+
+代码以 `DomesticRegion` 区分：
+- `MainlandChina`
+- `HongKong`
+- `Macau`
+- `Taiwan`
+
+`GetDomesticDirectory(region)` 可查询全部国内目录或按区域过滤。
+
+## 发音规则
+
+`ATCX.Core.Radio.CallsignEngine` 将原始飞行计划呼号转换为中文普通话和国际英语语音文本。已登记运营商使用正式 telephony designator，航班号数字逐位读；未知呼号采用 ICAO 拼读字母表，不猜公司名。原始呼号必须保留在航班数据、UI 和日志中。
 
 Examples:
 - `CCA981` -> `国航九八幺` / `AIR CHINA Niner Ait Wun`
-- `CES5123` -> `东航五幺两三` / `CHINA EASTERN Fife Wun Too Tree`
-- `N123AB` -> unknown registration is spelled with the ICAO phonetic alphabet, not guessed as an airline.
+- `CPA123` -> `国泰航空一两三` / `CATHAY Wun Too Tree`
+- `AMU456` -> `澳门航空四五六` / `AIR MACAU Fower Fife Six`
+- `CAL789` -> `中华航空拐八九` / `DYNASTY Seven Ait Niner`
+- `TTW321` -> `台湾虎航三两幺` / `SMART CAT Tree Too Wun`
+- `SJX888` -> `星宇航空八八八` / `STARWALKER Ait Ait Ait`
 
-## Safety and data quality
+## 国内目录数据
 
-- The airline designator is interpreted only when its first three characters are present in the local directory and the remaining suffix is numeric.
-- Unknown identifiers are spelled with the ICAO phonetic alphabet. The engine never guesses a company name.
-- Callsign abbreviation is intentionally not automatic. A controller/phraseology layer must explicitly authorize an abbreviated callsign after the applicable initial-contact/readback rules.
-- The initial local directory is a curated starter list, not a complete live ICAO registry. Airline designators and telephony designators can change; production builds need a versioned directory update process.
-- Chinese digit pronunciation is configurable policy. Current Mandarin radio style uses 幺、两、洞、拐 forms where appropriate.
-- TTS output should receive the formatted speech string, while UI and logs retain the original raw callsign.
+首批条目按区域分组，主要依据 FAA 发布的 ICAO 三字码/无线电呼号对照表核对：
+- 大陆运营商：国航、国货航、东航、南航及货运/子公司、厦航、春秋、海南、华夏、西部、重庆、邮政、吉祥、龙浩、瑞丽等已列条目。
+- 香港：国泰、国泰航空货运、香港航空、香港快运、香港货运航空、香港政府飞行服务队。
+- 澳门：澳门航空。
+- 台湾：中华航空、华信航空、台湾虎航、星宇航空。
 
-## Current directory source
+Sources:
+- FAA 3-letter encode table: https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap3_section_1.html
+- FAA telephony decode table: https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap3_section_2.html
+- FAA 3-letter decode table: https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap3_section_3.html
+- ICAO 3LD system overview: https://www.icao.int/operational-safety/Designators-and-indicators
 
-The initial airline telephony values were checked against the FAA's published ICAO company three-letter and telephony designator table, which reproduces the assigned telephony designator separately from the 3-letter code:
-- https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap3_section_1.html
-- https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap3_section_3.html
+This is a curated starter directory, not a complete or live ICAO database. Some FAA entries have a broad country label; ATCX region labels are product organization for filtering, not a statement about legal or geopolitical status. Directory membership should be reviewed against current operator/CAA data before release.
 
-ICAO explains that a three-letter designator identifies the operator and the telephony designator is used as part of the aircraft radiotelephony callsign:
-- https://www.icao.int/operational-safety/Designators-and-indicators
+## Operational limitations
 
-## Integration
-
-Call `Pronounce(rawCallsign)` when parsing the aircraft's flight-plan/SimConnect title and retain the returned `CallsignPronunciation` object. Use `GetSpeechText(rawCallsign, CallsignLanguage)` when generating TTS content for a specific language/seat. Do not replace the raw callsign in flight data, labels or logs.
-
-## Not yet done
-
-- Complete ICAO 3LD/telephony database import and periodic updates.
-- Airline alias and regional callsign overrides.
-- Callsign similarity/conflict detection.
-- Phraseology-aware abbreviated callsign state machine.
-- Automatic integration into the live ATC speech generation pipeline.
-- Real Seed-TTS 2.0 listening validation for all pronunciation strings.
+- No automatic callsign abbreviation; a phraseology state machine must authorize abbreviated forms.
+- No similarity/confusable-callsign detection yet.
+- No automatic integration into the live ATC conversation/TTS pipeline yet.
+- No full domestic operator database import yet.
+- Validate all Chinese readback conventions and TTS pronunciations with native ATC phraseology review.
