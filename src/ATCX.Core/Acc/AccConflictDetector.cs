@@ -43,12 +43,15 @@ public sealed class AccConflictDetector
             var currentVertical = Math.Abs(a.AltitudeFeet - b.AltitudeFeet);
             var predictedVertical = Math.Abs((a.AltitudeFeet - b.AltitudeFeet) +
                 (a.VerticalSpeedFpm - b.VerticalSpeedFpm) * (cpa.TimeMinutes / 60.0));
-            if (cpa.HorizontalNm > HorizontalThresholdNm || predictedVertical > VerticalThresholdFeet)
+            if (cpa.HorizontalNm > HorizontalThresholdNm * 1.5 || predictedVertical > VerticalThresholdFeet * 1.5)
                 continue;
 
             var level = cpa.HorizontalNm <= HorizontalThresholdNm * 0.5 &&
                         predictedVertical <= VerticalThresholdFeet * 0.5
-                ? AccAlertLevel.Warning : AccAlertLevel.Caution;
+                ? AccAlertLevel.Warning
+                : cpa.HorizontalNm <= HorizontalThresholdNm && predictedVertical <= VerticalThresholdFeet
+                    ? AccAlertLevel.Caution
+                    : AccAlertLevel.Information;
             var phase = cpa.TimeMinutes <= 0.01 ? "current proximity" : $"predicted CPA in {cpa.TimeMinutes:F1} min";
             alerts.Add(new ConflictAlert(
                 a.Callsign, b.Callsign, currentHorizontal, currentVertical, level,
