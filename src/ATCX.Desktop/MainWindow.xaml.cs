@@ -29,7 +29,7 @@ public partial class MainWindow : Window
     private ATCX.Core.Acc.AccSectorDirectory? radarSectors;
     private ATCX.Core.Acc.SimulatedRouteDirectory? simulatedRouteDirectory;
 
-    private void ImportNationalAirportData(object sender, RoutedEventArgs e)
+    private async void ImportNationalAirportData(object sender, RoutedEventArgs e)
     {
         string? SelectCsv(string title)
         {
@@ -54,33 +54,45 @@ public partial class MainWindow : Window
 
         try
         {
-            using var airportsReader = File.OpenText(airportsPath);
-            using var runwaysReader = File.OpenText(runwaysPath);
-            using var frequenciesReader = File.OpenText(frequenciesPath);
-            using var navaidsReader = File.OpenText(navaidsPath);
-            var dataset = new ATCX.Core.Airports.OurAirportsCsvImporter().Import(
-                airportsReader, runwaysReader, frequenciesReader, navaidsReader);
+            ((Button)sender).IsEnabled = false;
+            Status.Text = "正在后台构建训练航路与扇区…";
+            var result = await Task.Run(() =>
+            {
+                using var airportsReader = File.OpenText(airportsPath);
+                using var runwaysReader = File.OpenText(runwaysPath);
+                using var frequenciesReader = File.OpenText(frequenciesPath);
+                using var navaidsReader = File.OpenText(navaidsPath);
+                var dataset = new ATCX.Core.Airports.OurAirportsCsvImporter().Import(
+                    airportsReader, runwaysReader, frequenciesReader, navaidsReader);
 
-            if (dataset.Airports.Count == 0)
-                throw new InvalidDataException("所选机场 CSV 中没有可用的 CN/HK/MO/TW 机场坐标记录。");
+                if (dataset.Airports.Count == 0)
+                    throw new InvalidDataException("所选机场 CSV 中没有可用的 CN/HK/MO/TW 机场坐标记录。");
 
-            var airportPoints = dataset.ToAirspacePoints();
-            var grid = new ATCX.Core.Acc.NationalAirspaceBuilder().Build(airportPoints);
-            ConfigureRadarSectors(new ATCX.Core.Acc.AccSectorDirectory(grid.Sectors));
+                var airportPoints = dataset.ToAirspacePoints();
+                var grid = new ATCX.Core.Acc.NationalAirspaceBuilder().Build(airportPoints);
+                var directory = new ATCX.Core.Acc.AccSectorDirectory(grid.Sectors);
 
-            var network = new ATCX.Core.Acc.NationalRouteNetworkBuilder().Build(airportPoints);
-            var routePaths = new ATCX.Core.Acc.NationalRoutePathBuilder().Build(network);
-            simulatedRouteDirectory = new ATCX.Core.Acc.SimulatedRouteDirectory(routePaths.Fixes, routePaths.Airways);
+                var network = new ATCX.Core.Acc.NationalRouteNetworkBuilder().Build(airportPoints);
+                var routePaths = new ATCX.Core.Acc.NationalRoutePathBuilder().Build(network);
+                var routes = new ATCX.Core.Acc.SimulatedRouteDirectory(routePaths.Fixes, routePaths.Airways);
+                return (dataset, grid, network, routePaths, directory, routes);
+            });
+            var (dataset, grid, network, routePaths, directory, routes) = result;
+            ConfigureRadarSectors(directory);
+            simulatedRouteDirectory = routes;
+            radarWindow?.ConfigureRoutes(routes);
+            radarWindow?.SetRoutePath(Array.Empty<ATCX.Core.Acc.GeoPoint>(), "训练航路已重新加载，请重新分配");
             RouteSelector.ItemsSource = routePaths.Airways;
             RouteSelector.DisplayMemberPath = nameof(ATCX.Core.Acc.SimulatedAirway.Ident);
             RouteSelector.SelectedIndex = routePaths.Airways.Count > 0 ? 0 : -1;
 
-            Status.Text = $"导入完成：机场 {dataset.Airports.Count}、跑道 {dataset.Runways.Count}、频率 {dataset.Frequencies.Count}、导航设施 {dataset.Navaids.Count}；模拟扇区 {grid.Sectors.Count}、航路 {routePaths.Airways.Count}、中间航路点 {routePaths.IntermediateFixCount}、跨地区连接 {network.CrossRegionLinkCount}、孤立机场 {network.IsolatedAirportIdents.Count}。所有航路/扇区均为训练用合成数据。";
+            Status.Text = $"导入完成：机场 {dataset.Airports.Count}、跑道 {dataset.Runways.Count}、频率 {dataset.Frequencies.Count}、导航设施 {dataset.Navaids.Count}；模拟扇区 {grid.Sectors.Count}、航路 {routePaths.Airways.Count}、中间航路点 {routePaths.IntermediateFixCount}、跨地区连接 {network.CrossRegionLinkCount}、孤立机场 {network.IsolatedAirportIdents.Count}。模拟频率、航路和扇区仅供训练。导入的频率未经核实，不用于调频。";
         }
         catch (Exception ex)
         {
             Status.Text = "全国机场数据导入失败：" + ex.Message;
         }
+        finally { ((Button)sender).IsEnabled = true; }
     }
 
     private void ShowSelectedRoute(object sender, RoutedEventArgs e)
@@ -144,8 +156,10 @@ public partial class MainWindow : Window
         if (simConnectClient?.IsConnected == true) { Status.Text = "SimConnect 已连接。"; return; }
         try
         {
+            if (sender is Button button) button.IsEnabled = false;
+            await ReleaseSimulatorAsync();
             simConnectClient = new SimConnectNativeClient("ATCX");
-            simConnectClient.StatusChanged += (_, message) => Dispatcher.Invoke(() => { Status.Text = message; SimulatorBadge.Text = message.Contains("Connected", StringComparison.OrdinalIgnoreCase) ? "●  SimConnect 已连接" : "●  " + message; });
+            simConnectClient.StatusChanged += (_, message) => Dispatcher.Invoke(() => { Status.Text = message; SimulatorBadge.Text = message.StartsWith("Connected;", StringComparison.Ordinal) ? "●  SimConnect 已连接" : "●  " + message; });
             simConnectClient.TrafficUpdated += (_, traffic) => Dispatcher.Invoke(() =>
             {
                 var tracks = traffic.Select(item => ATCX.Core.Acc.SimConnectAccTrackAdapter.FromAiAircraft(
@@ -164,7 +178,7 @@ public partial class MainWindow : Window
                         telemetry.LatitudeDegrees, telemetry.LongitudeDegrees, telemetry.AltitudeFeet,
                         telemetry.IndicatedAirspeedKnots, telemetry.TrueHeadingDegrees, telemetry.ReceivedAtUtc,
                         verticalSpeedFpm: telemetry.VerticalSpeedFpm);
-                    radarWindow?.UpdateOwnAircraft(track);
+                    radarWindow?.UpdateOwnAircraft(track with { GroundSpeedKnots = telemetry.GroundSpeedKnots });
                 }
                 catch (ArgumentOutOfRangeException)
                 {
@@ -175,11 +189,21 @@ public partial class MainWindow : Window
             await simConnectClient.StartAsync();
         }
         catch (Exception ex) { Status.Text = "SimConnect 启动失败：" + ex.Message; }
+        finally { if (sender is Button connectButton) connectButton.IsEnabled = true; }
+    }
+
+    private async Task ReleaseSimulatorAsync()
+    {
+        var client = simConnectClient;
+        simConnectClient = null;
+        if (client is null) return;
+        try { await client.DisposeAsync(); }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); }
     }
 
     protected override async void OnClosed(EventArgs e)
     {
-        if (simConnectClient is not null) await simConnectClient.DisposeAsync();
+        await ReleaseSimulatorAsync();
         base.OnClosed(e);
     }
 

@@ -31,7 +31,7 @@ public sealed class OurAirportsCsvImporter
             NullIfEmpty(Get(x.Row, "iata_code")), Get(x.Row, "name"),
             Get(x.Row, "type"), NullIfEmpty(Get(x.Row, "municipality")),
             Get(x.Row, "iso_region"), x.Country,
-            new GeoPoint(Number(x.Row, "latitude_deg") ?? 0, Number(x.Row, "longitude_deg") ?? 0),
+            new GeoPoint(Number(x.Row, "latitude_deg") ?? double.NaN, Number(x.Row, "longitude_deg") ?? double.NaN),
             Number(x.Row, "elevation_ft"), IsTrue(Get(x.Row, "closed")) ||
                 string.Equals(Get(x.Row, "type"), "closed", StringComparison.OrdinalIgnoreCase)))
             .Where(x => !string.IsNullOrWhiteSpace(x.Ident) &&
@@ -59,7 +59,7 @@ public sealed class OurAirportsCsvImporter
                 StringComparer.OrdinalIgnoreCase))
             .Select(x => new NationalNavaidRecord(Get(x, "ident"), Get(x, "name"), Get(x, "type"),
                 Number(x, "frequency_khz") ?? 0,
-                new GeoPoint(Number(x, "latitude_deg") ?? 0, Number(x, "longitude_deg") ?? 0),
+                new GeoPoint(Number(x, "latitude_deg") ?? double.NaN, Number(x, "longitude_deg") ?? double.NaN),
                 NullIfEmpty(Get(x, "associated_airport"))))
             .Where(x => x.Position.Latitude is >= -90 and <= 90 &&
                         x.Position.Longitude is >= -180 and <= 180).ToArray();
@@ -115,7 +115,7 @@ public sealed class OurAirportsCsvImporter
     private static string? NullIfEmpty(string value) => string.IsNullOrWhiteSpace(value) ? null : value;
     private static bool IsTrue(string value) => value.Equals("yes", StringComparison.OrdinalIgnoreCase) || value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase);
     private static double? Number(IReadOnlyDictionary<string, string> row, string key) =>
-        double.TryParse(Get(row, key), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : null;
+        double.TryParse(Get(row, key), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && double.IsFinite(value) ? value : null;
     private static int? Integer(IReadOnlyDictionary<string, string> row, string key) =>
         int.TryParse(Get(row, key), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : null;
     private static bool NumberFromPosition(GeoPoint point) =>

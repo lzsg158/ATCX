@@ -26,10 +26,19 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     private const uint ReceiveSimObjectData = 8;
     private const uint ReceiveSimObjectDataByType = 9;
     private const int SimObjectDataOffset = 40;
+    // MSFS 2024 SDK SIMCONNECT_DATATYPE. Zero is INVALID.
+    private const uint Float64 = 4, String32 = 6;
+    private const uint Radio = 3;
+    private double[]? radioValues;
+    private DateTimeOffset radioAt;
     private static readonly string[] TelemetryVariables =
     {
         "PLANE LATITUDE", "PLANE LONGITUDE", "PLANE ALTITUDE",
         "AIRSPEED INDICATED", "PLANE HEADING DEGREES TRUE", "VERTICAL SPEED",
+        "SIM ON GROUND", "GROUND VELOCITY"
+    };
+    private static readonly string[] RadioVariables =
+    {
         "COM ACTIVE FREQUENCY:1", "COM STANDBY FREQUENCY:1",
         "COM ACTIVE FREQUENCY:2", "COM STANDBY FREQUENCY:2",
         "COM SPACING MODE:1", "COM SPACING MODE:2",
@@ -83,11 +92,12 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
                 Marshal.ThrowExceptionForHR(hr < HResultOk ? hr : unchecked((int)0x80004005));
 
             connected = true;
-            RegisterTelemetry(handle);
-            RegisterTrafficDefinition(handle);
-            RequestTrafficSnapshot(handle);
+            RegisterTelemetry(handle, DefinitionTelemetry, TelemetryVariables);
+            var com = TryOptional(() => RegisterTelemetry(handle, Radio, RadioVariables), "COM");
+            var traffic = TryOptional(() => RegisterTrafficDefinition(handle), "AI");
+            if (traffic) TryOptional(() => RequestTrafficSnapshot(handle), "AI");
             nextTrafficRequestUtc = DateTimeOffset.UtcNow.AddMilliseconds(TrafficRefreshMilliseconds);
-            SetState("Connected; user telemetry and nearby AI traffic requests active");
+            SetState($"Connected; telemetry requested, COM request={com}, AI request={traffic}");
 
             while (!linked.IsCancellationRequested)
             {
@@ -96,7 +106,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
                     Marshal.ThrowExceptionForHR(dispatchHr);
                 if (DateTimeOffset.UtcNow >= nextTrafficRequestUtc)
                 {
-                    RequestTrafficSnapshot(handle);
+                    if (traffic) TryOptional(() => RequestTrafficSnapshot(handle), "AI");
                     nextTrafficRequestUtc = DateTimeOffset.UtcNow.AddMilliseconds(TrafficRefreshMilliseconds);
                 }
                 await Task.Delay((int)DispatchPollMilliseconds, linked.Token).ConfigureAwait(false);
@@ -128,10 +138,29 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         }
     }
 
+    private bool TryOptional(Action action, string name)
+    {
+        try { action(); return true; }
+        catch (Exception ex)
+        {
+            SetState($"{name} unavailable ({ex.GetType().Name}); continuing");
+            return false;
+        }
+    }
+
     private void DispatchCallback(IntPtr data, uint size, IntPtr context)
+    {
+        // Managed subscriber failures must never unwind through the native callback.
+        try { DispatchData(data, size); }
+        catch (Exception ex) { SetState($"Skipped update ({ex.GetType().Name})"); }
+    }
+
+    private void DispatchData(IntPtr data, uint size)
     {
         if (data == IntPtr.Zero || size < Marshal.SizeOf<SimConnectMessageHeader>()) return;
         var header = Marshal.PtrToStructure<SimConnectMessageHeader>(data);
+        if (header.MessageId == 3) stop.Cancel(); // SIMCONNECT_RECV_ID_QUIT
+        if (header.MessageId == 1) SetState("SimConnect reported a request exception");
         MessageReceived?.Invoke(this, header);
         if (header.MessageId != ReceiveSimObjectData && header.MessageId != ReceiveSimObjectDataByType) return;
         if (size < SimObjectDataOffset) return;
@@ -141,28 +170,50 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             DispatchTrafficData(data, size);
             return;
         }
-        if (requestId != RequestTelemetry || header.MessageId != ReceiveSimObjectData ||
-            size < SimObjectDataOffset + TelemetryVariables.Length * sizeof(double)) return;
-        var values = new double[TelemetryVariables.Length];
-        for (var i = 0; i < values.Length; i++)
-            values[i] = Marshal.PtrToStructure<double>(IntPtr.Add(data, SimObjectDataOffset + i * sizeof(double)));
-        TelemetryUpdated?.Invoke(this, new SimConnectTelemetrySnapshot(
+        if (header.MessageId != ReceiveSimObjectData ||
+            (requestId != RequestTelemetry && requestId != Radio)) return;
+        var count = requestId == Radio ? RadioVariables.Length : TelemetryVariables.Length;
+        if (size < SimObjectDataOffset + count * sizeof(double)) return;
+        var values = new double[count];
+        Marshal.Copy(IntPtr.Add(data, SimObjectDataOffset), values, 0, count);
+        var now = DateTimeOffset.UtcNow;
+        if (requestId == Radio)
+        {
+            radioValues = values;
+            radioAt = now;
+            return;
+        }
+        var snapshot = Decode(values, radioValues, radioAt, now);
+        if (snapshot is not null) TelemetryUpdated?.Invoke(this, snapshot);
+    }
+
+    internal static SimConnectTelemetrySnapshot? Decode(double[] values, double[]? radio,
+        DateTimeOffset receivedRadio, DateTimeOffset now)
+    {
+        if (values.Length != TelemetryVariables.Length || !values.All(double.IsFinite) ||
+            values[0] is < -90 or > 90 || values[1] is < -180 or > 180 ||
+            values[4] is < 0 or > 360 || values[6] is not (0 or 1 or -1) || values[7] < 0)
+            return null;
+        if (radio is null || radio.Length != RadioVariables.Length || !radio.All(double.IsFinite) ||
+            (now - receivedRadio).TotalSeconds is < 0 or > 5) radio = null;
+        return new SimConnectTelemetrySnapshot(
             values[0], values[1], values[2], values[3], values[4], values[5],
-            values[6], values[7], values[8], values[9],
-            (int)values[10], (int)values[11], values[12] > 0, values[13] > 0, DateTimeOffset.UtcNow));
+            radio?[0], radio?[1], radio?[2], radio?[3],
+            (int)(radio?[4] ?? 0), (int)(radio?[5] ?? 0), radio?[6] > 0, radio?[7] > 0, now,
+            values[6] != 0, values[7]);
     }
 
     private static void RegisterTrafficDefinition(IntPtr handle)
     {
         var fields = new (string Name, string Units, uint Type)[]
         {
-            ("PLANE LATITUDE", "degrees", 0),
-            ("PLANE LONGITUDE", "degrees", 0),
-            ("PLANE ALTITUDE", "feet", 0),
-            ("GROUND VELOCITY", "knots", 0),
-            ("PLANE HEADING DEGREES TRUE", "degrees", 0),
-            ("VERTICAL SPEED", "feet per minute", 0),
-            ("ATC ID", "NULL", 6)
+            ("PLANE LATITUDE", "degrees", Float64),
+            ("PLANE LONGITUDE", "degrees", Float64),
+            ("PLANE ALTITUDE", "feet", Float64),
+            ("GROUND VELOCITY", "knots", Float64),
+            ("PLANE HEADING DEGREES TRUE", "degrees", Float64),
+            ("VERTICAL SPEED", "feet per minute", Float64),
+            ("ATC ID", "NULL", String32)
         };
         for (uint i = 0; i < fields.Length; i++)
         {
@@ -196,7 +247,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         if (!double.IsFinite(values[0]) || values[0] is < -90 or > 90 ||
             !double.IsFinite(values[1]) || values[1] is < -180 or > 180) return;
         var verticalSpeedFpm = values[5];
-        if (!double.IsFinite(verticalSpeedFpm)) return;
+        if (!values.All(double.IsFinite) || values[3] < 0 || values[4] is < 0 or >= 360) return;
         var callSignBytes = new byte[TrafficString32Bytes];
         Marshal.Copy(IntPtr.Add(data, TrafficStringOffset), callSignBytes, 0, callSignBytes.Length);
         var terminator = Array.IndexOf(callSignBytes, (byte)0);
@@ -215,31 +266,32 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         }
     }
 
-    private static void RegisterTelemetry(IntPtr handle)
+    private static void RegisterTelemetry(IntPtr handle, uint id, string[] fields)
     {
-        for (uint i = 0; i < TelemetryVariables.Length; i++)
+        for (uint i = 0; i < fields.Length; i++)
         {
-            var hr = NativeMethods.SimConnect_AddToDataDefinition(handle, DefinitionTelemetry,
-                TelemetryVariables[i], i switch
-                {
-                    0 or 1 or 4 => "degrees",
-                    2 => "feet",
-                    3 => "knots",
-                    5 => "feet per minute",
-                    6 or 7 or 8 or 9 => "MHz",
-                    _ => "number"
-                }, 0, 0, i);
+            var units = id == Radio ? (i < 4 ? "MHz" : "number") : i switch
+            {
+                0 or 1 or 4 => "degrees",
+                2 => "feet",
+                3 or 7 => "knots",
+                5 => "feet per minute",
+                _ => "Bool"
+            };
+            var hr = NativeMethods.SimConnect_AddToDataDefinition(handle, id,
+                fields[i], units, Float64, 0, i);
             if (hr < HResultOk) Marshal.ThrowExceptionForHR(hr);
         }
-        var requestHr = NativeMethods.SimConnect_RequestDataOnSimObject(handle, RequestTelemetry,
-            DefinitionTelemetry, UserObjectId, SimConnectPeriodSecond, 0, 0, 0, 0);
+        var requestHr = NativeMethods.SimConnect_RequestDataOnSimObject(handle, id,
+            id, UserObjectId, SimConnectPeriodSecond, 0, 0, 0, 0);
         if (requestHr < HResultOk) Marshal.ThrowExceptionForHR(requestHr);
     }
 
     private void SetState(string value)
     {
         state = value;
-        StatusChanged?.Invoke(this, value);
+        try { StatusChanged?.Invoke(this, value); }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); }
     }
 
     private static IntPtr ResolveNativeLibrary(string libraryName, System.Reflection.Assembly assembly,
@@ -283,7 +335,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         double? Com1ActiveMhz, double? Com1StandbyMhz,
         double? Com2ActiveMhz, double? Com2StandbyMhz,
         int Com1SpacingMode, int Com2SpacingMode, bool Com1Available, bool Com2Available,
-        DateTimeOffset ReceivedAtUtc);
+        DateTimeOffset ReceivedAtUtc, bool? OnGround = null, double? GroundSpeedKnots = null);
 
     [StructLayout(LayoutKind.Sequential)]
     public readonly struct SimConnectMessageHeader
