@@ -184,7 +184,9 @@ public class AccCoreTests
         var b = new AccAircraftTrack("CES456", new GeoPoint(0, 0.05), 31000, 300, 270,
             VerticalSpeedFpm: 1000);
 
-        Assert.Empty(detector.Detect(new[] { a, b }));
+        var alert = Assert.Single(detector.Detect(new[] { a, b }));
+        Assert.Equal(AccAlertLevel.Information, alert.Level);
+        Assert.True(alert.PredictedVerticalFeet > 1000);
     }
 
     [Fact]
