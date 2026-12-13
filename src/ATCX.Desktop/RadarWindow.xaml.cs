@@ -11,6 +11,8 @@ public partial class RadarWindow : Window
     private IReadOnlyList<GeoPoint> routePath = [];
     private double rangeNm = 80;
     private AccRadarAutomationMonitor? automationMonitor;
+    private AccRouteTracker? routeTracker;
+    private string? ownAircraftAssignedRoute;
     private readonly Dictionary<string, string> sectorByTrack = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<ConflictAlert> conflictAlerts = [];
 
@@ -24,6 +26,57 @@ public partial class RadarWindow : Window
     {
         automationMonitor = new AccRadarAutomationMonitor(sectors, detector);
         EvaluateAutomation();
+    }
+
+    public void ConfigureRoutes(SimulatedRouteDirectory routes)
+    {
+        routeTracker = new AccRouteTracker(routes ?? throw new ArgumentNullException(nameof(routes)));
+        ownAircraftAssignedRoute = null;
+        RouteStatusText.Text = "未分配航路";
+    }
+
+    public bool AssignRouteToOwnAircraft(string airwayIdent)
+    {
+        if (routeTracker is null)
+        {
+            RouteStatusText.Text = "尚未加载模拟航路数据库";
+            return false;
+        }
+        if (string.IsNullOrWhiteSpace(airwayIdent))
+            return false;
+
+        ownAircraftAssignedRoute = airwayIdent.Trim();
+        EvaluateRouteTracking();
+        return true;
+    }
+
+    private void EvaluateRouteTracking()
+    {
+        if (routeTracker is null || string.IsNullOrWhiteSpace(ownAircraftAssignedRoute))
+        {
+            RouteStatusText.Text = "未分配航路";
+            return;
+        }
+
+        var own = tracks.Values.FirstOrDefault(x => x.Source == AccTrafficSource.OwnAircraft);
+        if (own is null)
+        {
+            RouteStatusText.Text = $"已分配 {ownAircraftAssignedRoute} · 等待本机轨迹";
+            return;
+        }
+
+        var result = routeTracker.Track(new AccAircraftTrack(
+            own.Callsign, own.Position, own.AltitudeFeet,
+            own.GroundSpeedKnots ?? own.IndicatedAirspeedKnots,
+            own.TrackDegrees, ownAircraftAssignedRoute, VerticalSpeedFpm: own.VerticalSpeedFpm));
+        RouteStatusText.Text = result.Status == "Route unavailable"
+            ? $"航路不可用 · {ownAircraftAssignedRoute}"
+            : result.IsDeviating
+                ? $"偏航 {result.CrossTrackDistanceNm:F1} NM · {result.ProgressPercent:F0}%"
+                : $"{ownAircraftAssignedRoute} · {result.ProgressPercent:F0}% · 下一点 {result.NextFixIdent}";
+        RouteStatusText.Foreground = result.IsDeviating
+            ? new SolidColorBrush(Color.FromRgb(248, 113, 113))
+            : new SolidColorBrush(Color.FromRgb(134, 239, 172));
     }
 
     public void UpdateOwnAircraft(AccRadarTrack track)
@@ -112,6 +165,7 @@ public partial class RadarWindow : Window
         HandoffStatusText.Text = pending == 0 ? "移交：无待处理项目" :
             "待移交：" + string.Join("；", handoffs.Where(x => x.Status == AccHandoffStatus.Pending)
                 .Select(x => $"{x.Callsign} → {x.ToSectorId} ({x.Frequency})").Take(3));
+        EvaluateRouteTracking();
         var advisories = snapshot.ControlAdvisories ?? [];
         ControlAdvisoryText.Text = advisories.Count == 0 ? "管制建议：无" :
             "人工复核：" + string.Join("；", advisories.Take(2).Select(x => $"{x.CallsignA}/{x.CallsignB}：复核速度/航向/高度方案"));
