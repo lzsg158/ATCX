@@ -50,12 +50,10 @@ public partial class MainWindow : Window
             simConnectClient.StatusChanged += (_, message) => Dispatcher.Invoke(() => { Status.Text = message; SimulatorBadge.Text = message.Contains("Connected", StringComparison.OrdinalIgnoreCase) ? "●  SimConnect 已连接" : "●  " + message; });
             simConnectClient.TrafficUpdated += (_, traffic) => Dispatcher.Invoke(() =>
             {
-                var tracks = traffic.Select(item => new ATCX.Core.Acc.AccRadarTrack(
-                    item.TrackId, item.Callsign,
-                    new ATCX.Core.Acc.GeoPoint(item.LatitudeDegrees, item.LongitudeDegrees),
-                    item.AltitudeFeet, 0, item.TrueHeadingDegrees,
-                    ATCX.Core.Acc.AccTrafficSource.AiAircraft, item.ReceivedAtUtc,
-                    item.GroundSpeedKnots)).ToArray();
+                var tracks = traffic.Select(item => ATCX.Core.Acc.SimConnectAccTrackAdapter.FromAiAircraft(
+                    item.TrackId, item.Callsign, item.LatitudeDegrees, item.LongitudeDegrees,
+                    item.AltitudeFeet, item.GroundSpeedKnots, item.TrueHeadingDegrees,
+                    item.ReceivedAtUtc)).ToArray();
                 radarWindow?.UpdateTrafficTracks(tracks);
                 Status.Text = $"已接收模拟器 AI 飞机目标：{tracks.Length} 架";
             });
