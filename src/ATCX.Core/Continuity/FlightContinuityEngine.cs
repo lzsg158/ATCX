@@ -27,6 +27,8 @@ public sealed class FlightContinuityEngine
     private (TrackingMode, NavigationMode, Language, bool)? previous;
     private FlightPhase? candidate;
     private int confirmations;
+    private DateTimeOffset? candidateSince;
+    private TrackingMode? evidenceSource;
 
     public FlightContinuityEngine(FlightIdentity flight)
     {
@@ -44,8 +46,9 @@ public sealed class FlightContinuityEngine
         var observation = Inputs.Observe(now);
         var mode = (observation.Mode, Navigation.Compare(Flight), language, NearTarget(observation));
         if (Phase == FlightPhase.Parked) return null;
-        if (previous?.Item1 != observation.Mode || observation.Sample is null)
+        if (evidenceSource != observation.Mode || observation.Sample is null)
             ResetEvidence();
+        evidenceSource = observation.Mode;
         var changed = observation.Sample is { } sample && AutoAdvance(sample, now);
         if (!changed && mode == previous && lastContact is { } last && now >= last &&
             now - last < TimeSpan.FromSeconds(60)) return null;
@@ -61,18 +64,22 @@ public sealed class FlightContinuityEngine
         FlightPhase? next = Phase switch
         {
             FlightPhase.Takeoff when !sample.OnGround && sample.VerticalSpeedFpm > 250 => FlightPhase.Climb,
+            FlightPhase.Climb when !sample.OnGround && Levels is { Valid: true } levels &&
+                Math.Abs(sample.AltitudeFeet - levels.CruiseFeet) <= 100 &&
+                Math.Abs(sample.VerticalSpeedFpm) <= 100 => FlightPhase.Cruise,
             FlightPhase.Cruise when !sample.OnGround && sample.VerticalSpeedFpm < -300 => FlightPhase.Descent,
             FlightPhase.Approach or FlightPhase.Final when sample.OnGround => FlightPhase.Landing,
             _ => null
         };
         if (next is null) { ResetEvidence(); return false; }
-        if (candidate != next) { candidate = next; confirmations = 0; }
-        if (++confirmations < 3) return false;
+        if (candidate != next) { candidate = next; candidateSince = sample.At; confirmations = 0; }
+        if (++confirmations < 3 || sample.At - candidateSince!.Value <
+            TimeSpan.FromSeconds(next == FlightPhase.Cruise ? 15 : 2)) return false;
         Enter(next.Value, now);
         return true;
     }
 
-    private void ResetEvidence() { candidate = null; confirmations = 0; }
+    private void ResetEvidence() { candidate = null; candidateSince = null; confirmations = 0; }
     private void Enter(FlightPhase phase, DateTimeOffset now)
     {
         Phase = phase;
@@ -98,11 +105,14 @@ public sealed class FlightContinuityEngine
         return Contact(now, language);
     }
 
-    public FlightContact Contact(DateTimeOffset now, Language language, string zh = "", string en = "")
+    public FlightContact Contact(DateTimeOffset now, Language language) => Contact(now, language, "", "");
+
+    internal FlightContact Contact(DateTimeOffset now, Language language, string zh, string en)
     {
-        var tracking = Inputs.Observe(now).Mode;
+        var observation = Inputs.Observe(now);
+        var tracking = observation.Mode;
         var nav = Navigation.Compare(Flight);
-        previous = (tracking, nav, language, NearTarget(Inputs.Observe(now)));
+        previous = (tracking, nav, language, NearTarget(observation));
         lastContact = now;
         var (seat, chinese, english) = Prompts[Phase];
         bool cn = language == Language.ChineseMandarin;
@@ -117,7 +127,7 @@ public sealed class FlightContinuityEngine
         if (Levels is { } levels && levels.Valid && Phase is FlightPhase.Climb or FlightPhase.Descent)
         {
             var target = Phase == FlightPhase.Climb ? levels.CruiseFeet : levels.DescentFeet;
-            var height = Inputs.Observe(now).Sample?.AltitudeFeet;
+            var height = observation.Sample?.AltitudeFeet;
             var climb = Phase == FlightPhase.Climb;
             if (height.HasValue && (climb ? height + 100 < target : height - 100 > target))
             {
@@ -128,6 +138,20 @@ public sealed class FlightContinuityEngine
             {
                 chinese = climb ? "已接近训练目标高度，确认进入巡航。" : "已接近训练目标高度，报告进近准备情况。";
                 english = climb ? "Near training target. Confirm established in cruise." : "Near training target. Report ready for approach.";
+            }
+        }
+        // Brief the next vertical exercise in advance, without asserting the aircraft has started it.
+        if (Levels is { Valid: true } briefing && observation.Sample is { } live)
+        {
+            if (Phase == FlightPhase.Takeoff && live.AltitudeFeet < briefing.CruiseFeet)
+            {
+                chinese = $"离地后模拟爬升目标{briefing.CruiseFeet}英尺，报告离地。";
+                english = $"After departure, simulated climb target {briefing.CruiseFeet} feet. Report airborne.";
+            }
+            if (Phase == FlightPhase.Cruise && live.AltitudeFeet > briefing.DescentFeet)
+            {
+                chinese = $"预计模拟下降目标{briefing.DescentFeet}英尺，报告下降准备情况。";
+                english = $"Expect simulated descent target {briefing.DescentFeet} feet. Advise ready for descent.";
             }
         }
         var text = cn ? $"训练，{callsign.Chinese}，{zh}{caution}{chinese}"

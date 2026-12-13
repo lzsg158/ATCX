@@ -48,7 +48,13 @@ public sealed class FlightDialogue(FlightContinuityEngine session)
         if (cn) input = input.Replace(" ", "");
         bool Is(string zh, string en) => input.Equals(cn ? zh : en, StringComparison.OrdinalIgnoreCase);
         foreach (var line in Reports)
-            if (Is(line.Zh, line.En)) return session.Report(line.Phase, now, language);
+        {
+            if (!Is(line.Zh, line.En)) continue;
+            if ((line.Phase == FlightPhase.Climb && session.Phase is FlightPhase.Approach or FlightPhase.Final) ||
+                (line.Phase == FlightPhase.TaxiOut && session.Phase == FlightPhase.Takeoff))
+                return session.Contact(now, language, "请明确报告复飞或中断起飞。", "Confirm go-around or rejected takeoff.");
+            return session.Report(line.Phase, now, language);
+        }
         if (Is("复飞", "going around") && session.Phase is FlightPhase.Approach or FlightPhase.Final)
             return session.Report(FlightPhase.Climb, now, language);
         if (Is("中断起飞", "rejecting takeoff") && session.Phase == FlightPhase.Takeoff)
