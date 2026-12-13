@@ -41,7 +41,8 @@ public sealed class AccConflictDetector
 
             var currentHorizontal = DistanceNm(a.Position, b.Position);
             var currentVertical = Math.Abs(a.AltitudeFeet - b.AltitudeFeet);
-            var predictedVertical = currentVertical;
+            var predictedVertical = Math.Abs((a.AltitudeFeet - b.AltitudeFeet) +
+                (a.VerticalSpeedFpm - b.VerticalSpeedFpm) * (cpa.TimeMinutes / 60.0));
             if (cpa.HorizontalNm > HorizontalThresholdNm || predictedVertical > VerticalThresholdFeet)
                 continue;
 
@@ -86,7 +87,9 @@ public sealed class AccConflictDetector
         var cpaNorth = north + relativeNorth * timeHoursClamped;
         var distance = Math.Sqrt(cpaEast * cpaEast + cpaNorth * cpaNorth);
         var vertical = Math.Abs(a.AltitudeFeet - b.AltitudeFeet);
-        result = new CpaResult(distance, timeMinutes, vertical, Math.Sqrt(east * east + north * north));
+        var predictedVertical = Math.Abs((a.AltitudeFeet - b.AltitudeFeet) +
+            (a.VerticalSpeedFpm - b.VerticalSpeedFpm) * (timeMinutes / 60.0));
+        result = new CpaResult(distance, timeMinutes, predictedVertical, Math.Sqrt(east * east + north * north), vertical);
         return true;
     }
 
@@ -106,7 +109,8 @@ public sealed class AccConflictDetector
         double.IsFinite(track.Position.Latitude) && track.Position.Latitude is >= -90 and <= 90 &&
         double.IsFinite(track.Position.Longitude) && track.Position.Longitude is >= -180 and <= 180 &&
         double.IsFinite(track.GroundSpeedKnots) && track.GroundSpeedKnots >= 0 &&
-        double.IsFinite(track.TrackDegrees) && double.IsFinite(track.AltitudeFeet);
+        double.IsFinite(track.TrackDegrees) && double.IsFinite(track.AltitudeFeet) &&
+        double.IsFinite(track.VerticalSpeedFpm);
 
     private static (double East, double North) Velocity(double speedKnots, double trackDegrees)
     {
@@ -121,4 +125,5 @@ public readonly record struct CpaResult(
     double HorizontalNm,
     double TimeMinutes,
     double VerticalFeet,
-    double CurrentHorizontalNm);
+    double CurrentHorizontalNm,
+    double CurrentVerticalFeet = 0);
