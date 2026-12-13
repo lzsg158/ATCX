@@ -190,7 +190,7 @@ public class AccCoreTests
     [Fact]
     public void TurningTrajectoryChangesPredictedClosestApproach()
     {
-        var detector = new AccConflictDetector(5, 1000, 10);
+        var detector = new AccConflictDetector(5, 1000, 2);
         var turning = new AccAircraftTrack("CCA123", new GeoPoint(0, 0), 30000,
             300, 90, TurnRateDegreesPerMinute: 60);
         var stationary = new AccAircraftTrack("CES456", new GeoPoint(0, 10.0 / 60), 30000, 0, 0);
