@@ -15,6 +15,13 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     private const uint UserObjectId = 0;
     private const uint DefinitionTelemetry = 1;
     private const uint RequestTelemetry = 1;
+    private const uint DefinitionTraffic = 2;
+    private const uint RequestTraffic = 2;
+    private const uint SimConnectObjectTypeAircraft = 2;
+    private const uint TrafficSearchRadiusMeters = 200_000;
+    private const uint TrafficRefreshMilliseconds = 2_000;
+    private const int TrafficDataOffset = 40;
+    private const int TrafficString32Bytes = 32;
     private const uint SimConnectPeriodSecond = 4;
     private const uint ReceiveSimObjectData = 8;
     private const int SimObjectDataOffset = 40;
@@ -29,6 +36,8 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     };
     private readonly string clientName;
     private readonly CancellationTokenSource stop = new();
+    private readonly Dictionary<uint, SimConnectTrafficSnapshot> trafficSnapshot = new();
+    private DateTimeOffset nextTrafficRequestUtc = DateTimeOffset.MinValue;
     private Task? worker;
     private volatile bool connected;
     private volatile string state = "Disconnected";
@@ -38,6 +47,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     public event EventHandler<string>? StatusChanged;
     public event EventHandler<SimConnectMessageHeader>? MessageReceived;
     public event EventHandler<SimConnectTelemetrySnapshot>? TelemetryUpdated;
+    public event EventHandler<IReadOnlyList<SimConnectTrafficSnapshot>>? TrafficUpdated;
 
     private static readonly string? configuredDllPath = Environment.GetEnvironmentVariable("ATCX_SIMCONNECT_DLL");
 
@@ -73,13 +83,21 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
 
             connected = true;
             RegisterTelemetry(handle);
-            SetState("Connected; telemetry request active");
+            RegisterTrafficDefinition(handle);
+            RequestTrafficSnapshot(handle);
+            nextTrafficRequestUtc = DateTimeOffset.UtcNow.AddMilliseconds(TrafficRefreshMilliseconds);
+            SetState("Connected; user telemetry and nearby AI traffic requests active");
 
             while (!linked.IsCancellationRequested)
             {
                 var dispatchHr = NativeMethods.SimConnect_CallDispatch(handle, DispatchCallback, IntPtr.Zero);
                 if (dispatchHr < HResultOk)
                     Marshal.ThrowExceptionForHR(dispatchHr);
+                if (DateTimeOffset.UtcNow >= nextTrafficRequestUtc)
+                {
+                    RequestTrafficSnapshot(handle);
+                    nextTrafficRequestUtc = DateTimeOffset.UtcNow.AddMilliseconds(TrafficRefreshMilliseconds);
+                }
                 await Task.Delay((int)DispatchPollMilliseconds, linked.Token).ConfigureAwait(false);
             }
         }
@@ -114,9 +132,14 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         if (data == IntPtr.Zero || size < Marshal.SizeOf<SimConnectMessageHeader>()) return;
         var header = Marshal.PtrToStructure<SimConnectMessageHeader>(data);
         MessageReceived?.Invoke(this, header);
-        if (header.MessageId != ReceiveSimObjectData || size < SimObjectDataOffset + TelemetryVariables.Length * sizeof(double)) return;
+        if (header.MessageId != ReceiveSimObjectData || size < SimObjectDataOffset) return;
         var requestId = unchecked((uint)Marshal.ReadInt32(data, 12));
-        if (requestId != RequestTelemetry) return;
+        if (requestId == RequestTraffic)
+        {
+            DispatchTrafficData(data, size);
+            return;
+        }
+        if (requestId != RequestTelemetry || size < SimObjectDataOffset + TelemetryVariables.Length * sizeof(double)) return;
         var values = new double[TelemetryVariables.Length];
         for (var i = 0; i < values.Length; i++)
             values[i] = Marshal.PtrToStructure<double>(IntPtr.Add(data, SimObjectDataOffset + i * sizeof(double)));
@@ -124,6 +147,62 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             values[0], values[1], values[2], values[3], values[4], values[5],
             values[6], values[7], values[8], values[9],
             (int)values[10], (int)values[11], values[12] > 0, values[13] > 0, DateTimeOffset.UtcNow));
+    }
+
+    private static void RegisterTrafficDefinition(IntPtr handle)
+    {
+        var fields = new (string Name, string Units, uint Type)[]
+        {
+            ("PLANE LATITUDE", "degrees", 0),
+            ("PLANE LONGITUDE", "degrees", 0),
+            ("PLANE ALTITUDE", "feet", 0),
+            ("GROUND VELOCITY", "knots", 0),
+            ("PLANE HEADING DEGREES TRUE", "degrees", 0),
+            ("ATC ID", "string", 6)
+        };
+        for (uint i = 0; i < fields.Length; i++)
+        {
+            var field = fields[i];
+            var hr = NativeMethods.SimConnect_AddToDataDefinition(handle, DefinitionTraffic,
+                field.Name, field.Units, field.Type, 0, i);
+            if (hr < HResultOk) Marshal.ThrowExceptionForHR(hr);
+        }
+    }
+
+    private static void RequestTrafficSnapshot(IntPtr handle)
+    {
+        var hr = NativeMethods.SimConnect_RequestDataOnSimObjectType(handle, RequestTraffic,
+            DefinitionTraffic, TrafficSearchRadiusMeters, SimConnectObjectTypeAircraft);
+        if (hr < HResultOk) Marshal.ThrowExceptionForHR(hr);
+    }
+
+    private void DispatchTrafficData(IntPtr data, uint size)
+    {
+        const int requiredSize = TrafficDataOffset + 5 * sizeof(double) + TrafficString32Bytes;
+        if (size < requiredSize) return;
+        var objectId = unchecked((uint)Marshal.ReadInt32(data, 16));
+        if (objectId == UserObjectId) return;
+        var values = new double[5];
+        for (var i = 0; i < values.Length; i++)
+            values[i] = Marshal.PtrToStructure<double>(IntPtr.Add(data, TrafficDataOffset + i * sizeof(double)));
+        if (!double.IsFinite(values[0]) || values[0] is < -90 or > 90 ||
+            !double.IsFinite(values[1]) || values[1] is < -180 or > 180) return;
+        var callSignBytes = new byte[TrafficString32Bytes];
+        Marshal.Copy(IntPtr.Add(data, TrafficDataOffset + 5 * sizeof(double)), callSignBytes, 0, callSignBytes.Length);
+        var terminator = Array.IndexOf(callSignBytes, (byte)0);
+        var callSign = System.Text.Encoding.ASCII.GetString(callSignBytes, 0, terminator < 0 ? callSignBytes.Length : terminator).Trim();
+        if (string.IsNullOrWhiteSpace(callSign)) callSign = $"AI-{objectId}";
+        var track = new SimConnectTrafficSnapshot(objectId, $"MSFS-AI-{objectId}", callSign,
+            values[0], values[1], values[2], values[3], values[4], DateTimeOffset.UtcNow);
+        trafficSnapshot[objectId] = track;
+
+        var entryNumber = unchecked((uint)Marshal.ReadInt32(data, 28));
+        var totalEntries = unchecked((uint)Marshal.ReadInt32(data, 32));
+        if (totalEntries > 0 && entryNumber >= totalEntries)
+        {
+            var current = trafficSnapshot.Values.ToArray();
+            TrafficUpdated?.Invoke(this, current);
+        }
     }
 
     private static void RegisterTelemetry(IntPtr handle)
@@ -183,6 +262,11 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         stop.Dispose();
     }
 
+    public sealed record SimConnectTrafficSnapshot(
+        uint ObjectId, string TrackId, string Callsign, double LatitudeDegrees,
+        double LongitudeDegrees, double AltitudeFeet, double GroundSpeedKnots,
+        double TrueHeadingDegrees, DateTimeOffset ReceivedAtUtc);
+
     public sealed record SimConnectTelemetrySnapshot(
         double LatitudeDegrees, double LongitudeDegrees, double AltitudeFeet,
         double IndicatedAirspeedKnots, double TrueHeadingDegrees, double VerticalSpeedFpm,
@@ -222,6 +306,11 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             CallingConvention = CallingConvention.StdCall)]
         internal static extern int SimConnect_RequestDataOnSimObject(IntPtr handle, uint requestId,
             uint definitionId, uint objectId, uint period, uint flags, uint origin, uint interval, uint limit);
+
+        [DllImport("SimConnect.dll", EntryPoint = "SimConnect_RequestDataOnSimObjectType",
+            CallingConvention = CallingConvention.StdCall)]
+        internal static extern int SimConnect_RequestDataOnSimObjectType(IntPtr handle, uint requestId,
+            uint definitionId, uint radiusMeters, uint objectType);
 
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_Close",
             CallingConvention = CallingConvention.StdCall)]
