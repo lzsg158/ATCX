@@ -64,7 +64,7 @@ public sealed class CallsignEngine
         new("HXA", "华夏航空", "CHINA EXPRESS"),
         new("CHB", "西部航空", "WEST CHINA"),
         new("LHA", "中国龙浩航空", "AIR CANTON"),
-        new("HZY", "海南航空旗下大新华航空", "AIR LILY"),
+        new("HZY", "海南百灵航空", "AIR LILY"),
         new("HLF", "中州航空", "HOMELAND"),
         new("DKH", "吉祥航空", "AIR JUNEYAO"),
         new("CCD", "大连航空", "XIANGJIAN"),
@@ -96,7 +96,6 @@ public sealed class CallsignEngine
         // Taiwan
         new("CAL", "中华航空", "DYNASTY", DomesticRegion.Taiwan),
         new("MDA", "华信航空", "MANDARIN", DomesticRegion.Taiwan),
-        new("MJC", "台湾地区航空公司", "AIR MANDA", DomesticRegion.Taiwan),
         new("TTW", "台湾虎航", "SMART CAT", DomesticRegion.Taiwan),
         new("SJX", "星宇航空", "STARWALKER", DomesticRegion.Taiwan)
     ];
