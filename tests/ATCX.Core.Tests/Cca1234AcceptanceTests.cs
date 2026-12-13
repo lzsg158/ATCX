@@ -73,7 +73,10 @@ public class Cca1234AcceptanceTests
         Frame(1, true, 0, 0, 0);
         Report("请求推出", "request pushback");
         Report("正在推出", "pushing back");
+        Assert.Equal(FlightPhase.Pushback, Report("推出完成", "pushback complete").Phase);
         Report("正在滑出", "taxiing out");
+        Assert.Equal(ControllerPosition.Tower, Report("到达等待点", "at holding point").Seat);
+        Assert.Equal(FlightPhase.TaxiOut, Report("请求起飞", "request takeoff").Phase);
         Assert.Contains("18000", Report("开始起飞滑跑", "rolling").Message);
         for (var i = 0; i < 3; i++) Frame(1.1, false, 500 + i * 20, 1200, 170);
         Assert.Equal(FlightPhase.Climb, engine.Phase);

@@ -101,4 +101,22 @@ public class FlightContinuityTests
             Assert.False(call.IsOperationalClearance);
         }
     }
+
+    [Fact]
+    public void SwitchingSourcesCannotPoolPartialClimbEvidence()
+    {
+        var engine = new FlightContinuityEngine(Flight);
+        foreach (var phase in new[] { FlightPhase.Pushback, FlightPhase.TaxiOut, FlightPhase.Takeoff })
+            engine.Report(phase, Now, En);
+        for (var i = 1; i <= 5; i++)
+        {
+            var at = Now.AddSeconds(i);
+            if (i == 3) engine.Inputs.Publish(FlightSource.Simulator, null, at);
+            var source = i < 3 ? FlightSource.Simulator : FlightSource.AircraftAdapter;
+            engine.Inputs.Publish(source, Sample(i), at);
+            engine.Contact(at, En);
+            engine.Tick(at, En);
+            Assert.Equal(i == 5 ? FlightPhase.Climb : FlightPhase.Takeoff, engine.Phase);
+        }
+    }
 }

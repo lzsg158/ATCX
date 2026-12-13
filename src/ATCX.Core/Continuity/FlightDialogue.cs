@@ -28,6 +28,7 @@ public sealed class FlightDialogue(FlightContinuityEngine session)
 
     private static readonly (string Zh, string En)[] Requests =
     [
+        ("推出完成", "pushback complete"), ("到达等待点", "at holding point"),
         ("请求推出", "request pushback"), ("请求滑行", "request taxi"),
         ("请求起飞", "request takeoff"), ("请求爬升", "request climb"),
         ("请求下降", "request descent"), ("请求进近", "request approach"),
@@ -55,6 +56,8 @@ public sealed class FlightDialogue(FlightContinuityEngine session)
                 return session.Contact(now, language, "请明确报告复飞或中断起飞。", "Confirm go-around or rejected takeoff.");
             return session.Report(line.Phase, now, language);
         }
+        if (Is("推出完成", "pushback complete")) return session.GroundReport(false, now, language);
+        if (Is("到达等待点", "at holding point")) return session.GroundReport(true, now, language);
         if (Is("复飞", "going around") && session.Phase is FlightPhase.Approach or FlightPhase.Final)
             return session.Report(FlightPhase.Climb, now, language);
         if (Is("中断起飞", "rejecting takeoff") && session.Phase == FlightPhase.Takeoff)

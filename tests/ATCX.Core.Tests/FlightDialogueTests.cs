@@ -94,6 +94,22 @@ public class FlightDialogueTests
         Assert.Equal(1, audio.PlayCount);
     }
 
+    [Fact]
+    public void HoldingPointPersistsUntilDepartureAndRejectResetsSeat()
+    {
+        var session = new FlightContinuityEngine(Flight);
+        var dialogue = new FlightDialogue(session);
+        Assert.Equal(ControllerPosition.Clearance, dialogue.Receive("到达等待点", Zh, Now).Seat);
+        dialogue.Receive("正在推出", Zh, Now);
+        dialogue.Receive("正在滑出", Zh, Now);
+        var holding = dialogue.Receive("到达等待点", Zh, Now);
+        Assert.Contains("未签发起飞许可", holding.Message);
+        Assert.Equal(ControllerPosition.Tower, session.Tick(Now.AddMinutes(1), En)!.Seat);
+        dialogue.Receive("rolling", En, Now.AddMinutes(1));
+        Assert.Equal(FlightPhase.Takeoff, dialogue.Receive("taxiing out", En, Now.AddMinutes(1)).Phase);
+        Assert.Equal(ControllerPosition.Ground, dialogue.Receive("rejecting takeoff", En, Now.AddMinutes(1)).Seat);
+    }
+
     private sealed class FakeAudio : ITtsProvider, IAudioOutput
     {
         public string Name => "fake";

@@ -22,6 +22,7 @@ public sealed class DomesticAirportDirectory
         // Mainland China - major hubs
         new("ZBAA", "PEK", "北京首都国际机场", "Beijing Capital International Airport", "北京", DomesticRegion.MainlandChina),
         new("ZBAD", "PKX", "北京大兴国际机场", "Beijing Daxing International Airport", "北京", DomesticRegion.MainlandChina),
+        new("ZSJN", "TNA", "济南遥墙国际机场", "Jinan Yaoqiang International Airport", "济南", DomesticRegion.MainlandChina),
         new("ZSPD", "PVG", "上海浦东国际机场", "Shanghai Pudong International Airport", "上海", DomesticRegion.MainlandChina),
         new("ZSSS", "SHA", "上海虹桥国际机场", "Shanghai Hongqiao International Airport", "上海", DomesticRegion.MainlandChina),
         new("ZGGG", "CAN", "广州白云国际机场", "Guangzhou Baiyun International Airport", "广州", DomesticRegion.MainlandChina),

@@ -26,6 +26,8 @@ public sealed class FlightContinuityEngine
     private DateTimeOffset? lastContact, lastSample, entered;
     private (TrackingMode, NavigationMode, Language, bool)? previous;
     private FlightPhase? candidate;
+    private bool holdingPoint;
+    private bool pushbackComplete;
     private int confirmations;
     private DateTimeOffset? candidateSince;
     private TrackingMode? evidenceSource;
@@ -82,9 +84,20 @@ public sealed class FlightContinuityEngine
     private void ResetEvidence() { candidate = null; candidateSince = null; confirmations = 0; }
     private void Enter(FlightPhase phase, DateTimeOffset now)
     {
+        holdingPoint = pushbackComplete = false;
         Phase = phase;
         entered = now;
         ResetEvidence();
+    }
+
+    internal FlightContact GroundReport(bool atHoldingPoint, DateTimeOffset now, Language language)
+    {
+        var expected = atHoldingPoint ? FlightPhase.TaxiOut : FlightPhase.Pushback;
+        if (Phase != expected || Inputs.Observe(now).Sample is { OnGround: false })
+            return Contact(now, language, "请核对地面位置。", "Verify ground position.");
+        if (atHoldingPoint) holdingPoint = true;
+        else pushbackComplete = true;
+        return Contact(now, language);
     }
 
     public FlightContact Report(FlightPhase reported, DateTimeOffset now, Language language)
@@ -115,6 +128,17 @@ public sealed class FlightContinuityEngine
         previous = (tracking, nav, language, NearTarget(observation));
         lastContact = now;
         var (seat, chinese, english) = Prompts[Phase];
+        if (pushbackComplete)
+        {
+            chinese = "收到推出完成，报告滑行准备情况。";
+            english = "Pushback complete, roger. Report ready to taxi.";
+        }
+        if (holdingPoint)
+        {
+            seat = ControllerPosition.Tower;
+            chinese = "塔台收到等待点报告，跑道状态待核实，未签发起飞许可。";
+            english = "Tower, holding point report received. Runway status unverified. No takeoff clearance issued.";
+        }
         bool cn = language == Language.ChineseMandarin;
         string caution = tracking switch
         {
