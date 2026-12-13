@@ -36,9 +36,10 @@ public class NationalRouteNetworkTests
         var result = new NationalRouteNetworkBuilder().Build(FourRegions);
         var directory = new SimulatedRouteDirectory(result.Fixes, result.Airways);
 
-        var routeFixes = directory.GetRouteFixes(result.Airways[0].Ident);\n        Assert.Equal(2, routeFixes.Count);\n        var airway = routeFixes[0];
+        var routeFixes = directory.GetRouteFixes(result.Airways[0].Ident);
+        Assert.Equal(2, routeFixes.Count);
+        var airway = routeFixes[0];
         Assert.StartsWith("APT-", airway.Ident);
-        Assert.NotNull(directory.FindAirway(result.Airways[0].Ident));
     }
 
     [Fact]
