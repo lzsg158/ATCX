@@ -169,8 +169,12 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         }
     }
 
-    private static void RequestTrafficSnapshot(IntPtr handle)
+    private void RequestTrafficSnapshot(IntPtr handle)
     {
+        var expiry = DateTimeOffset.UtcNow.AddSeconds(-6);
+        foreach (var staleId in trafficSnapshot.Where(x => x.Value.ReceivedAtUtc < expiry).Select(x => x.Key).ToArray())
+            trafficSnapshot.Remove(staleId);
+        TrafficUpdated?.Invoke(this, trafficSnapshot.Values.ToArray());
         var hr = NativeMethods.SimConnect_RequestDataOnSimObjectType(handle, RequestTraffic,
             DefinitionTraffic, TrafficSearchRadiusMeters, SimConnectObjectTypeAircraft);
         if (hr < HResultOk) Marshal.ThrowExceptionForHR(hr);
