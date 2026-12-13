@@ -190,7 +190,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         if (size < requiredSize) return;
         var objectId = unchecked((uint)Marshal.ReadInt32(data, 16));
         if (objectId == UserObjectId) return;
-        var values = new double[5];
+        var values = new double[6];
         for (var i = 0; i < values.Length; i++)
             values[i] = Marshal.PtrToStructure<double>(IntPtr.Add(data, TrafficDataOffset + i * sizeof(double)));
         if (!double.IsFinite(values[0]) || values[0] is < -90 or > 90 ||
