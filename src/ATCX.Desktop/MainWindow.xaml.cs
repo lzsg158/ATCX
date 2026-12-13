@@ -31,8 +31,8 @@ public partial class MainWindow : Window
         if (rows.Count != 6) { Status.Text = "配置未加载，不能保存。"; return; }
         try
         {
-            Seats.CommitEdit(DataGridEditingUnit.Cell, true);
-            Seats.CommitEdit(DataGridEditingUnit.Row, true);
+
+
             var settings = new ControllerVoiceAssignments();
             foreach (var row in rows)
                 settings.SetSelection(new(row.Position, Clean(row.Chinese), Clean(row.English)));
