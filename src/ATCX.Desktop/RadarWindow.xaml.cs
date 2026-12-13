@@ -51,6 +51,7 @@ public partial class RadarWindow : Window
         foreach (var track in updatedTracks)
             tracks[track.TrackId] = track;
         TrafficCountText.Text = $"{tracks.Count} TARGET{(tracks.Count == 1 ? "" : "S")}";
+        EvaluateAutomation();
         DrawRadar();
     }
 
@@ -159,7 +160,10 @@ public partial class RadarWindow : Window
             var pb = ToCanvas(projection.Project(b.Position), centerX, centerY, radius);
             var alertBrush = alert.Level == AccAlertLevel.Warning ? new SolidColorBrush(Color.FromRgb(248, 113, 113)) : new SolidColorBrush(Color.FromRgb(251, 191, 36));
             AddLine(pa.X, pa.Y, pb.X, pb.Y, alertBrush, 2);
-            AddText($"{alert.Level.ToString().ToUpperInvariant()} {alert.HorizontalNm:F1}NM/{alert.VerticalFeet:F0}FT", (pa.X + pb.X) / 2, (pa.Y + pb.Y) / 2 - 14, alert.Level == AccAlertLevel.Warning ? "#F87171" : "#FBBF24");
+            var cpaText = alert.TimeToClosestPointMinutes is double cpaMinutes && alert.PredictedHorizontalNm is double cpaDistance
+                ? $"CPA {cpaDistance:F1}NM/{cpaMinutes:F1}MIN"
+                : $"{alert.HorizontalNm:F1}NM/{alert.VerticalFeet:F0}FT";
+            AddText($"{alert.Level.ToString().ToUpperInvariant()} {cpaText}", (pa.X + pb.X) / 2, (pa.Y + pb.Y) / 2 - 14, alert.Level == AccAlertLevel.Warning ? "#F87171" : "#FBBF24");
         }
 
         foreach (var track in tracks.Values)
