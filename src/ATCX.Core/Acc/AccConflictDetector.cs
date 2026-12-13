@@ -65,6 +65,9 @@ public sealed class AccConflictDetector
         result = default;
         if (!ValidTrack(a) || !ValidTrack(b)) return false;
 
+        if (Math.Abs(a.TurnRateDegreesPerMinute) > 0.01 || Math.Abs(b.TurnRateDegreesPerMinute) > 0.01)
+            return TryCalculateTurningCpa(a, b, out result);
+
         var meanLatitude = (a.Position.Latitude + b.Position.Latitude) * 0.5 * Math.PI / 180;
         var deltaLatitude = (b.Position.Latitude - a.Position.Latitude) * Math.PI / 180;
         var deltaLongitudeDegrees = AccRadarProjection.NormalizeLongitude(b.Position.Longitude - a.Position.Longitude);
@@ -110,7 +113,54 @@ public sealed class AccConflictDetector
         double.IsFinite(track.Position.Longitude) && track.Position.Longitude is >= -180 and <= 180 &&
         double.IsFinite(track.GroundSpeedKnots) && track.GroundSpeedKnots >= 0 &&
         double.IsFinite(track.TrackDegrees) && double.IsFinite(track.AltitudeFeet) &&
-        double.IsFinite(track.VerticalSpeedFpm);
+        double.IsFinite(track.VerticalSpeedFpm) &&
+        double.IsFinite(track.TurnRateDegreesPerMinute) && Math.Abs(track.TurnRateDegreesPerMinute) <= 360;
+
+    private bool TryCalculateTurningCpa(AccAircraftTrack a, AccAircraftTrack b, out CpaResult result)
+    {
+        result = default;
+        var meanLatitude = (a.Position.Latitude + b.Position.Latitude) * 0.5 * Math.PI / 180;
+        var east0 = EarthRadiusNm * AccRadarProjection.NormalizeLongitude(b.Position.Longitude - a.Position.Longitude) * Math.PI / 180 * Math.Cos(meanLatitude);
+        var north0 = EarthRadiusNm * (b.Position.Latitude - a.Position.Latitude) * Math.PI / 180;
+        var currentHorizontal = Math.Sqrt(east0 * east0 + north0 * north0);
+        var currentVertical = Math.Abs(a.AltitudeFeet - b.AltitudeFeet);
+        var bestDistance = currentHorizontal;
+        var bestTimeMinutes = 0.0;
+        const double stepMinutes = 5.0 / 60.0;
+        for (var timeMinutes = stepMinutes; timeMinutes <= PredictionHorizonMinutes + 1e-9; timeMinutes += stepMinutes)
+        {
+            var t = Math.Min(timeMinutes, PredictionHorizonMinutes);
+            var da = TurnDisplacement(a.GroundSpeedKnots, a.TrackDegrees, a.TurnRateDegreesPerMinute, t);
+            var db = TurnDisplacement(b.GroundSpeedKnots, b.TrackDegrees, b.TurnRateDegreesPerMinute, t);
+            var east = east0 + db.East - da.East;
+            var north = north0 + db.North - da.North;
+            var distance = Math.Sqrt(east * east + north * north);
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                bestTimeMinutes = t;
+            }
+            if (t >= PredictionHorizonMinutes) break;
+        }
+        var predictedVertical = Math.Abs((a.AltitudeFeet - b.AltitudeFeet) +
+            (a.VerticalSpeedFpm - b.VerticalSpeedFpm) * (bestTimeMinutes / 60.0));
+        result = new CpaResult(bestDistance, bestTimeMinutes, predictedVertical, currentHorizontal, currentVertical);
+        return true;
+    }
+
+    private static (double East, double North) TurnDisplacement(
+        double speedKnots, double headingDegrees, double turnRateDegreesPerMinute, double timeMinutes)
+    {
+        var heading0 = headingDegrees * Math.PI / 180;
+        var angularRatePerHour = turnRateDegreesPerMinute * Math.PI / 180 * 60;
+        var timeHours = timeMinutes / 60;
+        if (Math.Abs(angularRatePerHour) < 1e-8)
+            return (speedKnots * Math.Sin(heading0) * timeHours,
+                speedKnots * Math.Cos(heading0) * timeHours);
+        var heading1 = heading0 + angularRatePerHour * timeHours;
+        return (speedKnots * (Math.Cos(heading0) - Math.Cos(heading1)) / angularRatePerHour,
+            speedKnots * (Math.Sin(heading1) - Math.Sin(heading0)) / angularRatePerHour);
+    }
 
     private static (double East, double North) Velocity(double speedKnots, double trackDegrees)
     {
