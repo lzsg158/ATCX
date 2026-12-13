@@ -160,4 +160,31 @@ public class AccCoreTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new AccConflictDetector(5, 1000, 61));
     }
 
+    [Fact]
+    public void PredictsVerticalSeparationUsingClimbAndDescentRates()
+    {
+        var detector = new AccConflictDetector(5, 1000, 10);
+        var a = new AccAircraftTrack("CCA123", new GeoPoint(0, 0), 30000, 300, 90,
+            VerticalSpeedFpm: 1000);
+        var b = new AccAircraftTrack("CES456", new GeoPoint(0, 0.05), 31000, 300, 270,
+            VerticalSpeedFpm: -1000);
+
+        Assert.True(detector.TryCalculateCpa(a, b, out var cpa));
+        Assert.Equal(1000, cpa.CurrentVerticalFeet);
+        Assert.True(cpa.VerticalFeet < 1000);
+        Assert.True(cpa.VerticalFeet < cpa.CurrentVerticalFeet);
+    }
+
+    [Fact]
+    public void DoesNotWarnWhenVerticalRatesIncreaseSeparationAtCpa()
+    {
+        var detector = new AccConflictDetector(5, 1000, 10);
+        var a = new AccAircraftTrack("CCA123", new GeoPoint(0, 0), 30000, 300, 90,
+            VerticalSpeedFpm: -1000);
+        var b = new AccAircraftTrack("CES456", new GeoPoint(0, 0.05), 31000, 300, 270,
+            VerticalSpeedFpm: 1000);
+
+        Assert.Empty(detector.Detect(new[] { a, b }));
+    }
+
 }
