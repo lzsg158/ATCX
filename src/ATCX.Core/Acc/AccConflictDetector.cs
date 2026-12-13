@@ -1,8 +1,8 @@
 namespace ATCX.Core.Acc;
 
 /// <summary>
-/// Training-only closest-point-of-approach predictor. Uses constant current ground velocity
-/// and constant altitude; it is not a certified separation tool or a substitute for ATC judgement.
+/// Training-only CPA predictor using constant turn rate and vertical speed when supplied;
+/// it is not a certified separation tool or a substitute for ATC judgement.
 /// </summary>
 public sealed class AccConflictDetector
 {
