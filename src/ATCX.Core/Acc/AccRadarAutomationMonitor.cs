@@ -6,6 +6,9 @@ public sealed class AccRadarAutomationMonitor
     private readonly AccAutomationEngine engine;
     private readonly Dictionary<string, string> currentSectors = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (double Heading, DateTimeOffset AtUtc)> previousHeadings = new(StringComparer.OrdinalIgnoreCase);
+    private readonly AccConflictLifecycleTracker conflictLifecycle = new();
+    private readonly AccHandoffCoordinator handoffCoordinator = new();
+    private readonly AccControlAdvisor controlAdvisor = new();
 
     public AccRadarAutomationMonitor(AccSectorDirectory sectors, AccConflictDetector? conflictDetector = null)
     {
@@ -42,7 +45,16 @@ public sealed class AccRadarAutomationMonitor
         foreach (var staleId in previousHeadings.Keys.Where(x => !activeIds.Contains(x)).ToArray())
             previousHeadings.Remove(staleId);
 
-        return snapshot;
+        var nowUtc = eligibleTracks.Length == 0 ? DateTimeOffset.UtcNow : eligibleTracks.Max(x => x.UpdatedAtUtc).ToUniversalTime();
+        var conflictEvents = conflictLifecycle.Update(snapshot.Conflicts, nowUtc);
+        var activeConflicts = conflictLifecycle.GetActive(nowUtc);
+        var handoffWorkflows = handoffCoordinator.UpdateRecommendations(snapshot.Handoffs, nowUtc);
+        return snapshot with
+        {
+            ConflictEvents = conflictEvents,
+            HandoffWorkflows = handoffWorkflows,
+            ControlAdvisories = controlAdvisor.Build(activeConflicts)
+        };
     }
 
     private double EstimateTurnRate(string trackId, double heading, DateTimeOffset atUtc)
