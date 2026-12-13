@@ -1,0 +1,6 @@
+<Window x:Class="ATCX.Desktop.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="ATCX | 管制音色设置" Width="900" Height="560" MinWidth="640" MinHeight="420" Loaded="LoadSettings">
+<DockPanel Margin="24">
+<StackPanel DockPanel.Dock="Top"><TextBlock Text="ATCX · 管制音色设置" FontSize="26" FontWeight="Bold"/><TextBlock Text="模拟器：尚未连接（连接模块待开发）" Margin="0,8"/><TextBlock Text="每个席位独立填写中英文音色 ID；留空表示未选择。" Margin="0,8"/></StackPanel>
+<StackPanel DockPanel.Dock="Bottom"><Button Content="保存音色配置" Click="SaveSettings" Padding="12,8" HorizontalAlignment="Left"/><TextBlock x:Name="Status" Margin="0,10" TextWrapping="Wrap"/></StackPanel>
+<DataGrid x:Name="Seats" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False" Margin="0,12"><DataGrid.Columns><DataGridTextColumn Header="管制席位" Binding="{Binding Name}" IsReadOnly="True" Width="*"/><DataGridTextColumn Header="中文音色 ID" Binding="{Binding Chinese}" Width="2*"/><DataGridTextColumn Header="英文音色 ID" Binding="{Binding English}" Width="2*"/></DataGrid.Columns></DataGrid>
+</DockPanel></Window>
