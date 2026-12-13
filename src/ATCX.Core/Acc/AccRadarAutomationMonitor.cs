@@ -57,6 +57,9 @@ public sealed class AccRadarAutomationMonitor
         };
     }
 
+    public bool TrySetHandoffStatus(string callsign, AccHandoffStatus status, DateTimeOffset nowUtc) =>
+        handoffCoordinator.TrySetStatus(callsign, status, nowUtc);
+
     private double EstimateTurnRate(string trackId, double heading, DateTimeOffset atUtc)
     {
         var normalized = NormalizeHeading(heading);
