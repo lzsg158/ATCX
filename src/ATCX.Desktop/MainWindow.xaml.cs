@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using ATCX.Core.Domain;
 using ATCX.Speech.Doubao;
+using ATCX.SimConnect.Windows;
 
 namespace ATCX.Desktop;
 
@@ -23,6 +24,26 @@ public partial class MainWindow : Window
 
     private readonly VoicePreviewService preview = new(new DoubaoTtsProvider(DoubaoTtsOptions.FromEnvironment()), new WindowsAudioOutput());
     private CancellationTokenSource? previewCancellation;
+    private SimConnectNativeClient? simConnectClient;
+
+    private async void ConnectSimulator(object sender, RoutedEventArgs e)
+    {
+        if (simConnectClient?.IsConnected == true) { Status.Text = "SimConnect 已连接。"; return; }
+        try
+        {
+            simConnectClient = new SimConnectNativeClient("ATCX");
+            simConnectClient.StatusChanged += (_, message) => Dispatcher.Invoke(() => Status.Text = message);
+            Status.Text = "正在启动 SimConnect 连接……请先启动 MSFS 2024 并载入飞机。";
+            await simConnectClient.StartAsync();
+        }
+        catch (Exception ex) { Status.Text = "SimConnect 启动失败：" + ex.Message; }
+    }
+
+    protected override async void OnClosed(EventArgs e)
+    {
+        if (simConnectClient is not null) await simConnectClient.DisposeAsync();
+        base.OnClosed(e);
+    }
 
     private async void PreviewVoice(object sender, RoutedEventArgs e) => await RunPreviewAsync(false);
     private async void PreviewSeat(object sender, RoutedEventArgs e) => await RunPreviewAsync(true);
