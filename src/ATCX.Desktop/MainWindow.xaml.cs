@@ -26,6 +26,16 @@ public partial class MainWindow : Window
     private CancellationTokenSource? previewCancellation;
     private SimConnectNativeClient? simConnectClient;
     private RadarWindow? radarWindow;
+    private FlightWindow? flightWindow;
+
+    private void OpenFlight(object sender, RoutedEventArgs e)
+    {
+        if (flightWindow is not null) { flightWindow.Activate(); return; }
+        flightWindow = new FlightWindow(rows) { Owner = this };
+        flightWindow.Closed += (_, _) => flightWindow = null;
+        flightWindow.Show();
+    }
+
     private ATCX.Core.Acc.AccSectorDirectory? radarSectors;
     private ATCX.Core.Acc.SimulatedRouteDirectory? simulatedRouteDirectory;
 
@@ -159,7 +169,7 @@ public partial class MainWindow : Window
             if (sender is Button button) button.IsEnabled = false;
             await ReleaseSimulatorAsync();
             simConnectClient = new SimConnectNativeClient("ATCX");
-            simConnectClient.StatusChanged += (_, message) => Dispatcher.Invoke(() => { Status.Text = message; SimulatorBadge.Text = message.StartsWith("Connected;", StringComparison.Ordinal) ? "●  SimConnect 已连接" : "●  " + message; });
+            simConnectClient.StatusChanged += (_, message) => Dispatcher.Invoke(() => { if (message == "Disconnected") flightWindow?.Publish(null); Status.Text = message; SimulatorBadge.Text = message.StartsWith("Connected;", StringComparison.Ordinal) ? "●  SimConnect 已连接" : "●  " + message; });
             simConnectClient.TrafficUpdated += (_, traffic) => Dispatcher.Invoke(() =>
             {
                 var tracks = traffic.Select(item => ATCX.Core.Acc.SimConnectAccTrackAdapter.FromAiAircraft(
@@ -171,6 +181,9 @@ public partial class MainWindow : Window
             });
             simConnectClient.TelemetryUpdated += (_, telemetry) => Dispatcher.Invoke(() =>
             {
+                if (telemetry.OnGround is bool ground && telemetry.GroundSpeedKnots is double speed)
+                    flightWindow?.Publish(new(telemetry.ReceivedAtUtc, ground, telemetry.AltitudeFeet,
+                        telemetry.VerticalSpeedFpm, speed));
                 TelemetryText.Text = $"位置 {telemetry.LatitudeDegrees:F4}, {telemetry.LongitudeDegrees:F4}  |  高度 {telemetry.AltitudeFeet:F0} ft\n空速 {telemetry.IndicatedAirspeedKnots:F0} kt  |  航向 {telemetry.TrueHeadingDegrees:F0}°  |  垂直速度 {telemetry.VerticalSpeedFpm:F0} fpm\nCOM1 {telemetry.Com1ActiveMhz:F3} / {telemetry.Com1StandbyMhz:F3} MHz  |  COM2 {telemetry.Com2ActiveMhz:F3} / {telemetry.Com2StandbyMhz:F3} MHz";
                 try
                 {
