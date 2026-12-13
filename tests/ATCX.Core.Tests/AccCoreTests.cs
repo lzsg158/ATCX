@@ -68,7 +68,7 @@ public class AccCoreTests
         var alerts = detector.Detect(new[]
         {
             new AccAircraftTrack("CCA123", new GeoPoint(5, 105), 30000, 420, 90),
-            new AccAircraftTrack("CES456", new GeoPoint(5.03, 105), 30500, 410, 270)
+            new AccAircraftTrack("CES456", new GeoPoint(5.05, 105), 30500, 410, 270)
         });
         var alert = Assert.Single(alerts);
         Assert.Equal(AccAlertLevel.Caution, alert.Level);
