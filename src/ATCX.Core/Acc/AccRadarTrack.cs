@@ -4,7 +4,7 @@ public enum AccTrafficSource { OwnAircraft, AiAircraft, MultiplayerAircraft, Tra
 
 public sealed record AccRadarTrack(
     string TrackId, string Callsign, GeoPoint Position, double AltitudeFeet,
-    double GroundSpeedKnots, double TrackDegrees, AccTrafficSource Source,
+    double IndicatedAirspeedKnots, double TrackDegrees, AccTrafficSource Source,
     DateTimeOffset UpdatedAtUtc);
 
 /// <summary>Maps the currently available MSFS user-aircraft telemetry into the ACC track model.</summary>
