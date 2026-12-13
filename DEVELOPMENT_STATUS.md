@@ -288,3 +288,10 @@
 
 ### 本轮结论 · 2026-12-14
 代码提交 0e5a8f6 的 [Release 构建和 xUnit](https://github.com/lzsg158/ATCX/actions/runs/49172442639) 通过 148/148，编译 0 警告、0 错误。阶段明细、复现、双语通话表和未验项目见 [CCA1234 验收记录](docs/CCA1234-ACCEPTANCE.md)。[草稿 PR #2](https://github.com/lzsg158/ATCX/pull/2) 保留，包含 #1 的基线。下一步为 Windows 运行验收、原生通信和第三方机模适配，尚无实飞结论。
+
+### 阶段 6 · 状态机时间顺序保护（2026-12-14）
+- 检查 FlightContinuityEngine 的阶段报告与遥测 Tick，发现旧时间戳事件可能在较新的阶段记录之后再次进入状态处理。
+- 新增单调时间保护：迟到的人工阶段报告被忽略并返回双语说明；时间倒退的 Tick 不触发阶段推进；地面报告和直接联系不会把最后联系时间回拨。
+- 新增 OutOfOrderReportsAndTicksCannotMoveFlightStateOrClockBackwards 回归测试。
+- CI run 49181337677（提交 b1ec17d）：Release 构建成功，0 warnings、0 errors；150/150 tests passed。
+- 本阶段是 Core 状态机与跨平台自动化测试结果，不代表 SimConnect 原生连接/断线重连已在 Windows 实机验证。PR #2 继续保持 Draft，不合并。
