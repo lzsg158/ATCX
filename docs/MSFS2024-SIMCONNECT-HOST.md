@@ -58,3 +58,22 @@ Important limits:
 - This is read-only telemetry. It does not yet dispatch COM key events or write to any aircraft.
 - Frequency values are requested as MHz FLOAT64 and must be checked against actual MSFS 2024 runtime values; if the SDK reports a different representation, the decoder must be corrected before enabling tuning.
 - A successful CI build does not verify native ABI, DLL compatibility, SimVar names/units or runtime packet layout. Windows/MSFS 2024 integration testing is still required.
+
+## Nearby AI aircraft traffic snapshots (2026-12-13)
+
+The native host now also registers a second data definition for nearby aircraft and periodically calls `SimConnect_RequestDataOnSimObjectType` with `SIMCONNECT_SIMOBJECT_TYPE_AIRCRAFT` and a 200,000 metre radius (the documented maximum). Each one-shot query returns object snapshots; the host reads object ID, latitude, longitude, altitude, ground velocity, true heading and fixed-width `ATC ID` (`STRING32`). The result is exposed as `TrafficUpdated` and converted into `AccRadarTrack` entries for the radar.
+
+Implementation notes:
+- The traffic request is a one-shot object-type query repeated by the host every two seconds, not a periodic per-object data subscription.
+- Old object snapshots expire after six seconds so departed/despawned targets do not remain indefinitely.
+- Missing ATC IDs fall back to a stable `AI-{objectId}` label.
+- AI targets use ground speed; the user-aircraft panel continues to use indicated airspeed. These are intentionally kept as separate values.
+- `SIMCONNECT_DATATYPE_STRING32` is fixed-width; strings/structures use `NULL` as the units argument.
+- This stage is for simulator AI aircraft discoverable by SimConnect. It does not claim online multiplayer player coverage. Microsoft documents multiplayer-specific restrictions around subscriptions to AI object IDs; a separate multiplayer traffic strategy and MSFS 2024 runtime verification are still required.
+- Native DLL ABI, packet layout, SimVar availability and real simulator behaviour are not proven by Linux CI. Test with MSFS 2024 on Windows x64 before calling this feature production-ready.
+
+Official MSFS 2024 references:
+- https://docs.flightsimulator.com/msfs2024/flighting/programming-apis/simconnect/api-reference/events-and-data/simconnect_requestdataonsimobjecttype/
+- https://docs.flightsimulator.com/msfs2024/flighting/programming-apis/simconnect/api-reference/structures-and-enumerations/simconnect_recv_simobject_data/
+- https://docs.flightsimulator.com/msfs2024/flighting/programming-apis/simconnect/api-reference/structures-and-enumerations/simconnect_datatype/
+- https://docs.flightsimulator.com/msfs2024/retail/programming-apis/simconnect/api-reference/events-and-data/simconnect_addtodatadefinition/
