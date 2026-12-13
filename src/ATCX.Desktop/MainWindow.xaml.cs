@@ -48,6 +48,17 @@ public partial class MainWindow : Window
         {
             simConnectClient = new SimConnectNativeClient("ATCX");
             simConnectClient.StatusChanged += (_, message) => Dispatcher.Invoke(() => { Status.Text = message; SimulatorBadge.Text = message.Contains("Connected", StringComparison.OrdinalIgnoreCase) ? "●  SimConnect 已连接" : "●  " + message; });
+            simConnectClient.TrafficUpdated += (_, traffic) => Dispatcher.Invoke(() =>
+            {
+                var tracks = traffic.Select(item => new ATCX.Core.Acc.AccRadarTrack(
+                    item.TrackId, item.Callsign,
+                    new ATCX.Core.Acc.GeoPoint(item.LatitudeDegrees, item.LongitudeDegrees),
+                    item.AltitudeFeet, 0, item.TrueHeadingDegrees,
+                    ATCX.Core.Acc.AccTrafficSource.AiAircraft, item.ReceivedAtUtc,
+                    item.GroundSpeedKnots)).ToArray();
+                radarWindow?.UpdateTrafficTracks(tracks);
+                Status.Text = $"已接收模拟器 AI 飞机目标：{tracks.Length} 架";
+            });
             simConnectClient.TelemetryUpdated += (_, telemetry) => Dispatcher.Invoke(() =>
             {
                 TelemetryText.Text = $"位置 {telemetry.LatitudeDegrees:F4}, {telemetry.LongitudeDegrees:F4}  |  高度 {telemetry.AltitudeFeet:F0} ft\n空速 {telemetry.IndicatedAirspeedKnots:F0} kt  |  航向 {telemetry.TrueHeadingDegrees:F0}°  |  垂直速度 {telemetry.VerticalSpeedFpm:F0} fpm\nCOM1 {telemetry.Com1ActiveMhz:F3} / {telemetry.Com1StandbyMhz:F3} MHz  |  COM2 {telemetry.Com2ActiveMhz:F3} / {telemetry.Com2StandbyMhz:F3} MHz";
