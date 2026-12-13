@@ -27,6 +27,12 @@
                         <TextBlock Text="OWN AIRCRAFT ONLY · AI / MULTIPLAYER NOT CONNECTED" Foreground="#FBBF24" FontSize="9" Margin="0,3,0,0"/>
                     </StackPanel>
                 </Border>
+                <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Background="#E0112030" CornerRadius="6" Padding="10" Margin="12">
+                    <StackPanel MaxWidth="360">
+                        <TextBlock Text="ACC AUTOMATION" Foreground="#67E8F9" FontSize="10"/>
+                        <TextBlock x:Name="AutomationText" Text="等待配置模拟扇区" Foreground="#E5EDF7" FontSize="10" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    </StackPanel>
+                </Border>
                 <Border HorizontalAlignment="Right" VerticalAlignment="Top" Background="#C0112030" CornerRadius="6" Padding="10" Margin="12">
                     <StackPanel>
                         <TextBlock Text="SCOPE" Foreground="#67E8F9" FontSize="10"/>
