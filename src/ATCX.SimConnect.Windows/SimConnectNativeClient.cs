@@ -1,3 +1,19 @@
+internal delegate void SimConnectDispatchProc(IntPtr data, uint size, IntPtr context);
+
+internal interface ISimConnectNativeApi
+{
+    int SimConnect_Open(out IntPtr handle, string applicationName, IntPtr windowHandle,
+        uint userEventWin32, IntPtr eventHandle, uint configIndex);
+    int SimConnect_CallDispatch(IntPtr handle, SimConnectDispatchProc callback, IntPtr context);
+    int SimConnect_AddToDataDefinition(IntPtr handle, uint definitionId, string datumName,
+        string unitsName, uint datumType, float epsilon, uint datumId);
+    int SimConnect_RequestDataOnSimObject(IntPtr handle, uint requestId, uint definitionId,
+        uint objectId, uint period, uint flags, uint origin, uint interval, uint limit);
+    int SimConnect_RequestDataOnSimObjectType(IntPtr handle, uint requestId, uint definitionId,
+        uint radiusMeters, uint objectType);
+    int SimConnect_Close(IntPtr handle);
+}
+
 using System.Runtime.InteropServices;
 
 namespace ATCX.SimConnect.Windows;
@@ -45,6 +61,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         "COM AVAILABLE:1", "COM AVAILABLE:2"
     };
     private readonly string clientName;
+    private readonly ISimConnectNativeApi native;
     private readonly CancellationTokenSource stop = new();
     private readonly Dictionary<uint, SimConnectTrafficSnapshot> trafficSnapshot = new();
     private DateTimeOffset nextTrafficRequestUtc = DateTimeOffset.MinValue;
@@ -70,9 +87,17 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
 
     public SimConnectNativeClient(string clientName = "ATCX", string? dllPath = null)
     {
+        native = new NativeMethods();
         this.clientName = string.IsNullOrWhiteSpace(clientName) ? "ATCX" : clientName;
         if (!string.IsNullOrWhiteSpace(dllPath))
             Environment.SetEnvironmentVariable("ATCX_SIMCONNECT_DLL", dllPath);
+    }
+
+    // Internal injection seam: tests exercise lifecycle/error paths without loading SimConnect.dll.
+    internal SimConnectNativeClient(ISimConnectNativeApi native, string clientName = "ATCX")
+    {
+        this.native = native ?? throw new ArgumentNullException(nameof(native));
+        this.clientName = string.IsNullOrWhiteSpace(clientName) ? "ATCX" : clientName;
     }
 
     /// <summary>
@@ -94,7 +119,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         try
         {
             SetState("Loading SimConnect native library");
-            var hr = NativeMethods.SimConnect_Open(out handle, clientName, IntPtr.Zero, 0, IntPtr.Zero, 0);
+            var hr = native.SimConnect_Open(out handle, clientName, IntPtr.Zero, 0, IntPtr.Zero, 0);
             if (hr < HResultOk || handle == IntPtr.Zero)
                 Marshal.ThrowExceptionForHR(hr < HResultOk ? hr : unchecked((int)0x80004005));
 
@@ -109,7 +134,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
 
             while (!linked.IsCancellationRequested)
             {
-                var dispatchHr = NativeMethods.SimConnect_CallDispatch(handle, DispatchCallback, IntPtr.Zero);
+                var dispatchHr = native.SimConnect_CallDispatch(handle, DispatchCallback, IntPtr.Zero);
                 if (dispatchHr < HResultOk)
                     Marshal.ThrowExceptionForHR(dispatchHr);
                 if (DateTimeOffset.UtcNow >= nextTrafficRequestUtc)
@@ -144,7 +169,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             connected = false;
             if (handle != IntPtr.Zero)
             {
-                try { NativeMethods.SimConnect_Close(handle); }
+                try { native.SimConnect_Close(handle); }
                 catch { /* Preserve the original connection/dispatch failure. */ }
             }
             SetState("Disconnected");
@@ -231,7 +256,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         for (uint i = 0; i < fields.Length; i++)
         {
             var field = fields[i];
-            var hr = NativeMethods.SimConnect_AddToDataDefinition(handle, DefinitionTraffic,
+            var hr = native.SimConnect_AddToDataDefinition(handle, DefinitionTraffic,
                 field.Name, field.Units, field.Type, 0, i);
             if (hr < HResultOk) Marshal.ThrowExceptionForHR(hr);
         }
@@ -243,7 +268,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         foreach (var staleId in trafficSnapshot.Where(x => x.Value.ReceivedAtUtc < expiry).Select(x => x.Key).ToArray())
             trafficSnapshot.Remove(staleId);
         TrafficUpdated?.Invoke(this, trafficSnapshot.Values.ToArray());
-        var hr = NativeMethods.SimConnect_RequestDataOnSimObjectType(handle, RequestTraffic,
+        var hr = native.SimConnect_RequestDataOnSimObjectType(handle, RequestTraffic,
             DefinitionTraffic, TrafficSearchRadiusMeters, SimConnectObjectTypeAircraft);
         if (hr < HResultOk) Marshal.ThrowExceptionForHR(hr);
     }
@@ -295,7 +320,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
                 fields[i], units, Float64, 0, i);
             if (hr < HResultOk) Marshal.ThrowExceptionForHR(hr);
         }
-        var requestHr = NativeMethods.SimConnect_RequestDataOnSimObject(handle, id,
+        var requestHr = native.SimConnect_RequestDataOnSimObject(handle, id,
             id, UserObjectId, SimConnectPeriodSecond, 0, 0, 0, 0);
         if (requestHr < HResultOk) Marshal.ThrowExceptionForHR(requestHr);
     }
@@ -359,13 +384,13 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     }
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-    private delegate void DispatchProc(IntPtr data, uint size, IntPtr context);
+    internal delegate void DispatchProc(IntPtr data, uint size, IntPtr context);
 
-    private static class NativeMethods
+    private sealed class NativeMethods : ISimConnectNativeApi
     {
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_Open", CharSet = CharSet.Ansi,
             CallingConvention = CallingConvention.StdCall)]
-        internal static extern int SimConnect_Open(out IntPtr handle, string applicationName,
+        public extern int SimConnect_Open(out IntPtr handle, string applicationName,
             IntPtr windowHandle, uint userEventWin32, IntPtr eventHandle, uint configIndex);
 
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_CallDispatch",
