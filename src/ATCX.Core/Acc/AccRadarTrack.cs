@@ -24,4 +24,22 @@ public static class SimConnectAccTrackAdapter
             new GeoPoint(latitudeDegrees, longitudeDegrees), altitudeFeet,
             indicatedAirspeedKnots, trackDegrees, AccTrafficSource.OwnAircraft, receivedAtUtc);
     }
+    public static AccRadarTrack FromAiAircraft(
+        string trackId, string callsign, double latitudeDegrees, double longitudeDegrees,
+        double altitudeFeet, double groundSpeedKnots, double trackDegrees, DateTimeOffset receivedAtUtc)
+    {
+        if (string.IsNullOrWhiteSpace(trackId)) throw new ArgumentException("Track ID is required.", nameof(trackId));
+        if (string.IsNullOrWhiteSpace(callsign)) throw new ArgumentException("Callsign is required.", nameof(callsign));
+        if (!double.IsFinite(latitudeDegrees) || latitudeDegrees is < -90 or > 90 ||
+            !double.IsFinite(longitudeDegrees) || longitudeDegrees is < -180 or > 180)
+            throw new ArgumentOutOfRangeException(nameof(latitudeDegrees), "Aircraft coordinates are invalid.");
+        if (!double.IsFinite(altitudeFeet) || !double.IsFinite(groundSpeedKnots) ||
+            !double.IsFinite(trackDegrees) || trackDegrees is < 0 or >= 360)
+            throw new ArgumentOutOfRangeException(nameof(altitudeFeet), "Aircraft telemetry is invalid.");
+
+        return new AccRadarTrack(trackId, callsign.Trim(),
+            new GeoPoint(latitudeDegrees, longitudeDegrees), altitudeFeet,
+            0, trackDegrees, AccTrafficSource.AiAircraft, receivedAtUtc, groundSpeedKnots);
+    }
+
 }
