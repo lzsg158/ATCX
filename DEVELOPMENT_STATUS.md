@@ -94,3 +94,9 @@
 - 新增 `TelemetryUpdated` 事件输出结构化快照；当前只读，不发送调频事件、不写飞机数据。
 - 依据 MSFS 2024 官方 API：`SimConnect_AddToDataDefinition`、`SimConnect_RequestDataOnSimObject` 和 `SIMCONNECT_RECV_SIMOBJECT_DATA`；用户飞机对象使用 `SIMCONNECT_OBJECT_ID_USER`，适用于联机模式下读取用户自身飞机。
 - COM 频率按 MHz FLOAT64 请求，真实模拟器返回值/单位和 native 数据包布局仍需 Windows + MSFS 2024 实机核验；在此之前不启用真实调频。
+
+
+## 遥测面板 UI 接入（2026-12-13）
+- WPF 主界面新增 Simulator Telemetry 面板，订阅 SimConnect host 的 `TelemetryUpdated` 事件，展示经纬度、高度、指示空速、真航向、垂直速度及 COM1/COM2 主备频率。
+- 当前数据面板只有在真实 SimConnect 回调收到数据后才会更新；未连接时显示等待状态。
+- 最新 CI 将在本轮提交后确认。UI/编译通过不代表已在真实 MSFS 2024 中验证 SimVar 值或频率解码。
