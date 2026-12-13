@@ -261,3 +261,6 @@
 
 - 最终 CI run 49110406773：112/112 tests passed，0 warnings、0 errors。覆盖信息级外圈告警测试及此前冲突生命周期、四级升级/降级、移交状态机、人工复核和转弯率估算测试。
 - Windows installer workflow run 49110099797：成功生成 ATCX-Windows-Installer artifact，大小约 50.8 MB；该构建包含本阶段雷达 UI 和 WPF 按钮。后续改动仅为 Core 测试/文档，不影响安装器 UI 构建。
+
+- 最终默认分支复核 CI run 49110887135：112/112 tests passed，0 warnings、0 errors。
+- 最终 Windows installer run 49110887177：成功，生成 ATCX-Windows-Installer artifact（约 50.8 MB），包含本阶段当前源码构建。该 artifact 保留期按 GitHub Actions 设置执行。
