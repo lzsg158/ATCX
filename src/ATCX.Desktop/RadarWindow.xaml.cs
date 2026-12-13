@@ -7,7 +7,9 @@ namespace ATCX.Desktop;
 
 public partial class RadarWindow : Window
 {
-    private AccRadarTrack? ownAircraft;
+    private readonly Dictionary<string, AccRadarTrack> tracks = new(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyList<GeoPoint> routePath = [];
+    private double rangeNm = 80;
 
     public RadarWindow()
     {
@@ -17,7 +19,7 @@ public partial class RadarWindow : Window
 
     public void UpdateOwnAircraft(AccRadarTrack track)
     {
-        ownAircraft = track;
+        tracks[track.TrackId] = track;
         ConnectionStatus.Text = "● MSFS 用户飞机已接入";
         ConnectionStatus.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
         CallsignText.Text = track.Callsign;
@@ -25,6 +27,32 @@ public partial class RadarWindow : Window
         SpeedText.Text = $"{track.GroundSpeedKnots:N0} kt";
         HeadingText.Text = $"{track.TrackDegrees:000}°";
         PositionText.Text = $"{track.Position.Latitude:F3}, {track.Position.Longitude:F3}";
+        TrafficCountText.Text = $"{tracks.Count} TARGET{(tracks.Count == 1 ? "" : "S")}";
+        DrawRadar();
+    }
+
+    public void UpdateTrafficTracks(IEnumerable<AccRadarTrack> updatedTracks)
+    {
+        ArgumentNullException.ThrowIfNull(updatedTracks);
+        foreach (var track in updatedTracks)
+            tracks[track.TrackId] = track;
+        TrafficCountText.Text = $"{tracks.Count} TARGET{(tracks.Count == 1 ? "" : "S")}";
+        DrawRadar();
+    }
+
+    public void SetRoutePath(IEnumerable<GeoPoint> points, string status = "模拟航路")
+    {
+        ArgumentNullException.ThrowIfNull(points);
+        routePath = points.ToArray();
+        RouteStatusText.Text = status;
+        DrawRadar();
+    }
+
+    public void SetRange(double nauticalMiles)
+    {
+        if (!double.IsFinite(nauticalMiles) || nauticalMiles is < 10 or > 250)
+            throw new ArgumentOutOfRangeException(nameof(nauticalMiles));
+        rangeNm = nauticalMiles;
         DrawRadar();
     }
 
@@ -38,58 +66,88 @@ public partial class RadarWindow : Window
         var height = RadarCanvas.ActualHeight;
         if (width < 20 || height < 20) return;
 
+        var centerTrack = tracks.Values.FirstOrDefault(x => x.Source == AccTrafficSource.OwnAircraft)
+                          ?? tracks.Values.FirstOrDefault();
+        var center = centerTrack?.Position ?? new GeoPoint(0, 0);
+        var projection = new AccRadarProjection(center);
         var centerX = width / 2;
         var centerY = height / 2;
-        var radius = Math.Min(width, height) * 0.38;
-        var gridPen = new SolidColorBrush(Color.FromRgb(32, 66, 88));
-        for (var ring = 1; ring <= 4; ring++)
+        var radius = Math.Min(width, height) * 0.39;
+        var gridBrush = new SolidColorBrush(Color.FromRgb(32, 66, 88));
+        var ringValues = new[] { rangeNm / 4, rangeNm / 2, rangeNm * 0.75, rangeNm };
+
+        foreach (var nm in ringValues)
         {
-            var size = radius * 2 * ring / 4;
-            var ringShape = new System.Windows.Shapes.Ellipse
+            var size = radius * 2 * nm / rangeNm;
+            var ring = new System.Windows.Shapes.Ellipse
             {
-                Width = size, Height = size, Stroke = gridPen, StrokeThickness = 1,
+                Width = size, Height = size, Stroke = gridBrush, StrokeThickness = 1,
                 StrokeDashArray = new DoubleCollection { 3, 5 }
             };
-            RadarCanvas.Children.Add(ringShape);
-            Canvas.SetLeft(ringShape, centerX - size / 2);
-            Canvas.SetTop(ringShape, centerY - size / 2);
+            RadarCanvas.Children.Add(ring);
+            Canvas.SetLeft(ring, centerX - size / 2);
+            Canvas.SetTop(ring, centerY - size / 2);
+            AddText($"{nm:0} NM", centerX + 5, centerY - size / 2 - 11, "#68849C");
         }
 
-        AddLine(0, centerY, width, centerY, gridPen);
-        AddLine(centerX, 0, centerX, height, gridPen);
-        AddText("N", centerX - 5, centerY - radius - 24, "#67E8F9");
-        AddText("RANGE RINGS · 20 / 40 / 60 / 80 NM (DISPLAY GRID)", 14, height - 26, "#91A5BD");
+        AddLine(0, centerY, width, centerY, gridBrush);
+        AddLine(centerX, 0, centerX, height, gridBrush);
+        AddText("N", centerX - 4, centerY - radius - 20, "#67E8F9");
+        AddText($"CENTER {center.Latitude:F3} / {center.Longitude:F3} · RANGE {rangeNm:0} NM", 14, height - 24, "#91A5BD");
 
-        if (ownAircraft is null) return;
-        // The first live scope is centered on ownship. Other aircraft require an AI/multiplayer feed.
-        var marker = new System.Windows.Shapes.Polygon
+        if (routePath.Count >= 2)
         {
-            Points = new PointCollection { new(0, -12), new(8, 10), new(0, 6), new(-8, 10) },
-            Fill = new SolidColorBrush(Color.FromRgb(103, 232, 249)),
-            Stroke = Brushes.White, StrokeThickness = 1,
-            RenderTransform = new RotateTransform(ownAircraft.TrackDegrees)
-        };
-        RadarCanvas.Children.Add(marker);
-        Canvas.SetLeft(marker, centerX);
-        Canvas.SetTop(marker, centerY);
-        AddText(ownAircraft.Callsign, centerX + 15, centerY - 8, "#67E8F9");
-        AddText($"OWN · {ownAircraft.AltitudeFeet / 100:000} · {ownAircraft.GroundSpeedKnots:000}", centerX + 15, centerY + 8, "#E5EDF7");
+            var routePen = new SolidColorBrush(Color.FromRgb(250, 204, 21));
+            for (var i = 1; i < routePath.Count; i++)
+            {
+                var a = ToCanvas(projection.Project(routePath[i - 1]), centerX, centerY, radius);
+                var b = ToCanvas(projection.Project(routePath[i]), centerX, centerY, radius);
+                AddLine(a.X, a.Y, b.X, b.Y, routePen, 2);
+            }
+        }
+
+        foreach (var track in tracks.Values)
+        {
+            var offset = projection.Project(track.Position);
+            var point = ToCanvas(offset, centerX, centerY, radius);
+            if (Math.Abs(offset.EastNm) > rangeNm || Math.Abs(offset.NorthNm) > rangeNm) continue;
+            var isOwn = track.Source == AccTrafficSource.OwnAircraft;
+            var marker = new System.Windows.Shapes.Polygon
+            {
+                Points = new PointCollection { new(0, -11), new(7, 9), new(0, 5), new(-7, 9) },
+                Fill = new SolidColorBrush(isOwn ? Color.FromRgb(103, 232, 249) : Color.FromRgb(74, 222, 128)),
+                Stroke = Brushes.White,
+                StrokeThickness = 1,
+                RenderTransform = new RotateTransform(track.TrackDegrees)
+            };
+            RadarCanvas.Children.Add(marker);
+            Canvas.SetLeft(marker, point.X);
+            Canvas.SetTop(marker, point.Y);
+            AddText(track.Callsign, point.X + 12, point.Y - 8, isOwn ? "#67E8F9" : "#86EFAC");
+            AddText($"{track.AltitudeFeet / 100:000} · {track.GroundSpeedKnots:000}", point.X + 12, point.Y + 5, "#E5EDF7");
+        }
     }
 
-    private void AddLine(double x1, double y1, double x2, double y2, Brush brush)
+    private Point ToCanvas((double EastNm, double NorthNm) offset, double centerX, double centerY, double radius) =>
+        new(centerX + offset.EastNm / rangeNm * radius,
+            centerY - offset.NorthNm / rangeNm * radius);
+
+    private void AddLine(double x1, double y1, double x2, double y2, Brush brush, double thickness = 1)
     {
         RadarCanvas.Children.Add(new System.Windows.Shapes.Line
         {
-            X1 = x1, Y1 = y1, X2 = x2, Y2 = y2, Stroke = brush, StrokeThickness = 1
+            X1 = x1, Y1 = y1, X2 = x2, Y2 = y2, Stroke = brush, StrokeThickness = thickness
         });
     }
 
     private void AddText(string value, double left, double top, string color)
     {
-        var text = new System.Windows.Controls.TextBlock
+        var text = new TextBlock
         {
-            Text = value, Foreground = (Brush)new BrushConverter().ConvertFromString(color)!,
-            FontSize = 10, FontFamily = new FontFamily("Consolas")
+            Text = value,
+            Foreground = (Brush)new BrushConverter().ConvertFromString(color)!,
+            FontSize = 10,
+            FontFamily = new FontFamily("Consolas")
         };
         RadarCanvas.Children.Add(text);
         Canvas.SetLeft(text, left);
