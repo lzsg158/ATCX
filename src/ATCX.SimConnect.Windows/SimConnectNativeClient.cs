@@ -12,6 +12,21 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
 {
     private const uint DispatchPollMilliseconds = 10;
     private const int HResultOk = 0;
+    private const uint UserObjectId = 0;
+    private const uint DefinitionTelemetry = 1;
+    private const uint RequestTelemetry = 1;
+    private const uint SimConnectPeriodSecond = 4;
+    private const uint ReceiveSimObjectData = 8;
+    private const int SimObjectDataOffset = 40;
+    private static readonly string[] TelemetryVariables =
+    {
+        "PLANE LATITUDE", "PLANE LONGITUDE", "PLANE ALTITUDE",
+        "AIRSPEED INDICATED", "PLANE HEADING DEGREES TRUE", "VERTICAL SPEED",
+        "COM ACTIVE FREQUENCY:1", "COM STANDBY FREQUENCY:1",
+        "COM ACTIVE FREQUENCY:2", "COM STANDBY FREQUENCY:2",
+        "COM SPACING MODE:1", "COM SPACING MODE:2",
+        "COM AVAILABLE:1", "COM AVAILABLE:2"
+    };
     private readonly string clientName;
     private readonly CancellationTokenSource stop = new();
     private Task? worker;
@@ -22,6 +37,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     public string State => state;
     public event EventHandler<string>? StatusChanged;
     public event EventHandler<SimConnectMessageHeader>? MessageReceived;
+    public event EventHandler<SimConnectTelemetrySnapshot>? TelemetryUpdated;
 
     private static readonly string? configuredDllPath = Environment.GetEnvironmentVariable("ATCX_SIMCONNECT_DLL");
 
@@ -56,7 +72,8 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
                 Marshal.ThrowExceptionForHR(hr < HResultOk ? hr : unchecked((int)0x80004005));
 
             connected = true;
-            SetState("Connected; dispatch loop active");
+            RegisterTelemetry(handle);
+            SetState("Connected; telemetry request active");
 
             while (!linked.IsCancellationRequested)
             {
@@ -97,6 +114,37 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         if (data == IntPtr.Zero || size < Marshal.SizeOf<SimConnectMessageHeader>()) return;
         var header = Marshal.PtrToStructure<SimConnectMessageHeader>(data);
         MessageReceived?.Invoke(this, header);
+        if (header.MessageId != ReceiveSimObjectData || size < SimObjectDataOffset + TelemetryVariables.Length * sizeof(double)) return;
+        var requestId = unchecked((uint)Marshal.ReadInt32(data, 12));
+        if (requestId != RequestTelemetry) return;
+        var values = new double[TelemetryVariables.Length];
+        for (var i = 0; i < values.Length; i++)
+            values[i] = Marshal.PtrToStructure<double>(IntPtr.Add(data, SimObjectDataOffset + i * sizeof(double)));
+        TelemetryUpdated?.Invoke(this, new SimConnectTelemetrySnapshot(
+            values[0], values[1], values[2], values[3], values[4], values[5],
+            values[6], values[7], values[8], values[9],
+            (int)values[10], (int)values[11], values[12] > 0, values[13] > 0, DateTimeOffset.UtcNow));
+    }
+
+    private static void RegisterTelemetry(IntPtr handle)
+    {
+        for (uint i = 0; i < TelemetryVariables.Length; i++)
+        {
+            var hr = NativeMethods.SimConnect_AddToDataDefinition(handle, DefinitionTelemetry,
+                TelemetryVariables[i], i switch
+                {
+                    0 or 1 or 4 => "degrees",
+                    2 => "feet",
+                    3 => "knots",
+                    5 => "feet per minute",
+                    6 or 7 or 8 or 9 => "MHz",
+                    _ => "number"
+                }, 0, 0, i);
+            if (hr < HResultOk) Marshal.ThrowExceptionForHR(hr);
+        }
+        var requestHr = NativeMethods.SimConnect_RequestDataOnSimObject(handle, RequestTelemetry,
+            DefinitionTelemetry, UserObjectId, SimConnectPeriodSecond, 0, 0, 0, 0);
+        if (requestHr < HResultOk) Marshal.ThrowExceptionForHR(requestHr);
     }
 
     private void SetState(string value)
@@ -135,6 +183,14 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         stop.Dispose();
     }
 
+    public sealed record SimConnectTelemetrySnapshot(
+        double LatitudeDegrees, double LongitudeDegrees, double AltitudeFeet,
+        double IndicatedAirspeedKnots, double TrueHeadingDegrees, double VerticalSpeedFpm,
+        double? Com1ActiveMhz, double? Com1StandbyMhz,
+        double? Com2ActiveMhz, double? Com2StandbyMhz,
+        int Com1SpacingMode, int Com2SpacingMode, bool Com1Available, bool Com2Available,
+        DateTimeOffset ReceivedAtUtc);
+
     [StructLayout(LayoutKind.Sequential)]
     public readonly struct SimConnectMessageHeader
     {
@@ -156,6 +212,16 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_CallDispatch",
             CallingConvention = CallingConvention.StdCall)]
         internal static extern int SimConnect_CallDispatch(IntPtr handle, DispatchProc callback, IntPtr context);
+
+        [DllImport("SimConnect.dll", EntryPoint = "SimConnect_AddToDataDefinition", CharSet = CharSet.Ansi,
+            CallingConvention = CallingConvention.StdCall)]
+        internal static extern int SimConnect_AddToDataDefinition(IntPtr handle, uint definitionId,
+            string datumName, string unitsName, uint datumType, float epsilon, uint datumId);
+
+        [DllImport("SimConnect.dll", EntryPoint = "SimConnect_RequestDataOnSimObject",
+            CallingConvention = CallingConvention.StdCall)]
+        internal static extern int SimConnect_RequestDataOnSimObject(IntPtr handle, uint requestId,
+            uint definitionId, uint objectId, uint period, uint flags, uint origin, uint interval, uint limit);
 
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_Close",
             CallingConvention = CallingConvention.StdCall)]
