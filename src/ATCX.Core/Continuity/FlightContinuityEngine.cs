@@ -45,9 +45,10 @@ public sealed class FlightContinuityEngine
 
     public FlightContact? Tick(DateTimeOffset now, Language language)
     {
+        if (Phase == FlightPhase.Parked || (lastContact is { } previousContact && now < previousContact))
+            return null;
         var observation = Inputs.Observe(now);
         var mode = (observation.Mode, Navigation.Compare(Flight), language, NearTarget(observation));
-        if (Phase == FlightPhase.Parked) return null;
         if (evidenceSource != observation.Mode || observation.Sample is null)
             ResetEvidence();
         evidenceSource = observation.Mode;
@@ -92,6 +93,8 @@ public sealed class FlightContinuityEngine
 
     internal FlightContact GroundReport(bool atHoldingPoint, DateTimeOffset now, Language language)
     {
+        if (lastContact is { } previousContact && now < previousContact)
+            return Contact(previousContact, language, "报告时间早于上次记录，已忽略。", "Report timestamp is older than the last event and was ignored.");
         var expected = atHoldingPoint ? FlightPhase.TaxiOut : FlightPhase.Pushback;
         if (Phase != expected || Inputs.Observe(now).Sample is { OnGround: false })
             return Contact(now, language, "请核对地面位置。", "Verify ground position.");
@@ -102,6 +105,8 @@ public sealed class FlightContinuityEngine
 
     public FlightContact Report(FlightPhase reported, DateTimeOffset now, Language language)
     {
+        if (lastContact is { } previousContact && now < previousContact)
+            return Contact(previousContact, language, "报告时间早于上次记录，已忽略。", "Report timestamp is older than the last event and was ignored.");
         var sample = Inputs.Observe(now).Sample;
         var airborne = reported is FlightPhase.Climb or FlightPhase.Cruise or FlightPhase.Descent or FlightPhase.Approach or FlightPhase.Final;
         var next = (int)reported == (int)Phase + 1 && Enum.IsDefined(reported);
@@ -122,6 +127,7 @@ public sealed class FlightContinuityEngine
 
     internal FlightContact Contact(DateTimeOffset now, Language language, string zh, string en)
     {
+        if (lastContact is { } previousContact && now < previousContact) now = previousContact;
         var observation = Inputs.Observe(now);
         var tracking = observation.Mode;
         var nav = Navigation.Compare(Flight);
