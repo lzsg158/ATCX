@@ -58,3 +58,10 @@ CI run 49086085427：Build 成功，0 warnings、0 errors；65/65 tests passed�
 - 新增 `AccRouteTracker`：对有 AssignedRoute 的飞机轨迹计算最近航段横向距离、路线进度百分比、下一模拟航路点；超过可配置阈值时输出偏航提示。未分配/未知航路明确报告不可用，不猜测航路。
 - 路径几何与跟踪仅提供训练监控，不下发飞行控制或 ATC 许可。当前最近航段投影采用局部平面近似，适合模拟显示/提示；高精度长距离导航需进一步验证。
 - 新增 `NationalRoutePathAndTrackingTests`：检查中间点间距、目录加载、航路上跟踪、偏航提示、未知航路和参数校验。
+
+## ACC 自动扇区识别与冲突提示第一阶段（2026-12-13）
+- `AccRadarAutomationMonitor` 将雷达轨迹接入现有 ACC 自动化引擎，维护 TrackId 对应的当前模拟扇区，输出归属、移交建议和近距提示。
+- 雷达 UI 展示模拟扇区 ID、扇区归属计数、移交建议数量、冲突 caution/warning，并在冲突目标间显示连线。
+- `MainWindow.ConfigureRadarAirspace(NationalAirportDataset)` 提供全国机场坐标到模拟网格扇区的配置入口；需由应用启动流程传入已导入数据，当前尚未默认加载。
+- 当前冲突检测仅按瞬时水平/垂直间隔阈值，不等同于 CPA/TCPA 预测，也非真实管制间隔标准。全国网格扇区与频率均为合成训练数据。
+- CI run 49101244088：92/92 tests passed，0 warnings、0 errors（后续 UI 文案变更待 CI 复核）。
