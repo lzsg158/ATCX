@@ -5,6 +5,7 @@ public sealed class AccRadarAutomationMonitor
 {
     private readonly AccAutomationEngine engine;
     private readonly Dictionary<string, string> currentSectors = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (double Heading, DateTimeOffset AtUtc)> previousHeadings = new(StringComparer.OrdinalIgnoreCase);
 
     public AccRadarAutomationMonitor(AccSectorDirectory sectors, AccConflictDetector? conflictDetector = null)
     {
@@ -22,7 +23,8 @@ public sealed class AccRadarAutomationMonitor
                 x.Callsign, x.Position, x.AltitudeFeet,
                 x.GroundSpeedKnots ?? x.IndicatedAirspeedKnots,
                 NormalizeHeading(x.TrackDegrees),
-                null, CurrentSectorFor(x.TrackId), x.VerticalSpeedFpm))
+                null, CurrentSectorFor(x.TrackId), x.VerticalSpeedFpm,
+                EstimateTurnRate(x.TrackId, x.TrackDegrees, x.UpdatedAtUtc)))
             .ToArray();
 
         var snapshot = engine.Evaluate(tracks);
@@ -37,8 +39,25 @@ public sealed class AccRadarAutomationMonitor
         var activeIds = radarTracks.Select(x => x.TrackId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var staleId in currentSectors.Keys.Where(x => !activeIds.Contains(x)).ToArray())
             currentSectors.Remove(staleId);
+        foreach (var staleId in previousHeadings.Keys.Where(x => !activeIds.Contains(x)).ToArray())
+            previousHeadings.Remove(staleId);
 
         return snapshot;
+    }
+
+    private double EstimateTurnRate(string trackId, double heading, DateTimeOffset atUtc)
+    {
+        var normalized = NormalizeHeading(heading);
+        if (!previousHeadings.TryGetValue(trackId, out var previous))
+        {
+            previousHeadings[trackId] = (normalized, atUtc);
+            return 0;
+        }
+        var elapsedMinutes = (atUtc - previous.AtUtc).TotalMinutes;
+        previousHeadings[trackId] = (normalized, atUtc);
+        if (elapsedMinutes <= 0 || elapsedMinutes > 1) return 0;
+        var delta = ((normalized - previous.Heading + 540) % 360) - 180;
+        return Math.Clamp(delta / elapsedMinutes, -360, 360);
     }
 
     private string? CurrentSectorFor(string trackId) =>
