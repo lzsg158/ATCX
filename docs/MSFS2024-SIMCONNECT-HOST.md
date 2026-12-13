@@ -77,3 +77,6 @@ Official MSFS 2024 references:
 - https://docs.flightsimulator.com/msfs2024/flighting/programming-apis/simconnect/api-reference/structures-and-enumerations/simconnect_recv_simobject_data/
 - https://docs.flightsimulator.com/msfs2024/flighting/programming-apis/simconnect/api-reference/structures-and-enumerations/simconnect_datatype/
 - https://docs.flightsimulator.com/msfs2024/retail/programming-apis/simconnect/api-reference/events-and-data/simconnect_addtodatadefinition/
+
+
+`SIMCONNECT_RECV_ID_SIMOBJECT_DATA_BYTYPE` is handled separately from the normal user-aircraft `SIMCONNECT_RECV_ID_SIMOBJECT_DATA` message (the enum values are 9 and 8 respectively). This distinction is required for `RequestDataOnSimObjectType` replies.
