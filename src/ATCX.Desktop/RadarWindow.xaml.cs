@@ -90,15 +90,30 @@ public partial class RadarWindow : Window
             if (assignment.SectorId is not null)
                 sectorByTrack[orderedTracks[i].TrackId] = assignment.SectorId;
         }
-        conflictAlerts = snapshot.Conflicts;
+        conflictAlerts = snapshot.Conflicts.Select(alert =>
+        {
+            var lifecycle = snapshot.ConflictEvents?.FirstOrDefault(x =>
+                string.Equals(x.CallsignA, alert.CallsignA, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(x.CallsignB, alert.CallsignB, StringComparison.OrdinalIgnoreCase));
+            return lifecycle is null ? alert : alert with { Level = lifecycle.Level };
+        }).ToArray();
+        var emergency = conflictAlerts.Count(x => x.Level == AccAlertLevel.Emergency);
         var warnings = conflictAlerts.Count(x => x.Level == AccAlertLevel.Warning);
         var cautions = conflictAlerts.Count(x => x.Level == AccAlertLevel.Caution);
-        AutomationText.Text = $"扇区归属 {snapshot.Assignments.Count(x => x.SectorId is not null)}/{tracks.Count} · 移交建议 {snapshot.Handoffs.Count}\n冲突提示：警告 {warnings} · 注意 {cautions}";
-        AutomationText.Foreground = warnings > 0
+        var handoffs = snapshot.HandoffWorkflows ?? [];
+        var pending = handoffs.Count(x => x.Status == AccHandoffStatus.Pending);
+        AutomationText.Text = $"扇区归属 {snapshot.Assignments.Count(x => x.SectorId is not null)}/{tracks.Count} · 移交建议 {snapshot.Handoffs.Count}";
+        ConflictStatusText.Text = $"冲突：紧急 {emergency} · 警告 {warnings} · 注意 {cautions}";
+        ConflictStatusText.Foreground = emergency > 0 || warnings > 0
             ? new SolidColorBrush(Color.FromRgb(248, 113, 113))
-            : cautions > 0
-                ? new SolidColorBrush(Color.FromRgb(251, 191, 36))
-                : new SolidColorBrush(Color.FromRgb(134, 239, 172));
+            : cautions > 0 ? new SolidColorBrush(Color.FromRgb(251, 191, 36))
+            : new SolidColorBrush(Color.FromRgb(134, 239, 172));
+        HandoffStatusText.Text = pending == 0 ? "移交：无待处理项目" :
+            "待移交：" + string.Join("；", handoffs.Where(x => x.Status == AccHandoffStatus.Pending)
+                .Select(x => $"{x.Callsign} → {x.ToSectorId} ({x.Frequency})").Take(3));
+        var advisories = snapshot.ControlAdvisories ?? [];
+        ControlAdvisoryText.Text = advisories.Count == 0 ? "管制建议：无" :
+            "人工复核：" + string.Join("；", advisories.Take(2).Select(x => $"{x.CallsignA}/{x.CallsignB}：复核速度/航向/高度方案"));
     }
 
     private void RadarCanvasSizeChanged(object sender, SizeChangedEventArgs e) => DrawRadar();
@@ -158,12 +173,12 @@ public partial class RadarWindow : Window
             if (a is null || b is null) continue;
             var pa = ToCanvas(projection.Project(a.Position), centerX, centerY, radius);
             var pb = ToCanvas(projection.Project(b.Position), centerX, centerY, radius);
-            var alertBrush = alert.Level == AccAlertLevel.Warning ? new SolidColorBrush(Color.FromRgb(248, 113, 113)) : new SolidColorBrush(Color.FromRgb(251, 191, 36));
+            var alertBrush = alert.Level >= AccAlertLevel.Warning ? new SolidColorBrush(Color.FromRgb(248, 113, 113)) : new SolidColorBrush(Color.FromRgb(251, 191, 36));
             AddLine(pa.X, pa.Y, pb.X, pb.Y, alertBrush, 2);
             var cpaText = alert.TimeToClosestPointMinutes is double cpaMinutes && alert.PredictedHorizontalNm is double cpaDistance
                 ? $"CPA {cpaDistance:F1}NM/{cpaMinutes:F1}MIN · V {alert.PredictedVerticalFeet ?? alert.VerticalFeet:F0}FT"
                 : $"{alert.HorizontalNm:F1}NM/{alert.VerticalFeet:F0}FT";
-            AddText($"{alert.Level.ToString().ToUpperInvariant()} {cpaText}", (pa.X + pb.X) / 2, (pa.Y + pb.Y) / 2 - 14, alert.Level == AccAlertLevel.Warning ? "#F87171" : "#FBBF24");
+            AddText($"{alert.Level.ToString().ToUpperInvariant()} {cpaText}", (pa.X + pb.X) / 2, (pa.Y + pb.Y) / 2 - 14, alert.Level >= AccAlertLevel.Warning ? "#F87171" : "#FBBF24");
         }
 
         foreach (var track in tracks.Values)
@@ -190,6 +205,21 @@ public partial class RadarWindow : Window
         }
     }
 
+    private void AcceptHandoff(object sender, RoutedEventArgs e) => SetHandoffStatus(AccHandoffStatus.Accepted);
+    private void CompleteHandoff(object sender, RoutedEventArgs e) => SetHandoffStatus(AccHandoffStatus.Completed);
+    private void RejectHandoff(object sender, RoutedEventArgs e) => SetHandoffStatus(AccHandoffStatus.Rejected);
+
+    private void SetHandoffStatus(AccHandoffStatus status)
+    {
+        if (automationMonitor is null || string.IsNullOrWhiteSpace(HandoffCallsignInput.Text))
+        {
+            HandoffStatusText.Text = "请输入呼号并确认已加载扇区数据";
+            return;
+        }
+        var callsign = HandoffCallsignInput.Text.Trim();
+        var changed = automationMonitor.TrySetHandoffStatus(callsign, status, DateTimeOffset.UtcNow);
+        HandoffStatusText.Text = changed ? $"{callsign}：移交状态已更新为 {status}" : $"{callsign}：状态转换不允许或找不到移交记录";
+    }
     private Point ToCanvas((double EastNm, double NorthNm) offset, double centerX, double centerY, double radius) =>
         new(centerX + offset.EastNm / rangeNm * radius,
             centerY - offset.NorthNm / rangeNm * radius);
