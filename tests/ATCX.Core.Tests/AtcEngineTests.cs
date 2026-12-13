@@ -36,3 +36,34 @@ public class AtcEngineTests
         Assert.Equal(DecisionStatus.NeedsData, result.Status);
     }
 }
+
+
+public class DoubaoConfigurationTests
+{
+    [Fact]
+    public void VoiceProfileSelectsConfiguredLanguageVoice()
+    {
+        var options = new ATCX.Speech.Doubao.DoubaoTtsOptions
+        {
+            MandarinVoiceId = "mandarin-test-voice",
+            EnglishVoiceId = "english-test-voice"
+        };
+
+        Assert.Equal("mandarin-test-voice",
+            ATCX.Speech.Doubao.DoubaoVoiceProfile.SelectVoice(
+                ATCX.Core.Domain.Language.ChineseMandarin, options));
+        Assert.Equal("english-test-voice",
+            ATCX.Speech.Doubao.DoubaoVoiceProfile.SelectVoice(
+                ATCX.Core.Domain.Language.InternationalEnglish, options));
+    }
+
+    [Fact]
+    public void MissingVoiceFailsWithEnvironmentVariableHint()
+    {
+        var options = new ATCX.Speech.Doubao.DoubaoTtsOptions();
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            ATCX.Speech.Doubao.DoubaoVoiceProfile.SelectVoice(
+                ATCX.Speech.SpeechLanguage.ChineseMandarin, options));
+        Assert.Contains("ATCX_SPEECH_DOUBAO_MANDARIN_VOICE_ID", error.Message);
+    }
+}
