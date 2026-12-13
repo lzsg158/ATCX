@@ -8,5 +8,9 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../ATCX.Core/ATCX.Core.csproj" />
+    <Content Include="$(MSFS2024_SDK)\\SimConnect SDK\\lib\\SimConnect.dll" Condition="Exists('$(MSFS2024_SDK)\\SimConnect SDK\\lib\\SimConnect.dll')">
+      <Link>SimConnect.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 </Project>
