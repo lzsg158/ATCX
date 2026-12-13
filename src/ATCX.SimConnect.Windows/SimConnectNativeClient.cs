@@ -23,6 +23,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     private const int TrafficString32Bytes = 32;
     private const uint SimConnectPeriodSecond = 4;
     private const uint ReceiveSimObjectData = 8;
+    private const uint ReceiveSimObjectDataByType = 9;
     private const int SimObjectDataOffset = 40;
     private static readonly string[] TelemetryVariables =
     {
@@ -131,14 +132,16 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         if (data == IntPtr.Zero || size < Marshal.SizeOf<SimConnectMessageHeader>()) return;
         var header = Marshal.PtrToStructure<SimConnectMessageHeader>(data);
         MessageReceived?.Invoke(this, header);
-        if (header.MessageId != ReceiveSimObjectData || size < SimObjectDataOffset) return;
+        if (header.MessageId != ReceiveSimObjectData && header.MessageId != ReceiveSimObjectDataByType) return;
+        if (size < SimObjectDataOffset) return;
         var requestId = unchecked((uint)Marshal.ReadInt32(data, 12));
-        if (requestId == RequestTraffic)
+        if (requestId == RequestTraffic && header.MessageId == ReceiveSimObjectDataByType)
         {
             DispatchTrafficData(data, size);
             return;
         }
-        if (requestId != RequestTelemetry || size < SimObjectDataOffset + TelemetryVariables.Length * sizeof(double)) return;
+        if (requestId != RequestTelemetry || header.MessageId != ReceiveSimObjectData ||
+            size < SimObjectDataOffset + TelemetryVariables.Length * sizeof(double)) return;
         var values = new double[TelemetryVariables.Length];
         for (var i = 0; i < values.Length; i++)
             values[i] = Marshal.PtrToStructure<double>(IntPtr.Add(data, SimObjectDataOffset + i * sizeof(double)));
