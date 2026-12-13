@@ -186,3 +186,13 @@
 - 新增 `AccRadarTrackTests`，覆盖遥测映射及无效坐标拒绝。CI run 49093506650：Build 成功，0 warnings、0 errors；81/81 tests passed。
 - 明确限制：本阶段只接入 MSFS 用户控制飞机（Own Aircraft），没有 AI/多人交通源；雷达窗口暂时是以本机为中心的第一版显示，不是全国地理底图，也没有绘制全国航路、扇区多边形、其他交通目标或冲突标记。呼号暂用 OWN 占位，不代表真实 SimConnect 呼号字段。
 - 下一步：补充 AI/多人交通数据源接口和轨迹缓存/去重，再接入全国航路/扇区叠加、目标列表和冲突提示；MSFS 2024 实机仍需用户端验证。
+
+
+## ACC 雷达第一阶段：真实用户机显示与海里比例投影（2026-12-13）
+- 新增 `AccRadarProjection`：以当前用户飞机为雷达中心，将经纬度转换为局部海里坐标；处理经度跨日期变更线，并对非法坐标校验。
+- 改造 `RadarWindow`：显示 80 NM 默认范围及 20/40/60/80 NM 比例圈；以用户飞机为中心显示航迹方向、呼号、高度和速度；支持后续多目标批量输入 `UpdateTrafficTracks`，支持路线折线覆盖 `SetRoutePath` 和范围调整 `SetRange`。
+- 修正雷达速度字段语义：当前 SimConnect 数据读取的是 `AIRSPEED INDICATED`，因此显示/模型命名改为 IAS，不再错误标为地速（GS）。
+- 新增 `AccRadarProjectionTests`，覆盖中心原点、纬度距离、不同纬度经度缩放、日期变更线和非法坐标。
+- CI run 49099194072：Build 成功，0 warnings、0 errors；86/86 tests passed。
+- 限制：当前 SimConnect adapter 仍只接入用户自己的飞机；AI/多人交通尚未实现。当前雷达 UI 提供多目标接口但未接入外部目标源；航路折线接口已就绪但未绑定航班计划/航路选择界面。尚未完成实机 MSFS 2024 验收。
+- 下一步：实现 SimConnect AI/多人交通目标源（先评估 SimConnect 可提供的 AI 对象枚举/跟踪能力），然后连接扇区分配、航路偏航、冲突提示到雷达目标标签。
