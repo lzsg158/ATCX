@@ -186,7 +186,7 @@ public partial class RadarWindow : Window
             var sectorLabel = sectorByTrack.TryGetValue(track.TrackId, out var sectorId) ? $" [{sectorId}]" : "";
             AddText(track.Callsign + sectorLabel, point.X + 12, point.Y - 8, isOwn ? "#67E8F9" : "#86EFAC");
             var speed = track.GroundSpeedKnots ?? track.IndicatedAirspeedKnots;
-            AddText($"{track.AltitudeFeet / 100:000} · {speed:000}", point.X + 12, point.Y + 5, "#E5EDF7");
+            AddText($"{track.AltitudeFeet / 100:000} · {speed:000} · V/S {track.VerticalSpeedFpm:+0;-0;0}", point.X + 12, point.Y + 5, "#E5EDF7");
         }
     }
 
