@@ -295,3 +295,10 @@
 - 新增 OutOfOrderReportsAndTicksCannotMoveFlightStateOrClockBackwards 回归测试。
 - CI run 49181337677（提交 b1ec17d）：Release 构建成功，0 warnings、0 errors；150/150 tests passed。
 - 本阶段是 Core 状态机与跨平台自动化测试结果，不代表 SimConnect 原生连接/断线重连已在 Windows 实机验证。PR #2 继续保持 Draft，不合并。
+
+### 阶段 7 · AIRAC 标签边界校验（2026-12-14）
+- 复核导航周期标签校验规则，发现旧实现允许序号 14；AIRAC 年度序号应为 01–13。
+- 将格式校验收紧为 YY01–YY13；无效的 YY14 不再被当作有效周期标签，而是进入 Partial 降级，不阻断训练通话。
+- 新增 2613 有效、2614 无效的边界用例；既有 2001 旧周期、2610 较新周期、周期冲突、缺失周期和缺失航路点测试继续保留。
+- CI run 49181598011（提交 0186b29）：Release 构建成功，0 warnings、0 errors；152/152 tests passed。
+- 周期标签相同仍不证明航路点、SID/STAR、跑道或程序内容有效。SimBrief 在线计划与第三方 FMC/AIRAC 自动读取尚未接入；失配/缺失只触发提示与人工报告降级。
