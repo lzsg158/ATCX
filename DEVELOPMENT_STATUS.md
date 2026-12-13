@@ -63,3 +63,11 @@
 - CI run 49069383418：Build 成功，0 warnings、0 errors；30/30 tests passed。
 - 官方 SDK 文档确认：MSFS 2024 支持 .NET 托管 SimConnect 客户端；推荐 out-of-process；SimConnect 客户端非线程安全，调用与 dispatch 必须串行。见 docs/MSFS2024-SIMCONNECT-HOST.md。
 - 当前没有提交真正的 managed SimConnect runtime host；现有 DLL 不能在版本/程序集身份/许可未核实前当作 MSFS 2024 managed SDK 使用。下一步需 Windows SDK 安装环境或经确认的官方托管程序集，才能完成真实连接代码及 Windows 构建。
+
+
+## SimConnect 真实连接宿主第一步（2026-12-13）
+- 新增 `ATCX.SimConnect.Windows` x64 Windows 项目，使用 MSFS native SimConnect API 的 Open / CallDispatch / Close 建立连接与串行消息分发。
+- WPF 主界面加入“连接 MSFS 2024”按钮，显示宿主状态。
+- 仅从本机 `MSFS2024_SDK` 环境变量指向的官方 SDK 路径复制 native `SimConnect.dll`；也支持运行时用 `ATCX_SIMCONNECT_DLL` 指定路径。未将旧仓库 DLL 默认为可信 SDK 文件。
+- CI 编译仅能验证托管代码/项目结构；不能验证 Windows native DLL 加载或 MSFS 连接。
+- 尚未实现 SimVar 数据定义、飞机标题和 COM 数据回读、COM client event 注册/发送；所以此阶段只建立连接/dispatch 骨架，尚不能读取或调节真实无线电。
