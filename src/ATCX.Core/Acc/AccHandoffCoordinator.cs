@@ -10,7 +10,7 @@ public sealed class AccHandoffCoordinator
         {
             if (workflows.TryGetValue(item.Callsign, out var existing) &&
                 existing.ToSectorId.Equals(item.ToSectorId, StringComparison.OrdinalIgnoreCase) &&
-                existing.Status is AccHandoffStatus.Pending or AccHandoffStatus.Accepted) continue;
+                existing.Status is AccHandoffStatus.Pending or AccHandoffStatus.Accepted or AccHandoffStatus.Completed or AccHandoffStatus.Rejected) continue;
             workflows[item.Callsign] = new HandoffWorkflow(item.Callsign, item.FromSectorId, item.ToSectorId,
                 item.Frequency, AccHandoffStatus.Pending, nowUtc, nowUtc, item.Message);
         }
