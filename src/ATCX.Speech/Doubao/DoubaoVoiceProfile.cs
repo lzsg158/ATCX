@@ -3,25 +3,32 @@ using ATCX.Speech;
 
 namespace ATCX.Speech.Doubao;
 
-/// <summary>Maps ATCX language selection to a console-enabled Doubao voice.</summary>
+public enum VoiceGender { Default, Female, Male }
+
+/// <summary>Maps language and optional voice gender to an enabled Doubao voice.</summary>
 public static class DoubaoVoiceProfile
 {
     public static string SelectVoice(Language language, DoubaoTtsOptions options)
         => SelectVoice(language == Language.ChineseMandarin
             ? SpeechLanguage.ChineseMandarin
-            : SpeechLanguage.InternationalEnglish, options);
+            : SpeechLanguage.InternationalEnglish, VoiceGender.Default, options);
 
     public static string SelectVoice(SpeechLanguage language, DoubaoTtsOptions options)
+        => SelectVoice(language, VoiceGender.Default, options);
+
+    public static string SelectVoice(SpeechLanguage language, VoiceGender gender, DoubaoTtsOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         var voice = language == SpeechLanguage.ChineseMandarin
-            ? options.MandarinVoiceId
+            ? gender == VoiceGender.Male ? options.MandarinMaleVoiceId : options.MandarinVoiceId
             : options.EnglishVoiceId;
 
         if (string.IsNullOrWhiteSpace(voice))
         {
             var variable = language == SpeechLanguage.ChineseMandarin
-                ? DoubaoTtsOptions.MandarinVoiceEnvironmentVariable
+                ? gender == VoiceGender.Male
+                    ? DoubaoTtsOptions.MandarinMaleVoiceEnvironmentVariable
+                    : DoubaoTtsOptions.MandarinVoiceEnvironmentVariable
                 : DoubaoTtsOptions.EnglishVoiceEnvironmentVariable;
             throw new InvalidOperationException($"No Doubao voice ID configured. Set {variable}.");
         }
