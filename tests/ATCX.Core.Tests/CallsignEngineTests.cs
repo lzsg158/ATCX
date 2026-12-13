@@ -8,9 +8,9 @@ public class CallsignEngineTests
     private readonly CallsignEngine engine = new();
 
     [Theory]
-    [InlineData("CCA981", "国航九八幺", "Air China Niner Ait Wun")]
-    [InlineData("CES5123", "东航五幺两三", "China Eastern Fife Wun Too Tree")]
-    [InlineData("CSN3285", "南航三两八五", "China Southern Tree Too Ait Fife")]
+    [InlineData("CCA981", "国航九八幺", "AIR CHINA Niner Ait Wun")]
+    [InlineData("CES5123", "东航五幺两三", "CHINA EASTERN Fife Wun Too Tree")]
+    [InlineData("CSN3285", "南航三两八五", "CHINA SOUTHERN Tree Too Ait Fife")]
     public void RecognizedAirlineCallsUseRadiotelephonyNameAndDigitByDigitSuffix(
         string callsign, string chinese, string english)
     {
@@ -41,7 +41,7 @@ public class CallsignEngineTests
     public void LanguageSelectionReturnsConfiguredSpeechText()
     {
         Assert.Equal("国航九八幺", engine.GetSpeechText("CCA981", CallsignLanguage.ChineseMandarin));
-        Assert.Equal("Air China Niner Ait Wun", engine.GetSpeechText("CCA981", CallsignLanguage.InternationalEnglish));
+        Assert.Equal("AIR CHINA Niner Ait Wun", engine.GetSpeechText("CCA981", CallsignLanguage.InternationalEnglish));
     }
 
     [Theory]
