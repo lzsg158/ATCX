@@ -39,7 +39,8 @@ public class AccRadarAutomationMonitorTests
             "AI-1", "CCA123", 5, 104.9, 30000, 420, 90, DateTimeOffset.UtcNow);
 
         var first = monitor.Evaluate(new[] { track });
-        Assert.Empty(first.Handoffs);
+        Assert.Equal("WEST", Assert.Single(first.Handoffs).ToSectorId);
+        Assert.Null(first.Handoffs[0].FromSectorId);
 
         var crossed = track with { Position = new GeoPoint(5, 106) };
         var second = monitor.Evaluate(new[] { crossed });
