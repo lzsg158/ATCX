@@ -63,7 +63,7 @@ public class DoubaoConfigurationTests
         var options = new ATCX.Speech.Doubao.DoubaoTtsOptions();
         var error = Assert.Throws<InvalidOperationException>(() =>
             ATCX.Speech.Doubao.DoubaoVoiceProfile.SelectVoice(
-                ATCX.Speech.SpeechLanguage.ChineseMandarin, options));
-        Assert.Contains("ATCX_SPEECH_DOUBAO_MANDARIN_VOICE_ID", error.Message);
+                ATCX.Speech.SpeechLanguage.InternationalEnglish, options));
+        Assert.Contains("ATCX_SPEECH_DOUBAO_ENGLISH_VOICE_ID", error.Message);
     }
 }
