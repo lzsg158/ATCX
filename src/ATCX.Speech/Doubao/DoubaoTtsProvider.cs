@@ -18,14 +18,12 @@ public sealed class DoubaoTtsProvider : ITtsProvider
     private const int EventSessionFailed = 153;
 
     private readonly DoubaoTtsOptions _options;
-    private readonly ClientWebSocketOptions _socketOptions;
 
     public string Name => "Doubao TTS 2.0";
 
     public DoubaoTtsProvider(DoubaoTtsOptions options)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
-        _socketOptions = new ClientWebSocketOptions();
     }
 
     public async Task<SpeechAudio> SynthesizeAsync(
@@ -53,10 +51,11 @@ public sealed class DoubaoTtsProvider : ITtsProvider
         if (string.IsNullOrWhiteSpace(resourceId)) resourceId = _options.ResourceId;
         if (string.IsNullOrWhiteSpace(resourceId)) resourceId = "seed-tts-2.0";
 
+        var requestId = Guid.NewGuid().ToString();
         using var socket = new ClientWebSocket();
         socket.Options.SetRequestHeader("X-Api-Key", apiKey);
         socket.Options.SetRequestHeader("X-Api-Resource-Id", resourceId);
-        socket.Options.SetRequestHeader("X-Api-Request-Id", Guid.NewGuid().ToString());
+        socket.Options.SetRequestHeader("X-Api-Request-Id", requestId);
         await socket.ConnectAsync(Endpoint, cancellationToken);
 
         var payload = JsonSerializer.SerializeToUtf8Bytes(new
@@ -95,7 +94,7 @@ public sealed class DoubaoTtsProvider : ITtsProvider
             WebSocketReceiveResult result;
             do
             {
-                result = await socket.ReceiveAsync(receiveBuffer, cancellationToken);
+                result = await socket.ReceiveAsync(new ArraySegment<byte>(receiveBuffer), cancellationToken);
                 if (result.MessageType == WebSocketMessageType.Close)
                     throw new WebSocketException("Doubao closed the connection before TTS completed.");
                 if (result.MessageType != WebSocketMessageType.Binary)
@@ -150,6 +149,6 @@ public sealed class DoubaoTtsProvider : ITtsProvider
 
         audio.Position = 0;
         return new SpeechAudio(audio, "audio/mpeg", Name,
-            socket.Options.GetRequestHeader("X-Api-Request-Id") ?? string.Empty);
+            requestId);
     }
 }
