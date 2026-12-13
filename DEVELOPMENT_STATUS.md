@@ -79,3 +79,10 @@
 - 仅当本机 `MSFS2024_SDK` 环境变量存在时，从官方 SDK `SimConnect SDK/lib/SimConnect.dll` 复制 native runtime；也可用 `ATCX_SIMCONNECT_DLL` 指定路径。旧仓库中的 DLL 未被默认打包或信任。
 - CI run 49070447850：Build 成功，0 warnings、0 errors；30/30 tests passed。
 - 本轮完成连接生命周期骨架，尚未实机运行；尚未实现 SimVar 定义/回读、飞机标题读取、COM 数据解析、COM 事件注册和真实调频。需要在安装 MSFS 2024 SDK、已启动模拟器的 Windows x64 环境完成下一轮。
+
+
+## CI 故障追踪补充（2026-12-13）
+- GitHub Actions run #80（ae27ec3）失败原因：WPF XAML 已绑定 `ConnectSimulator` Click，但当时 `MainWindow.xaml.cs` 尚无对应事件处理方法（CS1061）。
+- 随后的提交已补上事件处理方法并接入 SimConnect host；该故障已修复。
+- 最新 run #86（75388b4）结果：Build 成功，0 warnings、0 errors；30/30 tests passed。
+- 当前 Actions 最新记录未发现新的失败 run；若用户界面又出现更新的失败，请提供 run 编号或日志截图以定位对应提交。
