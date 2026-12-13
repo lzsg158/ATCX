@@ -126,4 +126,41 @@ public class AccAutomationLifecycleTests
         Assert.Equal(1, tracker.ActiveCount);
     }
 
+    [Fact]
+    public void TurnRateEstimatorHandlesNorthWrapAndSmoothsRate()
+    {
+        var estimator = new AccTurnRateEstimator(smoothingFactor: 0.5);
+        var now = DateTimeOffset.UtcNow;
+        Assert.Equal(0, estimator.Update("AI-1", 350, now));
+        var rate = estimator.Update("AI-1", 10, now.AddSeconds(10));
+
+        Assert.InRange(rate, 59.9, 60.1);
+        var next = estimator.Update("AI-1", 20, now.AddSeconds(20));
+        Assert.True(next > 30);
+        Assert.True(next < 60);
+    }
+
+    [Fact]
+    public void TurnRateEstimatorIgnoresOutOfOrderAndResetsAfterLongGap()
+    {
+        var estimator = new AccTurnRateEstimator();
+        var now = DateTimeOffset.UtcNow;
+        estimator.Update("AI-1", 90, now);
+        var valid = estimator.Update("AI-1", 100, now.AddSeconds(10));
+        var outOfOrder = estimator.Update("AI-1", 130, now.AddSeconds(5));
+        Assert.Equal(valid, outOfOrder);
+        Assert.Equal(0, estimator.Update("AI-1", 160, now.AddMinutes(3)));
+    }
+
+    [Fact]
+    public void TurnRateEstimatorRejectsImpossibleHeadingJumpAndCleansStaleTracks()
+    {
+        var estimator = new AccTurnRateEstimator(maximumRateDegreesPerMinute: 120);
+        var now = DateTimeOffset.UtcNow;
+        estimator.Update("AI-1", 0, now);
+        Assert.Equal(0, estimator.Update("AI-1", 180, now.AddSeconds(1)));
+        estimator.RemoveMissing(new HashSet<string>());
+        Assert.Equal(0, estimator.Update("AI-1", 180, now.AddSeconds(2)));
+    }
+
 }
