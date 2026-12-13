@@ -112,4 +112,17 @@ public class AccAutomationLifecycleTests
         Assert.NotEmpty(snapshot.ControlAdvisories![0].ReviewOptions);
     }
 
+    [Fact]
+    public void ConflictLifecycleRecordsDeescalationWithoutClearingTrack()
+    {
+        var tracker = new AccConflictLifecycleTracker();
+        var now = DateTimeOffset.UtcNow;
+        tracker.Update(new[] { Alert(1.5, 400, 1) }, now);
+        var reduced = Assert.Single(tracker.Update(new[] { Alert(4, 800, 3) }, now.AddSeconds(4)));
+
+        Assert.Equal(AccConflictPhase.Deescalated, reduced.Phase);
+        Assert.Equal(AccAlertLevel.Caution, reduced.Level);
+        Assert.Equal(1, tracker.ActiveCount);
+    }
+
 }
