@@ -55,3 +55,11 @@
 - 第一版通用适配器仅接受已报告可用且 25 kHz spacing 的 COM，8.33 kHz 与自定义 RMP 暂时拒绝写入，避免错误频率；第三方机型需独立 adapter。
 - CI run 49069142290：Build 成功、0 warning、0 error；27/27 tests passed。
 - 仍未完成：Windows SimConnect SDK 连接宿主、数据定义/事件注册、事件分发线程、实际 SimVar BCD16 解码、8.33 kHz 信道映射、机型探测与 profile、MSFS 2024 实机测试。当前 transport 是抽象接口，不能宣称已真实连接或调频。
+
+
+## 机型识别与 SimConnect Windows 宿主准备（2026-12-13）
+- 新增 `AircraftRadioProfileRegistry`：只有唯一显式机型标题匹配才选 profile；未知/多重匹配保持只读，不默认授予调频能力。
+- 新增 MSFS 2024 SimConnect Windows 宿主集成说明，记录官方托管程序集引用、窗口消息 dispatch、SimVar 请求、事件发送、单线程调用要求及 SDK DLL 版本/许可核验要求。
+- CI run 49069383418：Build 成功，0 warnings、0 errors；30/30 tests passed。
+- 官方 SDK 文档确认：MSFS 2024 支持 .NET 托管 SimConnect 客户端；推荐 out-of-process；SimConnect 客户端非线程安全，调用与 dispatch 必须串行。见 docs/MSFS2024-SIMCONNECT-HOST.md。
+- 当前没有提交真正的 managed SimConnect runtime host；现有 DLL 不能在版本/程序集身份/许可未核实前当作 MSFS 2024 managed SDK 使用。下一步需 Windows SDK 安装环境或经确认的官方托管程序集，才能完成真实连接代码及 Windows 构建。
