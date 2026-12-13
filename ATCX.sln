@@ -6,6 +6,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ATCX.Core", "src\ATCX.Core\
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ATCX.Core.Tests", "tests\ATCX.Core.Tests\ATCX.Core.Tests.csproj", "{C31DBE14-05F2-4E0D-AD6A-3F6E2D19C4A2}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ATCX.Speech", "src\ATCX.Speech\ATCX.Speech.csproj", "{8F42C14A-6B38-48EF-9C1B-4A6D5D6C7E10}"
+EndProject
 Global
  GlobalSection(SolutionConfigurationPlatforms) = preSolution
   Debug|Any CPU = Debug|Any CPU
