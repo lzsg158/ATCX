@@ -224,4 +224,21 @@ public class AccCoreTests
         Assert.False(detector.TryCalculateCpa(a, b, out _));
     }
 
+    [Fact]
+    public void EmitsInformationLevelForOuterPredictionEnvelope()
+    {
+        var detector = new AccConflictDetector(5, 1000, 10);
+        var tracks = new[]
+        {
+            new AccAircraftTrack("CCA123", new GeoPoint(0, 0), 30000, 300, 90),
+            new AccAircraftTrack("CES456", new GeoPoint(0, 0.1), 31200, 300, 270)
+        };
+
+        var alert = Assert.Single(detector.Detect(tracks));
+
+        Assert.Equal(AccAlertLevel.Information, alert.Level);
+        Assert.True(alert.PredictedVerticalFeet > 1000);
+        Assert.True(alert.PredictedVerticalFeet <= 1500);
+    }
+
 }
