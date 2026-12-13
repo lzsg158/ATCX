@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using ATCX.Core.Acc;
 
@@ -44,13 +45,14 @@ public partial class RadarWindow : Window
         for (var ring = 1; ring <= 4; ring++)
         {
             var size = radius * 2 * ring / 4;
-            RadarCanvas.Children.Add(new System.Windows.Shapes.Ellipse
+            var ringShape = new System.Windows.Shapes.Ellipse
             {
                 Width = size, Height = size, Stroke = gridPen, StrokeThickness = 1,
                 StrokeDashArray = new DoubleCollection { 3, 5 }
-            });
-            Canvas.SetLeft(RadarCanvas.Children[^1], centerX - size / 2);
-            Canvas.SetTop(RadarCanvas.Children[^1], centerY - size / 2);
+            };
+            RadarCanvas.Children.Add(ringShape);
+            Canvas.SetLeft(ringShape, centerX - size / 2);
+            Canvas.SetTop(ringShape, centerY - size / 2);
         }
 
         AddLine(0, centerY, width, centerY, gridPen);
