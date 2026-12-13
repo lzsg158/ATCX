@@ -47,3 +47,11 @@
 - 新增模拟适配器测试：频率范围、手动备用位写入不切换主用位、自动切换需确认、成功后回读、未知/不支持机型拒绝写入。
 - 当前仅为与机型无关的调频编排核心和接口边界；尚未实现真实 SimConnect 通用适配器、付费机型专用适配器、WASM/事件映射、真实 COM 调频或 Windows/MSFS 2024 实机测试。
 - 自动调频默认不启用；用户每次移交可选择确认。任何真实自动调频仍须先完成机型接口验证。
+
+
+## MSFS 2024 通用无线电适配层（2026-12-13）
+- 新增 `SimConnectGenericRadioAdapter` 与 `ISimConnectRadioTransport` 连接边界，覆盖 COM1/COM2 备用频率设置及主备交换事件名。
+- 对照 MSFS 2024 官方文档：SimVars `COM ACTIVE FREQUENCY`、`COM STANDBY FREQUENCY`、`COM AVAILABLE`、`COM SPACING MODE`；事件 `COM_STBY_RADIO_SET_HZ`、`COM2_STBY_RADIO_SET_HZ`、`COM1_RADIO_SWAP`、`COM2_RADIO_SWAP`。
+- 第一版通用适配器仅接受已报告可用且 25 kHz spacing 的 COM，8.33 kHz 与自定义 RMP 暂时拒绝写入，避免错误频率；第三方机型需独立 adapter。
+- CI run 49069142290：Build 成功、0 warning、0 error；27/27 tests passed。
+- 仍未完成：Windows SimConnect SDK 连接宿主、数据定义/事件注册、事件分发线程、实际 SimVar BCD16 解码、8.33 kHz 信道映射、机型探测与 profile、MSFS 2024 实机测试。当前 transport 是抽象接口，不能宣称已真实连接或调频。
