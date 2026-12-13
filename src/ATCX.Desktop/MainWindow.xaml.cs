@@ -28,6 +28,51 @@ public partial class MainWindow : Window
     private RadarWindow? radarWindow;
     private ATCX.Core.Acc.AccSectorDirectory? radarSectors;
 
+    private void ImportNationalAirportData(object sender, RoutedEventArgs e)
+    {
+        string? SelectCsv(string title)
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = title,
+                Filter = "CSV 文件 (*.csv)|*.csv|所有文件 (*.*)|*.*",
+                CheckFileExists = true,
+                Multiselect = false
+            };
+            return dialog.ShowDialog(this) == true ? dialog.FileName : null;
+        }
+
+        var airportsPath = SelectCsv("选择 airports.csv（机场数据）");
+        if (airportsPath is null) { Status.Text = "机场数据导入已取消。"; return; }
+        var runwaysPath = SelectCsv("选择 runways.csv（跑道数据）");
+        if (runwaysPath is null) { Status.Text = "机场数据导入已取消。"; return; }
+        var frequenciesPath = SelectCsv("选择 airport-frequencies.csv（机场频率数据）");
+        if (frequenciesPath is null) { Status.Text = "机场数据导入已取消。"; return; }
+        var navaidsPath = SelectCsv("选择 navaids.csv（导航设施数据）");
+        if (navaidsPath is null) { Status.Text = "机场数据导入已取消。"; return; }
+
+        try
+        {
+            using var airportsReader = File.OpenText(airportsPath);
+            using var runwaysReader = File.OpenText(runwaysPath);
+            using var frequenciesReader = File.OpenText(frequenciesPath);
+            using var navaidsReader = File.OpenText(navaidsPath);
+            var dataset = new ATCX.Core.Airports.OurAirportsCsvImporter().Import(
+                airportsReader, runwaysReader, frequenciesReader, navaidsReader);
+
+            if (dataset.Airports.Count == 0)
+                throw new InvalidDataException("所选机场 CSV 中没有可用的 CN/HK/MO/TW 机场坐标记录。");
+
+            var grid = new ATCX.Core.Acc.NationalAirspaceBuilder().Build(dataset.ToAirspacePoints());
+            ConfigureRadarSectors(new ATCX.Core.Acc.AccSectorDirectory(grid.Sectors));
+            Status.Text = $"导入完成：机场 {dataset.Airports.Count}、跑道 {dataset.Runways.Count}、频率 {dataset.Frequencies.Count}、导航设施 {dataset.Navaids.Count}；已生成 {grid.Sectors.Count} 个模拟训练扇区（非真实管制边界/频率）。";
+        }
+        catch (Exception ex)
+        {
+            Status.Text = "全国机场数据导入失败：" + ex.Message;
+        }
+    }
+
     public void ConfigureRadarAirspace(ATCX.Core.Airports.NationalAirportDataset dataset, int gridCellDegrees = 5)
     {
         ArgumentNullException.ThrowIfNull(dataset);
