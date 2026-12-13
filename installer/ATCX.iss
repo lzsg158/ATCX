@@ -27,8 +27,8 @@ SetupLogging=yes
 [Languages]
 Name: "chinesesimp"; MessagesFile: "compiler:Default.isl"
 
-[CustomMessages]\nDesktopShortcut=创建桌面快捷方式\nAdditionalOptions=附加选项\nLaunchATCX=启动 ATCX\n\n[Tasks]
-Name: "desktopicon"; Description: "{cm:DesktopShortcut}"; GroupDescription: "{cm:AdditionalOptions}"; Flags: unchecked
+[Tasks]
+Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加选项"; Flags: unchecked
 
 [Files]
 Source: "..\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -38,7 +38,7 @@ Name: "{group}\ATCX"; Filename: "{app}\{#AppExeName}"
 Name: "{autodesktop}\ATCX"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchATCX}"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\{#AppExeName}"; Description: "启动 ATCX"; Flags: postinstall nowait skipifsilent
 
 [UninstallDelete]
 ; Only remove files installed under {app}. User settings in LocalAppData\ATCX are intentionally preserved.
