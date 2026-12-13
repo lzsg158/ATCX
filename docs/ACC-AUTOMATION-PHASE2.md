@@ -7,7 +7,7 @@ This phase adds persistent conflict lifecycle handling, four-level training aler
 - Conflict identity is based on a normalized callsign pair so the same encounter can be tracked across snapshots.
 - Conflict events expose New, Active, Escalated, Deescalated and Cleared phases.
 - A conflict is cleared only after two consecutive snapshots without that pair, reducing flicker from a single missed traffic update.
-- Alert levels are Information, Caution, Warning and Emergency. The training thresholds use predicted horizontal distance, predicted vertical separation and TCPA where available.
+- Alert levels are Information, Caution, Warning and Emergency. Caution/Warning use the configured CPA thresholds; Information uses an outer envelope up to 1.5x the configured horizontal and vertical thresholds. Emergency is a stricter high-severity subset based on CPA/TCPA. These are training heuristics, not certified minima.
 - Conflict lifecycle state retains first-seen and last-seen UTC timestamps and elapsed duration.
 - Turn-rate estimation is per TrackId, wraps correctly across north, uses exponential smoothing, ignores out-of-order samples, resets after long data gaps and rejects implausible heading jumps.
 - Handoff workflow tracks Pending -> Accepted -> Completed, with Pending -> Rejected as an alternative. Completion cannot occur before acceptance; terminal transitions cannot be repeated.
