@@ -20,6 +20,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     private const uint TrafficSearchRadiusMeters = 200_000;
     private const uint TrafficRefreshMilliseconds = 2_000;
     private const int TrafficDataOffset = 40;
+    private const int TrafficStringOffset = TrafficDataOffset + 6 * sizeof(double);
     private const int TrafficString32Bytes = 32;
     private const uint SimConnectPeriodSecond = 4;
     private const uint ReceiveSimObjectData = 8;
@@ -160,6 +161,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             ("PLANE ALTITUDE", "feet", 0),
             ("GROUND VELOCITY", "knots", 0),
             ("PLANE HEADING DEGREES TRUE", "degrees", 0),
+            ("VERTICAL SPEED", "feet per minute", 0),
             ("ATC ID", "NULL", 6)
         };
         for (uint i = 0; i < fields.Length; i++)
@@ -184,7 +186,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
 
     private void DispatchTrafficData(IntPtr data, uint size)
     {
-        const int requiredSize = TrafficDataOffset + 5 * sizeof(double) + TrafficString32Bytes;
+        const int requiredSize = TrafficStringOffset + TrafficString32Bytes;
         if (size < requiredSize) return;
         var objectId = unchecked((uint)Marshal.ReadInt32(data, 16));
         if (objectId == UserObjectId) return;
@@ -193,13 +195,15 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             values[i] = Marshal.PtrToStructure<double>(IntPtr.Add(data, TrafficDataOffset + i * sizeof(double)));
         if (!double.IsFinite(values[0]) || values[0] is < -90 or > 90 ||
             !double.IsFinite(values[1]) || values[1] is < -180 or > 180) return;
+        var verticalSpeedFpm = values[5];
+        if (!double.IsFinite(verticalSpeedFpm)) return;
         var callSignBytes = new byte[TrafficString32Bytes];
-        Marshal.Copy(IntPtr.Add(data, TrafficDataOffset + 5 * sizeof(double)), callSignBytes, 0, callSignBytes.Length);
+        Marshal.Copy(IntPtr.Add(data, TrafficStringOffset), callSignBytes, 0, callSignBytes.Length);
         var terminator = Array.IndexOf(callSignBytes, (byte)0);
         var callSign = System.Text.Encoding.ASCII.GetString(callSignBytes, 0, terminator < 0 ? callSignBytes.Length : terminator).Trim();
         if (string.IsNullOrWhiteSpace(callSign)) callSign = $"AI-{objectId}";
         var track = new SimConnectTrafficSnapshot(objectId, $"MSFS-AI-{objectId}", callSign,
-            values[0], values[1], values[2], values[3], values[4], DateTimeOffset.UtcNow);
+            values[0], values[1], values[2], values[3], values[4], verticalSpeedFpm, DateTimeOffset.UtcNow);
         trafficSnapshot[objectId] = track;
 
         var entryNumber = unchecked((uint)Marshal.ReadInt32(data, 28));
@@ -271,7 +275,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     public sealed record SimConnectTrafficSnapshot(
         uint ObjectId, string TrackId, string Callsign, double LatitudeDegrees,
         double LongitudeDegrees, double AltitudeFeet, double GroundSpeedKnots,
-        double TrueHeadingDegrees, DateTimeOffset ReceivedAtUtc);
+        double TrueHeadingDegrees, double VerticalSpeedFpm, DateTimeOffset ReceivedAtUtc);
 
     public sealed record SimConnectTelemetrySnapshot(
         double LatitudeDegrees, double LongitudeDegrees, double AltitudeFeet,
