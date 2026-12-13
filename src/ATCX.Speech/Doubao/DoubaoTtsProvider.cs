@@ -41,13 +41,9 @@ public sealed class DoubaoTtsProvider : ITtsProvider
         if (request.Speed < 0.5 || request.Speed > 2.0)
             throw new ArgumentOutOfRangeException(nameof(request), "Doubao speech speed must be between 0.5x and 2.0x.");
 
-        var voiceId = !string.IsNullOrWhiteSpace(request.VoiceId)
-            ? request.VoiceId
-            : request.Language == SpeechLanguage.ChineseMandarin
-                ? _options.MandarinVoiceId
-                : _options.EnglishVoiceId;
+        var voiceId = request.VoiceId;
         if (string.IsNullOrWhiteSpace(voiceId))
-            throw new InvalidOperationException("Missing Doubao voice ID for the selected language.");
+            throw new InvalidOperationException("No voice selected for this controller seat and language. Select one in ATCX settings.");
 
         var resourceId = Environment.GetEnvironmentVariable(DoubaoTtsOptions.ResourceIdEnvironmentVariable);
         if (string.IsNullOrWhiteSpace(resourceId)) resourceId = _options.ResourceId;
