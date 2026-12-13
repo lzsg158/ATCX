@@ -205,3 +205,5 @@
 - 新增 AI 轨迹映射、速度类型区分（AI GS / 用户 IAS）、六秒过期和雷达目标更新；雷达标注 AI 数据源，不宣称在线多人交通已接入。
 - 新增 AI 轨迹适配器测试。CI run 49100195005：88/88 tests passed，0 warnings、0 errors；该 run 在最后修正 BYTYPE 消息识别前完成，因此最后修正后的 CI 需重新确认。
 - 尚未完成 Windows x64 + MSFS 2024 实机验证；SimConnect 原生 ABI、字符串布局和目标枚举结果仍须在运行环境验收。在线多人玩家交通需单独设计与验证。
+
+- 最终修正后的 CI run 49100397034：88/88 tests passed，0 warnings、0 errors；覆盖 Core 层 AI 轨迹映射和雷达投影逻辑。CI 不运行 MSFS 原生 SimConnect，因此仍不能替代实机测试。
