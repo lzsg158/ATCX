@@ -100,9 +100,13 @@ public partial class MainWindow : Window
 
         if (radarWindow is null || !radarWindow.IsVisible)
             OpenRadar(this, new RoutedEventArgs());
+        radarWindow?.ConfigureRoutes(simulatedRouteDirectory);
         radarWindow?.SetRoutePath(fixes.Select(x => x.Position),
             $"合成航路 {airway.Ident} · {fixes.Count} 点 · 非真实航路");
-        Status.Text = $"已在 ACC 雷达显示模拟航路 {airway.Ident}（{fixes.Count} 个航路点）。";
+        var assigned = radarWindow?.AssignRouteToOwnAircraft(airway.Ident) == true;
+        Status.Text = assigned
+            ? $"已在 ACC 雷达显示并分配模拟航路 {airway.Ident}（{fixes.Count} 个航路点）；本机偏航监控已启用。"
+            : $"已显示模拟航路 {airway.Ident}，但尚未完成本机航路分配。";
     }
 
     public void ConfigureRadarAirspace(ATCX.Core.Airports.NationalAirportDataset dataset, int gridCellDegrees = 5)
@@ -125,6 +129,7 @@ public partial class MainWindow : Window
         {
             radarWindow = new RadarWindow();
             if (radarSectors is not null) radarWindow.ConfigureAutomation(radarSectors);
+            if (simulatedRouteDirectory is not null) radarWindow.ConfigureRoutes(simulatedRouteDirectory);
             radarWindow.Closed += (_, _) => radarWindow = null;
             radarWindow.Show();
         }
