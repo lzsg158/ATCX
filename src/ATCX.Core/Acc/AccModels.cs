@@ -17,7 +17,9 @@ public sealed record AccAircraftTrack(
 public sealed record SectorAssignment(string Callsign, string? SectorId, string Status);
 public sealed record ConflictAlert(
     string CallsignA, string CallsignB, double HorizontalNm,
-    double VerticalFeet, AccAlertLevel Level, string Message);
+    double VerticalFeet, AccAlertLevel Level, string Message,
+    double? PredictedHorizontalNm = null, double? TimeToClosestPointMinutes = null,
+    double? PredictedVerticalFeet = null);
 public sealed record HandoffRecommendation(
     string Callsign, string? FromSectorId, string ToSectorId,
     string Frequency, string Message);
