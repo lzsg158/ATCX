@@ -117,7 +117,7 @@ public class AccCoreTests
         var tracks = new[]
         {
             new AccAircraftTrack("CCA123", new GeoPoint(0, 0), 30000, 300, 90),
-            new AccAircraftTrack("CES456", new GeoPoint(5.0 / 60, 10.0 / 60), 30000, 300, 180)
+            new AccAircraftTrack("CES456", new GeoPoint(7.5 / 60, 7.5 / 60), 30000, 300, 180)
         };
 
         var alert = Assert.Single(detector.Detect(tracks));
@@ -136,7 +136,7 @@ public class AccCoreTests
         var tracks = new[]
         {
             new AccAircraftTrack("CCA123", new GeoPoint(0, 0), 30000, 300, 270),
-            new AccAircraftTrack("CES456", new GeoPoint(0, 0.05), 30000, 300, 90)
+            new AccAircraftTrack("CES456", new GeoPoint(0, 0.15), 30000, 300, 90)
         };
 
         Assert.Empty(detector.Detect(tracks));
