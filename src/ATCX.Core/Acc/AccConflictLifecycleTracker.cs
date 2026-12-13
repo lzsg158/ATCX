@@ -35,7 +35,7 @@ public sealed class AccConflictLifecycleTracker
             state.Latest = alert with { Level = level };
             state.LastSeenUtc = nowUtc;
             state.MissingSnapshots = 0;
-            output.Add(ToLifecycle(id, state, (int)level > (int)previous ? AccConflictPhase.Escalated : AccConflictPhase.Active, nowUtc));
+            output.Add(ToLifecycle(id, state, (int)level > (int)previous ? AccConflictPhase.Escalated : (int)level < (int)previous ? AccConflictPhase.Deescalated : AccConflictPhase.Active, nowUtc));
         }
         foreach (var pair in active.ToArray())
         {
