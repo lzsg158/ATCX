@@ -61,21 +61,28 @@ public sealed record FlightSample(DateTimeOffset At, bool OnGround, double Altit
 public enum TrackingMode { Simulator, AircraftAdapter, PilotReports, Conflicting }
 public sealed record FlightObservation(TrackingMode Mode, FlightSample? Sample);
 
-/// <summary>Single-writer mailbox. Producers push independently. A tick never calls or waits on a reader.</summary>
+/// <summary>Thread-safe latest-sample mailbox. Independent telemetry producers may publish concurrently.</summary>
 public sealed class FlightInputs
 {
+    private readonly object gate = new();
     private readonly Dictionary<FlightSource, FlightSample> recent = new();
+
     public void Publish(FlightSource source, FlightSample? value, DateTimeOffset now)
     {
-        if (value is null) { recent.Remove(source); return; }
-        if (value.IsUsable(now) && (!recent.TryGetValue(source, out var last) ||
-            last.At < value.At || last.At > now)) recent[source] = value;
+        lock (gate)
+        {
+            if (value is null) { recent.Remove(source); return; }
+            if (value.IsUsable(now) && (!recent.TryGetValue(source, out var last) ||
+                last.At < value.At || last.At > now)) recent[source] = value;
+        }
     }
 
     public FlightObservation Observe(DateTimeOffset now)
     {
-        FlightSample? Latest(FlightSource source) =>
-            recent.TryGetValue(source, out var sample) && sample.IsUsable(now) ? sample : null;
+        lock (gate)
+        {
+            FlightSample? Latest(FlightSource source) =>
+                recent.TryGetValue(source, out var sample) && sample.IsUsable(now) ? sample : null;
         var primary = Latest(FlightSource.Simulator);
         var backup = Latest(FlightSource.AircraftAdapter);
         if (primary is not null && backup is not null &&
@@ -83,8 +90,9 @@ public sealed class FlightInputs
              (Math.Sign(primary.VerticalSpeedFpm) != Math.Sign(backup.VerticalSpeedFpm) &&
               Math.Min(Math.Abs(primary.VerticalSpeedFpm), Math.Abs(backup.VerticalSpeedFpm)) > 300)))
             return new(TrackingMode.Conflicting, null);
-        if (primary is not null) return new(TrackingMode.Simulator, primary);
-        if (backup is not null) return new(TrackingMode.AircraftAdapter, backup);
-        return new(TrackingMode.PilotReports, null);
+            if (primary is not null) return new(TrackingMode.Simulator, primary);
+            if (backup is not null) return new(TrackingMode.AircraftAdapter, backup);
+            return new(TrackingMode.PilotReports, null);
+        }
     }
 }
