@@ -97,13 +97,14 @@ public partial class RadarWindow : Window
                 string.Equals(x.CallsignB, alert.CallsignB, StringComparison.OrdinalIgnoreCase));
             return lifecycle is null ? alert : alert with { Level = lifecycle.Level };
         }).ToArray();
+        var information = conflictAlerts.Count(x => x.Level == AccAlertLevel.Information);
         var emergency = conflictAlerts.Count(x => x.Level == AccAlertLevel.Emergency);
         var warnings = conflictAlerts.Count(x => x.Level == AccAlertLevel.Warning);
         var cautions = conflictAlerts.Count(x => x.Level == AccAlertLevel.Caution);
         var handoffs = snapshot.HandoffWorkflows ?? [];
         var pending = handoffs.Count(x => x.Status == AccHandoffStatus.Pending);
         AutomationText.Text = $"扇区归属 {snapshot.Assignments.Count(x => x.SectorId is not null)}/{tracks.Count} · 移交建议 {snapshot.Handoffs.Count}";
-        ConflictStatusText.Text = $"冲突：紧急 {emergency} · 警告 {warnings} · 注意 {cautions}";
+        ConflictStatusText.Text = $"冲突：紧急 {emergency} · 警告 {warnings} · 注意 {cautions} · 信息 {information}";
         ConflictStatusText.Foreground = emergency > 0 || warnings > 0
             ? new SolidColorBrush(Color.FromRgb(248, 113, 113))
             : cautions > 0 ? new SolidColorBrush(Color.FromRgb(251, 191, 36))
