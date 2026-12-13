@@ -267,3 +267,6 @@
 
 ## ATCX 接管 · 2026-12-14
 双分支基线、风险、分阶段开发计划与实机验收要求见 [审查报告](docs/FLIGHT-CONTINUITY.md)。基线两次历史 CI 各 112 项通过，未实飞。后续在 feature/flight-continuity 独立开发。
+
+### 阶段 1 · 连续性核心
+[阶段 0 复测](https://github.com/lzsg158/ATCX/actions/runs/49171344883) 112/112。新增 FlightInputs、NavigationEvidence、FlightContinuityEngine 和 FlightContinuityTests。CI 验证项目包括数据过期、单源失败、冲突、周期组合、重复帧、乱序、复飞和短航段。5 秒有效期、3 帧确认、60 秒联系间隔均为训练策略。计划标签相同也不表示程序有效。通用机型适配输入尚未接入专用 FMS。测试结果在下次提交回填。
