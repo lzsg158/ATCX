@@ -157,7 +157,7 @@ public class FlightContinuityTests
         Assert.Equal(FlightPhase.Pushback, staleReport.Phase);
         Assert.Contains("older", staleReport.Message);
 
-        Assert.Null(engine.Tick(firstAt.AddSeconds(-1)));
+        Assert.Null(engine.Tick(firstAt.AddSeconds(-1), En));
         Assert.Equal(FlightPhase.Pushback, engine.Phase);
 
         Assert.Equal(FlightPhase.TaxiOut,
