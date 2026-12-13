@@ -273,3 +273,6 @@
 
 ### 阶段 2 · 只读主机与数据隔离
 [阶段 1 结果](https://github.com/lzsg158/ATCX/actions/runs/49171532814) 3eec435 构建成功，124/124。阶段 2 隔离可选 COM、交通请求并显式使用 FLOAT64，加入地面标志和地速，修正断开徽标与故障后释放，后台导入排除坏坐标，雷达常显训练标签。TelemetryIsolationTests 在跨平台测试项目中编译同一解码器，覆盖合成数据映射、缺失/过期 COM、坏帧和 CSV。未加载原生 DLL，连接、异步异常、刷新率、重连与 UI 仍需 Windows 验证。
+
+### 阶段 3 · 双语交互和语音输出
+[阶段 2 结果](https://github.com/lzsg158/ATCX/actions/runs/49171685171) e147b1d，128/128。FlightDialogue 区分固定词汇报告与请求，增加最后进近、复飞、选择性训练目标和英文安全原因。FlightVoice 沿用原有六席位音色配置，支持超时、取消、故障文字降级。FlightDialogueTests 使用内存替身，不连接豆包、不播放真实声音。下一步接入 WPF 与麦克风。

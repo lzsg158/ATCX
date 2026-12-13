@@ -5,7 +5,7 @@ namespace ATCX.Core.Continuity;
 
 public enum FlightPhase
 {
-    AtStand, Pushback, TaxiOut, Takeoff, Climb, Cruise, Descent, Approach, Landing, TaxiIn, Parked
+    AtStand, Pushback, TaxiOut, Takeoff, Climb, Cruise, Descent, Approach, Final, Landing, TaxiIn, Parked
 }
 
 public sealed record FlightContact(FlightPhase Phase, ControllerPosition Seat, Language Language,
@@ -19,11 +19,12 @@ public sealed class FlightContinuityEngine
 {
     public FlightIdentity Flight { get; }
     public FlightPhase Phase { get; private set; }
+    public TrainingLevels? Levels { get; init; }
     public FlightInputs Inputs { get; } = new();
     public NavigationEvidence Navigation { get; set; } = new();
     private readonly CallsignPronunciation callsign;
     private DateTimeOffset? lastContact, lastSample, entered;
-    private (TrackingMode, NavigationMode, Language)? previous;
+    private (TrackingMode, NavigationMode, Language, bool)? previous;
     private FlightPhase? candidate;
     private int confirmations;
 
@@ -33,10 +34,15 @@ public sealed class FlightContinuityEngine
         callsign = new CallsignEngine().Pronounce(flight.Callsign);
     }
 
+    private bool NearTarget(FlightObservation observation) =>
+        Levels is { Valid: true } levels && observation.Sample is { } sample &&
+        Phase is FlightPhase.Climb or FlightPhase.Descent &&
+        Math.Abs(sample.AltitudeFeet - (Phase == FlightPhase.Climb ? levels.CruiseFeet : levels.DescentFeet)) <= 100;
+
     public FlightContact? Tick(DateTimeOffset now, Language language)
     {
         var observation = Inputs.Observe(now);
-        var mode = (observation.Mode, Navigation.Compare(Flight), language);
+        var mode = (observation.Mode, Navigation.Compare(Flight), language, NearTarget(observation));
         if (Phase == FlightPhase.Parked) return null;
         if (previous?.Item1 != observation.Mode || observation.Sample is null)
             ResetEvidence();
@@ -56,7 +62,7 @@ public sealed class FlightContinuityEngine
         {
             FlightPhase.Takeoff when !sample.OnGround && sample.VerticalSpeedFpm > 250 => FlightPhase.Climb,
             FlightPhase.Cruise when !sample.OnGround && sample.VerticalSpeedFpm < -300 => FlightPhase.Descent,
-            FlightPhase.Approach when sample.OnGround => FlightPhase.Landing,
+            FlightPhase.Approach or FlightPhase.Final when sample.OnGround => FlightPhase.Landing,
             _ => null
         };
         if (next is null) { ResetEvidence(); return false; }
@@ -77,13 +83,14 @@ public sealed class FlightContinuityEngine
     public FlightContact Report(FlightPhase reported, DateTimeOffset now, Language language)
     {
         var sample = Inputs.Observe(now).Sample;
-        var airborne = reported is FlightPhase.Climb or FlightPhase.Cruise or FlightPhase.Descent or FlightPhase.Approach;
+        var airborne = reported is FlightPhase.Climb or FlightPhase.Cruise or FlightPhase.Descent or FlightPhase.Approach or FlightPhase.Final;
         var next = (int)reported == (int)Phase + 1 && Enum.IsDefined(reported);
-        var missed = Phase == FlightPhase.Approach && reported == FlightPhase.Climb;
+        var missed = Phase is FlightPhase.Approach or FlightPhase.Final && reported == FlightPhase.Climb;
+        var touchdown = Phase == FlightPhase.Approach && reported == FlightPhase.Landing;
         var shortFlight = Phase == FlightPhase.Climb && reported == FlightPhase.Descent;
         var rejectedTakeoff = Phase == FlightPhase.Takeoff && reported == FlightPhase.TaxiOut;
         if (reported == Phase) return Contact(now, language);
-        if (!(next || missed || shortFlight || rejectedTakeoff) ||
+        if (!(next || touchdown || missed || shortFlight || rejectedTakeoff) ||
             (sample is not null && sample.OnGround == airborne) ||
             (reported == FlightPhase.Parked && sample is { GroundSpeedKnots: > 1 }))
             return Contact(now, language, "阶段与当前记录不符，请核对。", "Check reported phase.");
@@ -95,7 +102,7 @@ public sealed class FlightContinuityEngine
     {
         var tracking = Inputs.Observe(now).Mode;
         var nav = Navigation.Compare(Flight);
-        previous = (tracking, nav, language);
+        previous = (tracking, nav, language, NearTarget(Inputs.Observe(now)));
         lastContact = now;
         var (seat, chinese, english) = Prompts[Phase];
         bool cn = language == Language.ChineseMandarin;
@@ -107,6 +114,22 @@ public sealed class FlightContinuityEngine
         };
         if (nav == NavigationMode.Mismatch)
             caution += cn ? "导航资料不一致，不指定程序。" : "Navigation mismatch. No procedure assigned. ";
+        if (Levels is { } levels && levels.Valid && Phase is FlightPhase.Climb or FlightPhase.Descent)
+        {
+            var target = Phase == FlightPhase.Climb ? levels.CruiseFeet : levels.DescentFeet;
+            var height = Inputs.Observe(now).Sample?.AltitudeFeet;
+            var climb = Phase == FlightPhase.Climb;
+            if (height.HasValue && (climb ? height + 100 < target : height - 100 > target))
+            {
+                chinese = $"模拟{(climb ? "爬升" : "下降")}目标{target}英尺，报告到达。";
+                english = $"Simulated {(climb ? "climb" : "descent")} target {target} feet. Report reaching.";
+            }
+            else if (height.HasValue && Math.Abs(height.Value - target) <= 100)
+            {
+                chinese = climb ? "已接近训练目标高度，确认进入巡航。" : "已接近训练目标高度，报告进近准备情况。";
+                english = climb ? "Near training target. Confirm established in cruise." : "Near training target. Report ready for approach.";
+            }
+        }
         var text = cn ? $"训练，{callsign.Chinese}，{zh}{caution}{chinese}"
                       : $"Training, {callsign.English}, {en} {caution}{english}";
         return new(Phase, seat, language, tracking, nav, text);
@@ -122,6 +145,7 @@ public sealed class FlightContinuityEngine
         [FlightPhase.Cruise] = (ControllerPosition.Center, "报告预计下降点，准备下降时通知。", "Report estimated top of descent. Advise when ready for descent."),
         [FlightPhase.Descent] = (ControllerPosition.Center, "报告下降通过高度及进近意向。", "Report passing altitude and approach intentions."),
         [FlightPhase.Approach] = (ControllerPosition.Approach, "报告最后进近或复飞。", "Report on final or going around."),
+        [FlightPhase.Final] = (ControllerPosition.Tower, "报告接地或复飞，未签发着陆许可。", "Report touchdown or go-around. No landing clearance issued."),
         [FlightPhase.Landing] = (ControllerPosition.Tower, "报告脱离跑道。", "Report runway vacated."),
         [FlightPhase.TaxiIn] = (ControllerPosition.Ground, "核对机位，停稳后报告。", "Verify stand. Report parked."),
         [FlightPhase.Parked] = (ControllerPosition.Ground, "收到到位报告，本次训练结束。", "Parking report received. Training complete.")
