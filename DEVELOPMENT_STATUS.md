@@ -255,3 +255,6 @@
 - 文档：docs/ACC-AUTOMATION-PHASE2.md。
 - CI run 49109184473：107/107 tests passed，0 warnings、0 errors（该结果早于最后加入的转弯率平滑和降级测试）。最后提交 run 4038c0fc 对应 CI run 49109660791，待最终确认。
 - 限制：告警阈值仅为模拟训练阈值，不是公布的航空间隔标准或认证安全标准；管制建议仅为人工复核提示；移交只是本地状态，不代表真实席位间移交；在线多人交通未接入；MSFS 2024 实机验证仍未完成。
+
+- 阶段核心代码 CI run 49109846558：111/111 tests passed，0 warnings、0 errors；该结果覆盖转弯率平滑、四级告警生命周期、移交状态机和人工复核建议。随后只新增了雷达状态栏的 Information 级计数，最终提交 ae7ac364 的 CI/Windows installer workflow 待完成。
+- Windows installer workflow run 49109585291：成功生成 ATCX-Windows-Installer artifact（约 50.8 MB）；该构建包含本阶段主要 WPF/ACC 功能，但早于最后的 Information 计数 UI 微调，最终提交需重新构建确认。
