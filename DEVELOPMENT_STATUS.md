@@ -196,3 +196,12 @@
 - CI run 49099194072：Build 成功，0 warnings、0 errors；86/86 tests passed。
 - 限制：当前 SimConnect adapter 仍只接入用户自己的飞机；AI/多人交通尚未实现。当前雷达 UI 提供多目标接口但未接入外部目标源；航路折线接口已就绪但未绑定航班计划/航路选择界面。尚未完成实机 MSFS 2024 验收。
 - 下一步：实现 SimConnect AI/多人交通目标源（先评估 SimConnect 可提供的 AI 对象枚举/跟踪能力），然后连接扇区分配、航路偏航、冲突提示到雷达目标标签。
+
+
+## SimConnect AI 交通接入第一步（2026-12-13）
+- 新增附近 AI 飞机对象类型快照查询：`SIMCONNECT_SIMOBJECT_TYPE_AIRCRAFT`，最大 200,000 米搜索半径，每两秒发起一次 one-shot 查询。
+- 新增 AI 数据定义：位置、海拔、地速、真航向和固定宽度 `ATC ID`（STRING32）；无呼号时回退为 `AI-{objectId}`。
+- 原生 host 识别并处理独立的 `SIMCONNECT_RECV_ID_SIMOBJECT_DATA_BYTYPE`（枚举值 9），不与用户飞机的 `SIMCONNECT_RECV_ID_SIMOBJECT_DATA`（枚举值 8）混淆。
+- 新增 AI 轨迹映射、速度类型区分（AI GS / 用户 IAS）、六秒过期和雷达目标更新；雷达标注 AI 数据源，不宣称在线多人交通已接入。
+- 新增 AI 轨迹适配器测试。CI run 49100195005：88/88 tests passed，0 warnings、0 errors；该 run 在最后修正 BYTYPE 消息识别前完成，因此最后修正后的 CI 需重新确认。
+- 尚未完成 Windows x64 + MSFS 2024 实机验证；SimConnect 原生 ABI、字符串布局和目标枚举结果仍须在运行环境验收。在线多人玩家交通需单独设计与验证。
