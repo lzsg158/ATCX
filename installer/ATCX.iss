@@ -4,7 +4,7 @@
 #define AppExeName "ATCX.Desktop.exe"
 
 [Setup]
-AppId={{C74C6E31-8E7A-4B85-9A71-ATCX20260001}
+AppId={{C74C6E31-8E7A-4B85-9A71-202600000001}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
@@ -25,7 +25,7 @@ RestartApplications=no
 SetupLogging=yes
 
 [Languages]
-Name: "chinesesimp"; MessagesFile: "compiler:Default.isl"
+Name: "chinesesimp"; MessagesFile: "compiler:Languages\\ChineseSimplified.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加选项："; Flags: unchecked
