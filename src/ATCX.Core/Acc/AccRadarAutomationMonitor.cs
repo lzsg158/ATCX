@@ -24,10 +24,10 @@ public sealed class AccRadarAutomationMonitor
             .ToArray();
 
         var snapshot = engine.Evaluate(tracks);
-        foreach (var assignment in snapshot.Assignments)
+        for (var i = 0; i < snapshot.Assignments.Count; i++)
         {
-            var track = radarTracks.FirstOrDefault(x => string.Equals(x.Callsign, assignment.Callsign, StringComparison.OrdinalIgnoreCase));
-            if (track is null) continue;
+            var track = radarTracks[i];
+            var assignment = snapshot.Assignments[i];
             if (assignment.SectorId is null) currentSectors.Remove(track.TrackId);
             else currentSectors[track.TrackId] = assignment.SectorId;
         }
