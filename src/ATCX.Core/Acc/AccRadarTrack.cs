@@ -5,14 +5,15 @@ public enum AccTrafficSource { OwnAircraft, AiAircraft, MultiplayerAircraft, Tra
 public sealed record AccRadarTrack(
     string TrackId, string Callsign, GeoPoint Position, double AltitudeFeet,
     double IndicatedAirspeedKnots, double TrackDegrees, AccTrafficSource Source,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    double? GroundSpeedKnots = null);
 
 /// <summary>Maps the currently available MSFS user-aircraft telemetry into the ACC track model.</summary>
 public static class SimConnectAccTrackAdapter
 {
     public static AccRadarTrack FromOwnAircraft(
         double latitudeDegrees, double longitudeDegrees, double altitudeFeet,
-        double groundSpeedKnots, double trackDegrees, DateTimeOffset receivedAtUtc,
+        double indicatedAirspeedKnots, double trackDegrees, DateTimeOffset receivedAtUtc,
         string callsign = "OWN")
     {
         if (!double.IsFinite(latitudeDegrees) || latitudeDegrees is < -90 or > 90 ||
@@ -21,6 +22,6 @@ public static class SimConnectAccTrackAdapter
 
         return new AccRadarTrack("MSFS-USER-AIRCRAFT", callsign,
             new GeoPoint(latitudeDegrees, longitudeDegrees), altitudeFeet,
-            groundSpeedKnots, trackDegrees, AccTrafficSource.OwnAircraft, receivedAtUtc);
+            indicatedAirspeedKnots, trackDegrees, AccTrafficSource.OwnAircraft, receivedAtUtc);
     }
 }
