@@ -34,10 +34,12 @@ public sealed class DoubaoTtsProvider : ITtsProvider
         if (string.IsNullOrWhiteSpace(request.Text))
             throw new ArgumentException("TTS text cannot be empty.", nameof(request));
 
-        var apiKey = Environment.GetEnvironmentVariable("ATCX_SPEECH_DOUBAO_API_KEY");
+        var apiKey = Environment.GetEnvironmentVariable(DoubaoTtsOptions.ApiKeyEnvironmentVariable);
         if (string.IsNullOrWhiteSpace(apiKey)) apiKey = _options.ApiKey;
         if (string.IsNullOrWhiteSpace(apiKey))
-            throw new InvalidOperationException("Missing Doubao API key. Set ATCX_SPEECH_DOUBAO_API_KEY.");
+            throw new InvalidOperationException($"Missing Doubao API key. Set {DoubaoTtsOptions.ApiKeyEnvironmentVariable}.");
+        if (request.Speed < 0.5 || request.Speed > 2.0)
+            throw new ArgumentOutOfRangeException(nameof(request), "Doubao speech speed must be between 0.5x and 2.0x.");
 
         var voiceId = !string.IsNullOrWhiteSpace(request.VoiceId)
             ? request.VoiceId
@@ -47,7 +49,7 @@ public sealed class DoubaoTtsProvider : ITtsProvider
         if (string.IsNullOrWhiteSpace(voiceId))
             throw new InvalidOperationException("Missing Doubao voice ID for the selected language.");
 
-        var resourceId = Environment.GetEnvironmentVariable("ATCX_SPEECH_DOUBAO_RESOURCE_ID");
+        var resourceId = Environment.GetEnvironmentVariable(DoubaoTtsOptions.ResourceIdEnvironmentVariable);
         if (string.IsNullOrWhiteSpace(resourceId)) resourceId = _options.ResourceId;
         if (string.IsNullOrWhiteSpace(resourceId)) resourceId = "seed-tts-2.0";
 
@@ -67,8 +69,8 @@ public sealed class DoubaoTtsProvider : ITtsProvider
                 speaker = voiceId,
                 audio_params = new
                 {
-                    format = "mp3",
-                    sample_rate = 24000,
+                    format = _options.OutputFormat,
+                    sample_rate = _options.SampleRate,
                     speech_rate = (int)Math.Round((request.Speed - 1.0) * 100)
                 }
             }
