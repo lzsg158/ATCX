@@ -22,7 +22,7 @@ public sealed class AccRadarAutomationMonitor
                 x.Callsign, x.Position, x.AltitudeFeet,
                 x.GroundSpeedKnots ?? x.IndicatedAirspeedKnots,
                 NormalizeHeading(x.TrackDegrees),
-                null, CurrentSectorFor(x.TrackId)))
+                null, CurrentSectorFor(x.TrackId), x.VerticalSpeedFpm))
             .ToArray();
 
         var snapshot = engine.Evaluate(tracks);
