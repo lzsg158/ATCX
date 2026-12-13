@@ -177,3 +177,12 @@
 - CI run 49091922412：Build 成功，0 warnings、0 errors；75/75 tests passed。
 - 以上均为模拟训练路径和偏航提示，不是官方航路/导航点，不控制飞机；偏航距离使用局部平面投影近似，需后续在地图/真实轨迹场景继续验证。
 - 下一步：将 ACC 实时飞机轨迹接入路由跟踪，展示在雷达 UI，再做移交状态机；MSFS 2024 实机验证仍待进行。
+
+
+## ACC 雷达第一版与 MSFS 用户飞机接入（2026-12-13）
+- 新增 `AccRadarTrack` / `SimConnectAccTrackAdapter`：将现有 SimConnect 用户飞机遥测转换为 ACC 雷达目标模型。
+- 新增 WPF `RadarWindow`：雷达网格、用户飞机航向标记、呼号占位 OWN、高度/速度/航向/坐标数据栏；主窗口新增“打开 ACC 雷达”入口。
+- MainWindow 收到 SimConnect 遥测后实时更新雷达窗口；雷达可先打开，连接模拟器后更新目标。
+- 新增 `AccRadarTrackTests`，覆盖遥测映射及无效坐标拒绝。CI run 49093506650：Build 成功，0 warnings、0 errors；81/81 tests passed。
+- 明确限制：本阶段只接入 MSFS 用户控制飞机（Own Aircraft），没有 AI/多人交通源；雷达窗口暂时是以本机为中心的第一版显示，不是全国地理底图，也没有绘制全国航路、扇区多边形、其他交通目标或冲突标记。呼号暂用 OWN 占位，不代表真实 SimConnect 呼号字段。
+- 下一步：补充 AI/多人交通数据源接口和轨迹缓存/去重，再接入全国航路/扇区叠加、目标列表和冲突提示；MSFS 2024 实机仍需用户端验证。
