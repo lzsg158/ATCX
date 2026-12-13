@@ -258,3 +258,6 @@
 
 - 阶段核心代码 CI run 49109846558：111/111 tests passed，0 warnings、0 errors；该结果覆盖转弯率平滑、四级告警生命周期、移交状态机和人工复核建议。随后只新增了雷达状态栏的 Information 级计数，最终提交 ae7ac364 的 CI/Windows installer workflow 待完成。
 - Windows installer workflow run 49109585291：成功生成 ATCX-Windows-Installer artifact（约 50.8 MB）；该构建包含本阶段主要 WPF/ACC 功能，但早于最后的 Information 计数 UI 微调，最终提交需重新构建确认。
+
+- 最终 CI run 49110406773：112/112 tests passed，0 warnings、0 errors。覆盖信息级外圈告警测试及此前冲突生命周期、四级升级/降级、移交状态机、人工复核和转弯率估算测试。
+- Windows installer workflow run 49110099797：成功生成 ATCX-Windows-Installer artifact，大小约 50.8 MB；该构建包含本阶段雷达 UI 和 WPF 按钮。后续改动仅为 Core 测试/文档，不影响安装器 UI 构建。
