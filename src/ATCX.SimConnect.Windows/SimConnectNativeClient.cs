@@ -241,7 +241,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             values[6] != 0, values[7]);
     }
 
-    private static void RegisterTrafficDefinition(IntPtr handle)
+    private void RegisterTrafficDefinition(IntPtr handle)
     {
         var fields = new (string Name, string Units, uint Type)[]
         {
@@ -304,7 +304,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         }
     }
 
-    private static void RegisterTelemetry(IntPtr handle, uint id, string[] fields)
+    private void RegisterTelemetry(IntPtr handle, uint id, string[] fields)
     {
         for (uint i = 0; i < fields.Length; i++)
         {
@@ -316,7 +316,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
                 5 => "feet per minute",
                 _ => "Bool"
             };
-            var hr = NativeMethods.SimConnect_AddToDataDefinition(handle, id,
+            var hr = native.SimConnect_AddToDataDefinition(handle, id,
                 fields[i], units, Float64, 0, i);
             if (hr < HResultOk) Marshal.ThrowExceptionForHR(hr);
         }
@@ -383,10 +383,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         public readonly uint MessageId;
     }
 
-    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-    internal delegate void DispatchProc(IntPtr data, uint size, IntPtr context);
-
-    private sealed class NativeMethods : ISimConnectNativeApi
+        private sealed class NativeMethods : ISimConnectNativeApi
     {
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_Open", CharSet = CharSet.Ansi,
             CallingConvention = CallingConvention.StdCall)]
@@ -395,25 +392,25 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
 
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_CallDispatch",
             CallingConvention = CallingConvention.StdCall)]
-        internal static extern int SimConnect_CallDispatch(IntPtr handle, DispatchProc callback, IntPtr context);
+        public extern int SimConnect_CallDispatch(IntPtr handle, SimConnectDispatchProc callback, IntPtr context);
 
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_AddToDataDefinition", CharSet = CharSet.Ansi,
             CallingConvention = CallingConvention.StdCall)]
-        internal static extern int SimConnect_AddToDataDefinition(IntPtr handle, uint definitionId,
+        public extern int SimConnect_AddToDataDefinition(IntPtr handle, uint definitionId,
             string datumName, string unitsName, uint datumType, float epsilon, uint datumId);
 
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_RequestDataOnSimObject",
             CallingConvention = CallingConvention.StdCall)]
-        internal static extern int SimConnect_RequestDataOnSimObject(IntPtr handle, uint requestId,
+        public extern int SimConnect_RequestDataOnSimObject(IntPtr handle, uint requestId,
             uint definitionId, uint objectId, uint period, uint flags, uint origin, uint interval, uint limit);
 
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_RequestDataOnSimObjectType",
             CallingConvention = CallingConvention.StdCall)]
-        internal static extern int SimConnect_RequestDataOnSimObjectType(IntPtr handle, uint requestId,
+        public extern int SimConnect_RequestDataOnSimObjectType(IntPtr handle, uint requestId,
             uint definitionId, uint radiusMeters, uint objectType);
 
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_Close",
             CallingConvention = CallingConvention.StdCall)]
-        internal static extern int SimConnect_Close(IntPtr handle);
+        public extern int SimConnect_Close(IntPtr handle);
     }
 }
