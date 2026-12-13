@@ -264,3 +264,6 @@
 
 - 最终默认分支复核 CI run 49110887135：112/112 tests passed，0 warnings、0 errors。
 - 最终 Windows installer run 49110887177：成功，生成 ATCX-Windows-Installer artifact（约 50.8 MB），包含本阶段当前源码构建。该 artifact 保留期按 GitHub Actions 设置执行。
+
+## ATCX 接管 · 2026-12-14
+双分支基线、风险、分阶段开发计划与实机验收要求见 [审查报告](docs/FLIGHT-CONTINUITY.md)。基线两次历史 CI 各 112 项通过，未实飞。后续在 feature/flight-continuity 独立开发。
