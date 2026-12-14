@@ -53,7 +53,7 @@ public sealed class SeatHandoff
             (ControllerPosition.Clearance, ControllerPosition.Ground,
                 FlightPhase.AtStand or FlightPhase.Pushback or FlightPhase.TaxiOut) => true,
             (ControllerPosition.Ground, ControllerPosition.Tower,
-                FlightPhase.TaxiOut or FlightPhase.Takeoff) => true,
+                FlightPhase.TaxiOut or FlightPhase.Takeoff or FlightPhase.TaxiIn) => true,
             (ControllerPosition.Tower, ControllerPosition.Ground,
                 FlightPhase.TaxiOut or FlightPhase.TaxiIn) => true,
             (ControllerPosition.Tower, ControllerPosition.Departure, FlightPhase.Climb) => true,

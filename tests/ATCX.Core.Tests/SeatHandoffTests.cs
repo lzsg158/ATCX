@@ -48,6 +48,29 @@ public sealed class SeatHandoffTests
     }
 
     [Fact]
+    public void InboundCrossingRequiresExplicitTransferBothWaysAndNoOutstandingClearance()
+    {
+        var session = new FlightContinuityEngine(Flight);
+        foreach (var phase in Enum.GetValues<FlightPhase>().Where(p => p <= FlightPhase.TaxiIn))
+            session.Report(phase, Start, Language.InternationalEnglish);
+        Assert.Equal(FlightPhase.TaxiIn, session.Phase);
+        var seats = SeatHandoff.Restore(session, Start);
+        Assert.Equal(Ground, seats.Owner);
+        Assert.False(seats.Offer(Ground, Tower, session.Phase, Start, true, true));
+        Assert.True(Offer(seats, Tower, session.Phase));
+        Assert.True(seats.Accept(seats.Id, Tower, Start, false, true));
+        Assert.Equal(Ground, seats.Owner);
+        Assert.True(seats.Complete(seats.Id, Tower, Start, false, true));
+        Assert.False(seats.Offer(Tower, Ground, session.Phase, Start, true, true));
+        Assert.Equal(Tower, seats.Owner);
+        Assert.True(Offer(seats, Ground, session.Phase));
+        Assert.True(seats.Accept(seats.Id, Ground, Start, false, true));
+        Assert.True(seats.Complete(seats.Id, Ground, Start, false, true));
+        Assert.Equal(Ground, seats.Owner);
+        Assert.False(Offer(seats, Tower, FlightPhase.Parked));
+    }
+
+    [Fact]
     public void RejectRetryAndCancellationIsolateLateEvents()
     {
         var seats = new SeatHandoff(Flight);
