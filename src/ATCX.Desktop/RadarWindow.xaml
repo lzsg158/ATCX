@@ -13,7 +13,7 @@
         <DockPanel Margin="0,0,0,12">
             <TextBlock DockPanel.Dock="Right" x:Name="ConnectionStatus" Text="等待 MSFS 遥测" Foreground="#FBBF24" VerticalAlignment="Center"/>
             <StackPanel>
-                <TextBlock Text="ACC RADAR" Foreground="#67E8F9" FontSize="11"/>
+                <TextBlock Text="ACC RADAR · 频率 / 航路 / 扇区均为训练数据" Foreground="#67E8F9" FontSize="11"/>
                 <TextBlock Text="区域管制 · 实时目标监视" FontSize="24" FontWeight="SemiBold"/>
             </StackPanel>
         </DockPanel>
