@@ -104,7 +104,7 @@
 
 ### Remaining authority and acceptance boundaries
 
-- [ ] Automatic simulator ATC controller backed by the reviewed ATCX-authored SIMULATION_ONLY airport/route/procedure database plus trusted simulator runtime runway, weather and traffic observations. Current implementation is supervised training only; the environment variable is not authentication and deployment requires physical instructor/pilot separation.
+- [ ] Automatic simulator ATC controller backed by the reviewed combined aviation database (existing imported CSV base plus ATCX-authored SIMULATION_ONLY missing layers) and trusted simulator runtime runway, weather and traffic observations. Current implementation is supervised training only; the environment variable is not authentication and deployment requires physical instructor/pilot separation.
 - [ ] Real voice/device and live ASR/TTS evidence. Current Doubao final may not expose confidence; unverified transcript remains manual-review-only and must not count as automatic readback.
 - [ ] Full integrated CCA1234 flight with real MSFS 2020/2024 and real voice devices.
 
@@ -153,10 +153,10 @@
 ### Actual GitHub Actions evidence and remaining gaps
 
 - [x] Actions run `49360563470` executed: Release 868/868, 0 warnings / 0 errors.
-- [ ] ATCX-authored SIMULATION_ONLY airport geometry for the selected MSFS scenery, including complete runway/taxiway/stand/hold-short/restricted-area polygons. Every item must be explicitly labeled authored/approximate, not official.
-- [ ] Implement and register the internal ATCX-authored-data review/approval workflow and aviation catalog. `RegisterGroundDeployment` is currently only a composition seam; no self-authored reviewed simulator data package is registered.
-- [ ] Full Tower runway occupancy/crossing/takeoff evidence integration from trusted MSFS runtime observations, combined with the reviewed ATCX-authored airport geometry.
-- [ ] Stand/gate allocation and complete simulator-scene-compatible pushback/taxi-in/taxi-out workflows using ATCX-authored geometry.
+- [ ] Reuse existing CSV airport/runway base records; author only missing MSFS-scene-compatible taxiway/stand/hold-short/restricted-area geometry. Keep imported and authored provenance distinct.
+- [ ] Implement and register the internal review/approval workflow for the combined imported-CSV and ATCX-authored dataset. `RegisterGroundDeployment` is currently only a composition seam; the combined reviewed dataset is not yet registered.
+- [ ] Full Tower runway occupancy/crossing/takeoff evidence integration from trusted MSFS runtime observations, combined with existing imported runway records and authored missing ground geometry.
+- [ ] Stand/gate allocation and complete simulator-scene-compatible pushback/taxi-in/taxi-out workflows using imported airport/runway base data plus authored missing taxiway/stand geometry.
 - [ ] MSFS 2020/2024 scenery compatibility validation, including runway boundaries, holding points, crossing, takeoff, arrival and taxi-in.
 
 
@@ -172,38 +172,44 @@
 All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacked on PR #26. Keep dependencies explicit; do not duplicate commits or merge stacked PRs independently without reviewing their base.
 
 
-## 8. ATCX Aviation Data Center — self-authored simulator data (Dot owner; Draft PR #27)
+## 8. ATCX Aviation Data Center — existing CSV base + self-authored missing layers (Dot owner; Draft PR #27)
 
-**Product decision (2026-12-15):** The user has chosen to stop pursuing external real-world aviation data acquisition. ATCX will author its own simulator-only aviation database. This changes the product scope: official AIP procurement, commercial navigation-data subscriptions, a production external reviewer and third-party real-data supply chain are no longer prerequisites for the MSFS simulator product.
+**Corrected product decision (2026-12-15):** Stop pursuing new external real-data procurement, but preserve and reuse the aviation CSV materials already imported during the initial project. The correct route is **existing CSV base + ATCX-authored missing layers**, not rebuilding the entire database from zero.
 
-### Existing foundations retained
-- [x] Airport/navigation import and metadata foundations exist.
-- [x] Governance catalog framework implemented on PR #27 `dabd3557`: provenance, rights/license reference, region/layer scope, AIRAC/effective dates, digest, expiry, independent review-source contract and fail-closed activation/revocation; governance tests 25/25, full CI 841/841.
-- [ ] Replace external-review dependency with an internal ATCX-authored-data review/approval workflow, preserving provenance, versioning, validation, revocation and rollback.
+### Existing CSV materials and code — preserve and reuse
+- [x] `OurAirportsCsvImporter` reads the four original user-provided files: `airports.csv`, `runways.csv`, `airport-frequencies.csv`, `navaids.csv`.
+- [x] `NationalAirportDataset` unifies airport, runway, airport-frequency and navaid records; supports region filtering and airport-level lookup.
+- [x] Historical uploaded OurAirports snapshot recorded in `docs/NATIONAL-COVERAGE-PLAN.md`: CN 790, HK 153, MO 5, TW 125; total 1,073 airport/facility records; 397 runway records, 293 airport-frequency records, 336 navaid records.
+- [x] `NationalAirspaceBuilder` creates the existing four-region synthetic ACC grid with Low/High/Upper altitude layers from imported airport coordinates.
+- [x] `NationalRouteNetworkBuilder` and `NationalRoutePathBuilder` provide existing synthetic airport-to-airport network and multi-point route-path foundations.
+- [ ] Confirm and preserve the original CSV files/snapshot in the project data assets; package them with the application and add automatic versioned startup loading. The importer exists, but the coverage document says the snapshot is not yet packaged and startup does not yet load it by default.
+- [ ] Connect imported airport/runway/frequency/navaid records to airport detail UI, navigation, Ground, ACC/Approach and radar runtime logic.
 
-### Self-authored dataset deliverables
-- [ ] Versioned airport directory and simulator-scene compatibility metadata.
-- [ ] Airport geometry: runways, taxiways, taxiway nodes/edges, aprons, stands/gates, hold-short points, runway crossings and restricted areas.
-- [ ] Navigation graph: waypoints, navaids/position fixes and authored routes.
-- [ ] Authored SID, STAR, approach and missed-approach procedures with explicit constraints and simulator-only identifiers.
-- [ ] Authored sector boundaries, controller responsibility areas, handoff points and simulation frequencies.
-- [ ] Unified schema, coordinate/unit conventions, editor/import/export tools, topology and constraint validators, diff/upgrade/rollback support.
-- [ ] Every package and record must carry `source=ATCX_AUTHORED`, `dataClass=SIMULATION_ONLY`, version, review status and compatibility scope. Never label authored data official or real-world verified.
-- [ ] Missing, stale, conflicting or incomplete data must show an explicit simulation-data degraded state and fail closed; do not fabricate authoritative clearances.
+**Data provenance:** Existing CSV records must retain an `OURAIRPORTS_IMPORTED` source marker plus snapshot/version information. They are useful base data but are not a complete official AIP and must not be represented as officially verified. New records authored by ATCX must carry `ATCX_AUTHORED` and `SIMULATION_ONLY`.
+
+### Only author the missing layers — do not duplicate existing CSV data
+- [ ] Inspect coverage and field completeness for ZBAD, ZSJN and the national airport catalog; reuse existing airport, runway, frequency and navaid records wherever present. Add or correct only missing/invalid fields with provenance and change history.
+- [ ] Airport ground geometry not present in the CSV base: taxiway centerlines/nodes/edges, aprons, stands/gates, pushback paths, hold-short points, runway crossings and restricted areas.
+- [ ] Expand the existing synthetic route graph with intermediate waypoints and usable simulated route corridors; do not recreate the existing airport directory/network foundations.
+- [ ] Author simulator-only SID, STAR, approach and missed-approach procedures with explicit constraints and procedure identifiers.
+- [ ] Refine the existing synthetic ACC grid into six-seat responsibility areas, handoff points and simulation frequencies.
+- [ ] Unified schema, coordinate/unit conventions, editor/import/export tools, topology and procedure validators, diff/upgrade/rollback support.
+- [ ] Missing, stale, conflicting or incomplete data must show an explicit degraded state and fail closed; do not fabricate authoritative clearances.
 
 ### First end-to-end target
-- [ ] Author a complete simulator-only data package for CCA1234 A320 ZBAD → ZSJN: both airport ground layouts, runway/hold-short topology, route waypoints/airway, six-seat sector/handoff definitions, departure/arrival/approach/missed-approach procedures.
-- [ ] Validate geometric compatibility against the selected MSFS 2020 and MSFS 2024 airport scenery. This proves compatibility with the specified simulator scenery only; it does not certify real-world accuracy.
-- [ ] After the first route is accepted, expand the authoring templates and tools to the mainland China, Hong Kong, Macau and Taiwan airport catalog.
+- [ ] Build CCA1234 A320 ZBAD → ZSJN by reusing existing CSV records for both airports and available runways/frequencies/navaids; document exact gaps before authoring additions.
+- [ ] Add only the missing ground layouts, route/procedure layers and six-seat handoff definitions needed for the route.
+- [ ] Validate compatibility against the selected MSFS 2020 and MSFS 2024 scenery. This proves simulator-scene compatibility only, not real-world aviation accuracy.
+- [ ] After the first route is accepted, expand authoring templates and data tools to mainland China, Hong Kong, Macau and Taiwan coverage.
 
 ### Acceptance
-- [ ] Schema, coordinate, topology, graph connectivity, procedure constraints, sector coverage, version upgrade/rollback and corruption tests.
+- [ ] Existing CSV import/package/startup-load tests, source/version preservation, field-quality checks, duplicate detection and airport/runway/frequency/navaid relationship checks.
+- [ ] Ground topology, route connectivity, procedure constraints, sector coverage, six-seat handoff and version upgrade/rollback tests.
 - [ ] Complete CCA1234 ZBAD→ZSJN synthetic flight-data validation with no silent stalls.
-- [ ] Explicit degraded behavior for missing/stale/conflicting data; no clearance based on invalid or unreviewed simulation data.
-- [ ] Deliver authored dataset packages, authoring/validation tools, documentation and fixed-SHA Release/Windows CI evidence.
+- [ ] Deliver the reused base dataset package, missing-layer authored data, authoring/validation tools, documentation and fixed-SHA Release/Windows CI evidence.
 - [ ] Keep PR #27 Draft until independently reviewed; no merge without total-development approval.
 
-**Scope boundary:** All ATCX-authored data is for MSFS simulation and software testing only. It must not be represented as official aeronautical information or used for real-world navigation, flight operations or air traffic control.
+**Scope boundary:** Existing imported CSV and new ATCX-authored additions are for the MSFS simulator product and software testing. Do not represent them as official complete aeronautical information or use them for real-world navigation, flight operations or air traffic control.
 
 ## 9. Integration and acceptance gates (Dot owner for delivery; total-development window for independent review)
 
@@ -219,10 +225,10 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 - [ ] Review/fix external traffic evidence trust boundary: `JointTrafficIntake` strips `LinkedSimObjectId` from external samples, and Work `1450d027` filters stale evidence across session changes; however `MainWindow.UpdateTrafficEvidence` / `TrafficPicture.ReplaceEvidence` still lacks a registered-provider capability binding. Add a regression for fresh evidence submitted by an untrusted external caller targeting a reused native `SIM-{objectId}`.
 - [ ] Reconcile PR #13 base and all remaining feature branches with `integration/core-vertical-navigation@53201cca` without duplicate cherry-picks or modifying PR #20.
 - [ ] Update PR #30 candidate from Work `34aa1d49` to include or explicitly gate latest Work `1450d027` / joint candidate `485c121d`.
-- [ ] Full simulator authority composition: automatic controller plus internally reviewed ATCX-authored airport/navigation/procedure data and trusted MSFS runtime runway, weather and traffic observations. Current instructor host is supervised training only; the internal authored-data review/catalog workflow is not deployed.
+- [ ] Full simulator authority composition: automatic controller plus internally reviewed combined CSV-base/ATCX-authored airport, navigation and procedure data and trusted MSFS runtime runway, weather and traffic observations. Current instructor host is supervised training only; the internal authored-data review/catalog workflow is not deployed.
 - [ ] True online multiplayer service and authenticated player identity; current shared-directory peer transport is only a private cooperative prototype.
 - [x] CCA1234 / A320 / ZBAD→ZSJN bilingual synthetic full-flight replay 14/14 reported on PR #22; PR #30 joint candidate reports 16/16 integrated synthetic scenarios. Neither is an MSFS real-flight acceptance.
-- [ ] Full integrated CCA1234 scenario on the synchronized candidate, including taxi, departure, climb, cruise, TOD, descent, approach, landing and taxi-in against the selected MSFS scenery and ATCX-authored SIMULATION_ONLY data.
+- [ ] Full integrated CCA1234 scenario on the synchronized candidate, including taxi, departure, climb, cruise, TOD, descent, approach, landing and taxi-in against the selected MSFS scenery and combined imported CSV base plus ATCX-authored missing layers.
 - [ ] Fault injection: stale navigation, stale telemetry, ASR/TTS outage, traffic loss, reconnect and app restart across all integrated modules.
 - [ ] MSFS 2020 full-flight acceptance.
 - [ ] MSFS 2024 full-flight acceptance.
@@ -249,7 +255,7 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 - **P0 — No complete production ATC controller.** Desktop registers `InstructorSimulationController` only when `ATCX_SUPERVISED_TRAINING=1`; default flight window is advisory-only. The instructor adapter is a manual instructor surface, only allows HoldPosition/Climb/Maintain/Descend, and `VerifyReference` returns false. It does not implement a complete six-seat route/runway/taxi/takeoff/approach/landing controller.
 - **P1 — Traffic evidence provenance gap.** Public `MainWindow.UpdateTrafficEvidence` calls `TrafficPicture.ReplaceEvidence`; evidence is filtered for freshness but not authenticated against a registered provider capability or SimConnect generation. `TrafficAttribution.Resolve` trusts a nonempty provider string plus matching TrackId/Callsign. Existing tests cover external sample-link stripping, not fresh forged evidence. Require capability/generation binding and forged/replay/reused-object regression tests.
 - **P1 — Stale traffic dependency.** PR #30 includes Work `34aa1d49`, not latest PR #13 `1450d027`; integrate latest Work fix and rerun joint CI.
-- **P1 — No self-authored simulator dataset yet.** The 348-check external-data audit is now historical and is no longer the target acceptance metric. PR #27 must deliver the ATCX-authored SIMULATION_ONLY dataset, authoring/validation workflow and ZBAD→ZSJN end-to-end package. External official AIP/commercial data and a production third-party reviewer are out of scope by user decision. Authored data must never be presented as official or used for real-world operations.
+- **P1 — Existing CSV base is not yet fully packaged/integrated, and missing simulation layers remain.** The initial OurAirports CSV snapshot and importer already exist; do not rebuild those airport/runway/frequency/navaid records. PR #27 must package and auto-load the existing snapshot, verify ZBAD/ZSJN coverage, author only missing ground/procedure/sector layers, and integrate the combined dataset. New external procurement is out of scope by user decision.
 - **P1 — Voice not proven for automatic readback.** Doubao ASR path has no usable confidence; UI treats it as unverified text and requires manual confirmation. Real Doubao account and Windows audio device testing are absent; human voice corpus is 0/360.
 - **P1 — No real simulator or true online multiplayer acceptance.** CCA1234 14/14 is synthetic, not an MSFS 2020/2024 flight. Shared-folder traffic is a cooperative file-exchange prototype, not an authenticated public multiplayer service.
 - **P2 — Release incomplete.** Package is unsigned; Windows Runner lifecycle is not clean Windows 10/11 client acceptance; main branch protection is disabled.
@@ -265,9 +271,9 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 
 1. **Ownership:** Dot owns items 4, 6, 7, 8 and 9; Work owns item 5. The total-development window performs independent review, trust-boundary checks, integration oversight and final approval.
 2. PR #22: scorer fix and supervised instructor host are delivered; Actions `49360363138` passed 1042/1042 plus scorer 6/6 and Windows WPF smoke. Real voice/device/MSFS remains open.
-3. PR #10: Ground code and Actions 868/868 delivered; ATCX-authored simulator-scene geometry and the internal data review/catalog workflow remain to be built under the new user-approved scope.
+3. PR #10: Ground code and Actions 868/868 delivered; reuse existing airport/runway CSV base and author missing simulator-scene taxiway/stand geometry; combined dataset review/catalog integration remains.
 4. PR #13: Work delivered six code stages plus stale-link and missing-peer hardening; latest Actions `49362873953` passed 359/359 and traffic 54/54 plus Windows WPF smoke. Fixed-baseline joint branch `485c121d` passed 863/863. Private shared-folder transport is not public online multiplayer; PR base still needs canonical synchronization.
-5. PR #23–#29 contain separate product/system candidates. Cabin proposal awaits user approval; PR #27 is now assigned the self-authored SIMULATION_ONLY aviation database. The earlier zero count for external real-world data is historical and no longer a completion target.
+5. PR #23–#29 contain separate product/system candidates. Cabin proposal awaits user approval; PR #27 is assigned packaging/integration of existing CSV aviation data plus authoring missing SIMULATION_ONLY layers. The earlier 348-check external real-data gap is historical, not a request to discard existing CSV materials.
 6. PR #30: cross-module candidate `cff862b3`, Release 1215/1215, Windows WPF smoke, and Windows installer lifecycle job all passed on hosted runners. Candidate still pins Work `34aa1d49`, not latest `1450d027`; review external evidence-channel trust binding before any approval.
 7. Keep all feature PRs Draft. Do not modify `main`, do not merge, and do not count CI/synthetic tests as real MSFS, live online multiplayer or real voice acceptance.
 
@@ -319,6 +325,6 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 
 3. **P1 — Joint-host integration and latest Traffic synchronization (Dot / PR #30).** Follow-up instruction: [PR #30 comment #7714993318](https://github.com/lzsg158/ATCX/pull/30#issuecomment-7714993318). GitHub compare verified that Work commit `1450d0270eb9bbf70fa20b5112587b0c914a3657` is exactly one commit ahead of the Traffic revision `34aa1d49bd61b82a774fc0ca4f00b9e7c17648be` currently pinned by PR #30. Cherry-pick only that commit into the joint candidate, wire the capability API after Work delivers it, and rerun fixed-SHA Release/Traffic/Radar/Windows WPF/CCA1234 CI. Do not modify the Work branch.
 
-4. **External acceptance gates remain open:** the ATCX-authored SIMULATION_ONLY airport/procedure/sector packages and internal review workflow are still pending; external official aviation data and third-party data-review service are out of scope by user decision; real Doubao + Windows microphone/speaker testing and 360 human-voice samples, MSFS 2020/2024 full-flight tests, authenticated true online multiplayer, clean Windows 10/11 client lifecycle, production signing and release approval remain unverified. No synthetic test, cross-compile or hosted runner result may be substituted for these.
+4. **External acceptance gates remain open:** packaging and startup integration of the existing CSV base, missing ATCX-authored SIMULATION_ONLY ground/procedure/sector layers and internal review workflow are still pending; new external official aviation data procurement and third-party review service are out of scope by user decision; real Doubao + Windows microphone/speaker testing and 360 human-voice samples, MSFS 2020/2024 full-flight tests, authenticated true online multiplayer, clean Windows 10/11 client lifecycle, production signing and release approval remain unverified. No synthetic test, cross-compile or hosted runner result may be substituted for these.
 
-**Control:** all feature PRs remain Draft; do not modify `main`, do not merge any PR, and do not mark these gates complete until fixed-SHA code review, actual CI, the self-authored data validation and relevant Windows/Doubao/MSFS simulator acceptance have been independently verified.
+**Control:** all feature PRs remain Draft; do not modify `main`, do not merge any PR, and do not mark these gates complete until fixed-SHA code review, actual CI, combined CSV-base and authored-missing-layer validation and relevant Windows/Doubao/MSFS simulator acceptance have been independently verified.
