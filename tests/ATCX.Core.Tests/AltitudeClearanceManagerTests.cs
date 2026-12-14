@@ -149,8 +149,8 @@ public sealed class AltitudeClearanceManagerTests
         var results = await Task.WhenAll(
             Task.Run(() => manager.Amend(clearance.Id, 1, 12000, time)),
             Task.Run(() => manager.Amend(clearance.Id, 1, 10000, time)));
-        Assert.Single(results.Where(x => x.Status == AltitudeClearanceOperationStatus.Success));
-        Assert.Single(results.Where(x => x.Status == AltitudeClearanceOperationStatus.VersionConflict));
+        Assert.Single(results, x => x.Status == AltitudeClearanceOperationStatus.Success);
+        Assert.Single(results, x => x.Status == AltitudeClearanceOperationStatus.VersionConflict);
     }
 
     [Fact]
