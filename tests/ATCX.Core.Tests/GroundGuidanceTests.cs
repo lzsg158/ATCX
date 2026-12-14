@@ -84,6 +84,37 @@ public sealed class GroundGuidanceTests
     }
 
     [Fact]
+    public void ReachingRouteHoldShortPointProducesExplicitStopAndWaitInstruction()
+    {
+        var aircraft = Aircraft() with
+        {
+            Position = new GeoPoint(39.511, 116.401),
+            GroundSpeedKnots = 0
+        };
+        var result = new GroundGuidanceEngine().Evaluate(Dataset(), Route(), aircraft, Now);
+
+        Assert.True(result.GuidanceAvailable);
+        Assert.Equal(GroundMovementState.Holding, result.MovementState);
+        Assert.Equal("Hold short", result.NextInstruction!.Action);
+        Assert.Contains("STOP", result.NextInstruction.MessageEn);
+        Assert.Contains(result.Alerts, a => a.Code == "HOLD_SHORT_STOP");
+    }
+
+    [Fact]
+    public void ApproachingRouteHoldShortPointWarnsToStopBeforeMarking()
+    {
+        var aircraft = Aircraft() with
+        {
+            Position = new GeoPoint(39.5108, 116.4008),
+            GroundSpeedKnots = 8
+        };
+        var result = new GroundGuidanceEngine().Evaluate(Dataset(), Route(), aircraft, Now);
+
+        Assert.Contains(result.Alerts, a => a.Code is "ROUTE_HOLD_SHORT" or "HOLD_SHORT_STOP");
+        Assert.Contains("等待点", result.Alerts.Single(a => a.Code is "ROUTE_HOLD_SHORT" or "HOLD_SHORT_STOP").MessageZh);
+    }
+
+    [Fact]
     public void RestrictedAreaOccupancyRaisesCriticalAlert()
     {
         var aircraft = Aircraft() with { Position = new GeoPoint(39.510, 116.401) };
