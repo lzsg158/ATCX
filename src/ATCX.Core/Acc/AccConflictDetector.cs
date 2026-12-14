@@ -39,28 +39,40 @@ public sealed class AccConflictDetector
             if (a.TrackId is not null && b.TrackId is not null
                 ? string.Equals(a.TrackId, b.TrackId, StringComparison.OrdinalIgnoreCase)
                 : string.Equals(a.Callsign, b.Callsign, StringComparison.OrdinalIgnoreCase)) continue;
-            if (!TryCalculateCpa(a, b, out var cpa)) continue;
-
+            if (!ValidPosition(a) || !ValidPosition(b)) continue;
             var currentHorizontal = DistanceNm(a.Position, b.Position);
             var currentVertical = Math.Abs(a.AltitudeFeet - b.AltitudeFeet);
+            var closeNow = currentHorizontal <= HorizontalThresholdNm && currentVertical <= VerticalThresholdFeet;
+            if (!TryCalculateCpa(a, b, out var cpa))
+            {
+                if (closeNow)
+                    alerts.Add(new ConflictAlert(a.Callsign, b.Callsign, currentHorizontal, currentVertical,
+                        AccAlertLevel.Caution, "Training observation: current proximity; motion data incomplete.")
+                        { TrackIdA = a.TrackId, TrackIdB = b.TrackId });
+                continue;
+            }
+
+            var overlap = VerticalOverlap(a, b, cpa);
             var predictedVertical = cpa.VerticalFeet;
             // Retain information about an already close pair even if vertical separation
             // is expected to increase beyond the prediction envelope.
-            var closeNow = currentHorizontal <= HorizontalThresholdNm && currentVertical <= VerticalThresholdFeet;
-            if (!closeNow && (cpa.HorizontalNm > HorizontalThresholdNm * 1.5 || predictedVertical > VerticalThresholdFeet * 1.5))
+            if (!closeNow && overlap is null &&
+                (cpa.HorizontalNm > HorizontalThresholdNm * 1.5 || predictedVertical > VerticalThresholdFeet * 1.5))
                 continue;
 
-            var level = cpa.HorizontalNm <= HorizontalThresholdNm * 0.5 &&
-                        predictedVertical <= VerticalThresholdFeet * 0.5
+            var risk = overlap ?? cpa;
+            var level = risk.HorizontalNm <= HorizontalThresholdNm * 0.5 &&
+                        risk.VerticalFeet <= VerticalThresholdFeet * 0.5
                 ? AccAlertLevel.Warning
-                : cpa.HorizontalNm <= HorizontalThresholdNm && predictedVertical <= VerticalThresholdFeet
-                    ? AccAlertLevel.Caution
-                    : AccAlertLevel.Information;
-            var phase = cpa.TimeMinutes <= 0.01 ? "current proximity" : $"predicted CPA in {cpa.TimeMinutes:F1} min";
+                : overlap is not null ? AccAlertLevel.Caution : AccAlertLevel.Information;
+            var phase = risk.TimeMinutes <= 0.01 ? "current proximity"
+                : risk.TimeMinutes != cpa.TimeMinutes ? $"vertical proximity in {risk.TimeMinutes:F1} min"
+                : $"predicted CPA in {cpa.TimeMinutes:F1} min";
             alerts.Add(new ConflictAlert(
                 a.Callsign, b.Callsign, currentHorizontal, currentVertical, level,
                 $"Training advisory: {a.Callsign} / {b.Callsign}, {phase}.",
-                cpa.HorizontalNm, cpa.TimeMinutes, predictedVertical) { TrackIdA = a.TrackId, TrackIdB = b.TrackId });
+                cpa.HorizontalNm, cpa.TimeMinutes, predictedVertical)
+                { TrackIdA = a.TrackId, TrackIdB = b.TrackId, VerticalOverlap = overlap });
         }
         return alerts;
     }
@@ -72,8 +84,38 @@ public sealed class AccConflictDetector
         result = default;
         if (!ValidTrack(a) || !ValidTrack(b)) return false;
 
+        return TryCalculateCpa(a, b, 0, PredictionHorizonMinutes, out result);
+    }
+
+    // The vertical-rate model is linear. Intersect its exact threshold interval with
+    // the configured horizon, then reuse the same horizontal CPA on that interval.
+    // Independent horizontal and vertical minima need not occur at the same time.
+    internal CpaResult? VerticalOverlap(AccAircraftTrack a, AccAircraftTrack b, CpaResult cpa)
+    {
+        if (cpa.HorizontalNm <= HorizontalThresholdNm && cpa.VerticalFeet <= VerticalThresholdFeet)
+            return cpa;
+
+        var rate = a.VerticalSpeedFpm - b.VerticalSpeedFpm;
+        if (rate == 0 || !double.IsFinite(rate)) return null;
+        var delta = a.AltitudeFeet - b.AltitudeFeet;
+        var t1 = (-VerticalThresholdFeet - delta) / rate;
+        var t2 = (VerticalThresholdFeet - delta) / rate;
+        var start = Math.Max(0, Math.Min(t1, t2));
+        var end = Math.Min(PredictionHorizonMinutes, Math.Max(t1, t2));
+        if (end <= 0 || start > end ||
+            !TryCalculateCpa(a, b, start, end, out var risk) || risk.HorizontalNm > HorizontalThresholdNm)
+            return null;
+
+        // Allow only floating-point roundoff at an analytical threshold boundary.
+        if (risk.VerticalFeet > VerticalThresholdFeet + 1e-7) return null;
+        return risk with { VerticalFeet = Math.Min(VerticalThresholdFeet, risk.VerticalFeet) };
+    }
+
+    private static bool TryCalculateCpa(AccAircraftTrack a, AccAircraftTrack b,
+        double start, double end, out CpaResult result)
+    {
         if (Math.Abs(a.TurnRateDegreesPerMinute) > 0.01 || Math.Abs(b.TurnRateDegreesPerMinute) > 0.01)
-            return TryCalculateTurningCpa(a, b, out result);
+            return TryCalculateTurningCpa(a, b, start, end, out result);
 
         var meanLatitude = (a.Position.Latitude + b.Position.Latitude) * 0.5 * Math.PI / 180;
         var deltaLatitude = (b.Position.Latitude - a.Position.Latitude) * Math.PI / 180;
@@ -91,7 +133,7 @@ public sealed class AccConflictDetector
         var timeHours = relativeSpeedSquared < 1e-12
             ? 0
             : -(east * relativeEast + north * relativeNorth) / relativeSpeedSquared;
-        var timeMinutes = Math.Clamp(timeHours * 60, 0, PredictionHorizonMinutes);
+        var timeMinutes = Math.Clamp(timeHours * 60, start, end);
         var timeHoursClamped = timeMinutes / 60;
         var cpaEast = east + relativeEast * timeHoursClamped;
         var cpaNorth = north + relativeNorth * timeHoursClamped;
@@ -100,8 +142,13 @@ public sealed class AccConflictDetector
         var predictedVertical = Math.Abs((a.AltitudeFeet - b.AltitudeFeet) +
             (a.VerticalSpeedFpm - b.VerticalSpeedFpm) * timeMinutes);
         result = new CpaResult(distance, timeMinutes, predictedVertical, Math.Sqrt(east * east + north * north), vertical);
-        return true;
+        return Finite(result);
     }
+
+    private static bool Finite(CpaResult cpa) =>
+        double.IsFinite(cpa.HorizontalNm) && double.IsFinite(cpa.TimeMinutes) &&
+        double.IsFinite(cpa.VerticalFeet) && double.IsFinite(cpa.CurrentHorizontalNm) &&
+        double.IsFinite(cpa.CurrentVerticalFeet);
 
     public static double DistanceNm(GeoPoint a, GeoPoint b)
     {
@@ -115,15 +162,18 @@ public sealed class AccConflictDetector
         return 2 * earthRadiusNm * Math.Asin(Math.Min(1, Math.Sqrt(h)));
     }
 
+    private static bool ValidPosition(AccAircraftTrack track) =>
+        track.Position is { Latitude: >= -90 and <= 90, Longitude: >= -180 and <= 180 } &&
+        double.IsFinite(track.AltitudeFeet);
+
     private static bool ValidTrack(AccAircraftTrack track) =>
-        double.IsFinite(track.Position.Latitude) && track.Position.Latitude is >= -90 and <= 90 &&
-        double.IsFinite(track.Position.Longitude) && track.Position.Longitude is >= -180 and <= 180 &&
-        double.IsFinite(track.GroundSpeedKnots) && track.GroundSpeedKnots >= 0 &&
-        double.IsFinite(track.TrackDegrees) && double.IsFinite(track.AltitudeFeet) &&
+        ValidPosition(track) && double.IsFinite(track.GroundSpeedKnots) && track.GroundSpeedKnots >= 0 &&
+        double.IsFinite(track.TrackDegrees) &&
         double.IsFinite(track.VerticalSpeedFpm) &&
         double.IsFinite(track.TurnRateDegreesPerMinute) && Math.Abs(track.TurnRateDegreesPerMinute) <= 360;
 
-    private bool TryCalculateTurningCpa(AccAircraftTrack a, AccAircraftTrack b, out CpaResult result)
+    private static bool TryCalculateTurningCpa(AccAircraftTrack a, AccAircraftTrack b,
+        double start, double end, out CpaResult result)
     {
         result = default;
         var meanLatitude = (a.Position.Latitude + b.Position.Latitude) * 0.5 * Math.PI / 180;
@@ -131,28 +181,29 @@ public sealed class AccConflictDetector
         var north0 = EarthRadiusNm * (b.Position.Latitude - a.Position.Latitude) * Math.PI / 180;
         var currentHorizontal = Math.Sqrt(east0 * east0 + north0 * north0);
         var currentVertical = Math.Abs(a.AltitudeFeet - b.AltitudeFeet);
-        var bestDistance = currentHorizontal;
-        var bestTimeMinutes = 0.0;
+        var bestDistance = double.PositiveInfinity;
+        var bestTimeMinutes = start;
+        // Retain the detector's five-second turn sampling, including both interval
+        // endpoints even for a shorter window or a non-integral prediction horizon.
         const double stepMinutes = 5.0 / 60.0;
-        for (var timeMinutes = stepMinutes; timeMinutes <= PredictionHorizonMinutes + 1e-9; timeMinutes += stepMinutes)
+        for (var t = start; ; t = Math.Min(end, t + stepMinutes))
         {
-            var t = Math.Min(timeMinutes, PredictionHorizonMinutes);
             var da = TurnDisplacement(a.GroundSpeedKnots, a.TrackDegrees, a.TurnRateDegreesPerMinute, t);
             var db = TurnDisplacement(b.GroundSpeedKnots, b.TrackDegrees, b.TurnRateDegreesPerMinute, t);
-            var east = east0 + db.East - da.East;
-            var north = north0 + db.North - da.North;
+            var east = east0 + (db.East - da.East);
+            var north = north0 + (db.North - da.North);
             var distance = Math.Sqrt(east * east + north * north);
             if (distance < bestDistance)
             {
                 bestDistance = distance;
                 bestTimeMinutes = t;
             }
-            if (t >= PredictionHorizonMinutes) break;
+            if (t >= end) break;
         }
         var predictedVertical = Math.Abs((a.AltitudeFeet - b.AltitudeFeet) +
             (a.VerticalSpeedFpm - b.VerticalSpeedFpm) * bestTimeMinutes);
         result = new CpaResult(bestDistance, bestTimeMinutes, predictedVertical, currentHorizontal, currentVertical);
-        return true;
+        return Finite(result);
     }
 
     private static (double East, double North) TurnDisplacement(

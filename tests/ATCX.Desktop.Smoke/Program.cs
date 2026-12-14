@@ -34,6 +34,9 @@ internal static class Program
         }
         Click("StartButton");
         Check("AtStand");
+        var vertical = (TextBlock)flight.FindName("VerticalStatus");
+        if (!vertical.Text.Contains("非许可", StringComparison.Ordinal))
+            throw new Exception("Vertical UI must declare simulation advisory-only output.");
         Report("国航幺两三四，正在推出", "Pushback");
         Report("正在滑出", "TaxiOut");
         Report("到达等待点", "Tower");

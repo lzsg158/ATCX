@@ -20,14 +20,17 @@ public sealed partial class ClearanceSession
 
     /// <summary>A refusal invalidates the pending or active instruction, not the entire flight.</summary>
     public bool TryReject(long id, string callsign, DateTimeOffset now) =>
-        Targets(id, callsign) && Close(id, ClearanceStatus.Rejected, now);
+        TrackAltitude(AltitudeAction.Reject, id, null, now,
+            Targets(id, callsign) ? Close(id, ClearanceStatus.Rejected, now) : Deny(ClearanceFailure.OutOfOrder));
 
     /// <summary>Request another transmission, never a replacement id or extended validity.</summary>
     public bool TryRequestRepeat(long id, string callsign, DateTimeOffset now)
     {
-        if (!Connected || !Open || !Targets(id, callsign) || IsLate(now) || now == lastRepeat) return false;
+        if (!Connected || !Open || !Targets(id, callsign) || IsLate(now) || now == lastRepeat)
+            return TrackAltitude(AltitudeAction.Repeat, id, null, now, false, failure: ClearanceFailure.OutOfOrder);
         Advance(now);
         if (!Open) return false;
+        if (IsAltitude(Current!.Instruction)) Journal(AltitudeAction.Repeat, id, Current.Instruction, now);
         lastRepeat = now;
         notice = Notice.Repeat;
         return true;
@@ -41,11 +44,12 @@ public sealed partial class ClearanceSession
         if (connected == Connected) return;
         Advance(now);
         Connected = connected;
+        if (connected) VerticalReconnectedAt = now;
         lastPrompt = null;
         if (!connected)
         {
-            if (Open) Finish(ClearanceStatus.Interrupted, now);
             Failure = ClearanceFailure.Disconnected;
+            if (Open) Finish(ClearanceStatus.Interrupted, now);
         }
         notice = connected ? Notice.Restored : Notice.Lost;
     }
@@ -102,6 +106,9 @@ public sealed partial class ClearanceSession
                 "Unable received. Instruction void. Advise intentions."),
             ClearanceStatus.Expired => Say("指令已超时，请重新联系核实。",
                 "Instruction expired. Re-establish contact for review."),
+            ClearanceStatus.Interrupted when IsAltitude(item.Instruction) =>
+                Say("高度指令失效。请报告位置和高度，向当前席位重新核实许可并复诵。",
+                    "Altitude instruction void. Report position and altitude. Verify with current controller and read back fresh instructions."),
             ClearanceStatus.Interrupted => Say("数据或管制权已变化，指令失效，请核对状态。",
                 "Data or control changed. Instruction void. Verify status."),
             ClearanceStatus.Cancelled => Say("指令取消，请报告当前状态。",

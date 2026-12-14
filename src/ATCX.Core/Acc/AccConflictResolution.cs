@@ -41,7 +41,8 @@ internal sealed class AccConflictResolution(AccConflictDetector detector)
     private AccTurnRateEstimator verifiedTurns = new();
 
     public AccResolutionReview? Latest { get; private set; }
-    public bool HasCurrentPicture { get; private set; }
+    public IReadOnlyList<AccAircraftTrack>? VerifiedTracks { get; private set; }
+    public bool HasCurrentPicture => VerifiedTracks is not null;
 
     // Only this monitor's exact current result qualifies; not an approval or an issue operation.
     public bool IsCurrentForReview(AccResolutionReview? review, DateTimeOffset now) =>
@@ -51,7 +52,7 @@ internal sealed class AccConflictResolution(AccConflictDetector detector)
     public void Update(IReadOnlyList<AccRadarTrack> observations, IReadOnlyList<AccAircraftTrack> tracks,
         DateTimeOffset now, AccTrafficCoverage? coverage)
     {
-        HasCurrentPicture = false;
+        VerifiedTracks = null;
         Latest = Evaluate(observations, tracks, now, coverage);
         if (HasCurrentPicture)
             lostAt = null;
@@ -113,7 +114,7 @@ internal sealed class AccConflictResolution(AccConflictDetector detector)
             if (sample.GroundSpeedKnots is not double speed || !double.IsFinite(speed) || speed < 0 ||
                 !double.IsFinite(sample.TrackDegrees) || sample.TrackDegrees is < 0 or > 360)
                 return Unavailable("缺少有效地速或航迹方向");
-            if (!double.IsFinite(sample.AltitudeFeet) || !double.IsFinite(sample.VerticalSpeedFpm) ||
+            if (!double.IsFinite(sample.AltitudeFeet) || sample.VerticalSpeedFpm is not double rate || !double.IsFinite(rate) ||
                 !double.IsFinite(sample.Position.Latitude) || sample.Position.Latitude is < -90 or > 90 ||
                 !double.IsFinite(sample.Position.Longitude) || sample.Position.Longitude is < -180 or > 180)
                 return Unavailable("航迹坐标、高度或垂直速度无效");
@@ -130,7 +131,6 @@ internal sealed class AccConflictResolution(AccConflictDetector detector)
         if (observations.Count < 2) return Unavailable("缺少周边航迹");
         if (ownIndex == -1) return Unavailable("没有本机航迹");
         foreach (var sample in observations) recent[sample.TrackId] = sample;
-        HasCurrentPicture = true;
         verifiedTurns.RemoveMissing(seen);
         var verified = tracks.Select((track, i) => track with
         {
@@ -142,13 +142,11 @@ internal sealed class AccConflictResolution(AccConflictDetector detector)
         AccAircraftTrack? primary = null;
         CpaResult before = default;
         var uncertain = false;
+        CpaResult? crossing = null;
         foreach (var other in traffic)
         {
-            if (!TryPredict(own, other, out var cpa))
-            {
-                HasCurrentPicture = false;
+            if (!detector.TryCalculateCpa(own, other, out var cpa))
                 return Unavailable("无法核算全部交通的 CPA");
-            }
             var close = cpa.CurrentHorizontalNm <= detector.HorizontalThresholdNm &&
                 cpa.CurrentVerticalFeet <= detector.VerticalThresholdFeet;
             if (close || (cpa.HorizontalNm <= detector.HorizontalThresholdNm &&
@@ -159,11 +157,18 @@ internal sealed class AccConflictResolution(AccConflictDetector detector)
                      StringComparer.OrdinalIgnoreCase.Compare(other.TrackId, primary.TrackId) < 0))
                     (primary, before) = (other, cpa);
             }
+            else if (detector.VerticalOverlap(own, other, cpa) is { } overlap)
+                crossing ??= overlap;
             else if (cpa.HorizontalNm <= detector.HorizontalThresholdNm &&
                      !SeparatedVertically(own, other))
                 uncertain = true; // A vertical crossing may fall between now and horizontal CPA.
         }
 
+        VerifiedTracks = verified;
+        if (primary is null && crossing is { } risk)
+            return new(AccResolutionStatus.ManualReview,
+                $"人工复核垂直交叉：{risk.TimeMinutes:F1} 分钟后水平 {risk.HorizontalNm:F1} NM，垂直 {risk.VerticalFeet:F0} ft；非许可。",
+                now, oldest, own.TrackId);
         if (primary is null)
             return uncertain
                 ? new(AccResolutionStatus.ManualReview, "人工复核垂直交叉：仅凭水平 CPA 无法排除间隔不足。", now, oldest, own.TrackId)
@@ -179,7 +184,7 @@ internal sealed class AccConflictResolution(AccConflictDetector detector)
                 CpaResult after = default;
                 foreach (var other in traffic)
                 {
-                    if (!TryPredict(model, other, out var check) || !OutsideEnvelope(model, other, check))
+                    if (!detector.TryCalculateCpa(model, other, out var check) || !OutsideEnvelope(model, other, check))
                     {
                         acceptable = false;
                         break;
@@ -200,11 +205,6 @@ internal sealed class AccConflictResolution(AccConflictDetector detector)
             $"人工复核 {pair}：无通过全交通校验的航迹方案；保持联系，非许可。", now, oldest,
             own.TrackId, primary.TrackId, before);
     }
-
-    private bool TryPredict(AccAircraftTrack a, AccAircraftTrack b, out CpaResult cpa) =>
-        detector.TryCalculateCpa(a, b, out cpa) && double.IsFinite(cpa.HorizontalNm) &&
-        double.IsFinite(cpa.TimeMinutes) && double.IsFinite(cpa.VerticalFeet) &&
-        double.IsFinite(cpa.CurrentHorizontalNm) && double.IsFinite(cpa.CurrentVerticalFeet);
 
     // Conservative: require horizontal clearance for the entire prediction, or independent
     // vertical clearance throughout. Cover the full six-second sample lifetime and, on turns,

@@ -47,7 +47,10 @@ public sealed partial class FlightAutomation
     public SectorStatus? ObserveAirspace(AccRadarTrack? track, DateTimeOffset now)
     {
         if (sectors is null || !InOrder(now)) return AirspaceStatus;
-        Clearances.Refresh(now);
+        // Pair the new fix before refreshing an existing ACC vertical authority.
+        // Refreshing against the previous sample would interrupt every healthy frame.
+        var tracking = TrackingAccAltitude;
+        if (!tracking) Clearances.Refresh(now);
         var observation = Session.Inputs.Observe(now);
         if (sectorFrame is not null && observation.SourceRevision != sourceRevision)
             InterruptAirspace(now);
@@ -60,11 +63,16 @@ public sealed partial class FlightAutomation
         {
             sectorFrame = sample;
             sourceRevision = observation.SourceRevision;
-            sectors.Observe(track, now, Clearances.BlocksHandoff, Clearances.Connected);
+            sectors.Observe(track, now, Clearances.BlocksHandoff && !tracking, Clearances.Connected);
         }
         else
             InterruptAirspace(now);
         SyncTransfers(now);
+        if (tracking)
+        {
+            Clearances.Refresh(now);
+            SyncTransfers(now);
+        }
         return AirspaceStatus;
     }
 
@@ -118,7 +126,7 @@ public sealed partial class FlightAutomation
             InterruptAirspace(now);
             return false;
         }
-        var owned = sectors!.Check(now, Clearances.BlocksHandoff, Clearances.Connected);
+        var owned = sectors!.Check(now, Clearances.BlocksHandoff && !TrackingAccAltitude, Clearances.Connected);
         SyncTransfers(now);
         return owned;
     }

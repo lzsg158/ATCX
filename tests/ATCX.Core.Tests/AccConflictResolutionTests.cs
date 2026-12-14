@@ -8,9 +8,9 @@ public sealed class AccConflictResolutionTests
 {
     private static readonly DateTimeOffset Now = DateTimeOffset.UnixEpoch.AddDays(1);
     private static AccRadarTrack Own => SimConnectAccTrackAdapter
-        .FromOwnAircraft(0, 0, 30000, 280, 90, Now, "CCA1234") with { GroundSpeedKnots = 300 };
+        .FromOwnAircraft(0, 0, 30000, 280, 90, Now, "CCA1234", verticalSpeedFpm: 0) with { GroundSpeedKnots = 300 };
     private static AccRadarTrack Other => SimConnectAccTrackAdapter
-        .FromNearbyAircraft(1, "CCA1234", 0, 40.0 / 60, 30000, 300, 270, Now);
+        .FromNearbyAircraft(1, "CCA1234", 0, 40.0 / 60, 30000, 300, 270, Now, verticalSpeedFpm: 0);
     private static AccRadarAutomationMonitor Monitor(AccConflictDetector? detector = null) =>
         new(new AccSectorDirectory([new("TEST", "Synthetic", "SIM", "TEST",
             AccAltitudeBand.High, 0, 45000, [new(-2, -2), new(-2, 2), new(2, 2), new(2, -2)])]), detector);
@@ -64,7 +64,7 @@ public sealed class AccConflictResolutionTests
         var monitor = Monitor();
         // Stationary synthetic traffic lies on each model track, outside the original conflict.
         var right = SimConnectAccTrackAdapter.FromAiAircraft("R", "BLOCK", -8.55 / 60, 23.49 / 60,
-            30000, 0, 0, Now);
+            30000, 0, 0, Now, verticalSpeedFpm: 0);
         var left = right with { TrackId = "L", Position = new(8.55 / 60, 23.49 / 60) };
         var alternate = Evaluate(monitor, [Own, Other, right]);
         Assert.Equal(70, alternate.ModelTrackDegrees);
@@ -108,7 +108,7 @@ public sealed class AccConflictResolutionTests
     {
         var monitor = Monitor();
         var blocker = SimConnectAccTrackAdapter.FromAiAircraft("R", "BLOCK", -8.55 / 60, 23.49 / 60,
-            30000, 0, 0, Now);
+            30000, 0, 0, Now, verticalSpeedFpm: 0);
         var original = Evaluate(monitor, [Own, Other, blocker]);
         Assert.Equal(70, original.ModelTrackDegrees);
         var time = Now.AddSeconds(1);
@@ -198,7 +198,7 @@ public sealed class AccConflictResolutionTests
     {
         var monitor = Monitor();
         var high = SimConnectAccTrackAdapter.FromAiAircraft("HIGH", "HIGH", -8.55 / 60, 23.49 / 60,
-            35000, 0, 0, Now);
+            35000, 0, 0, Now, verticalSpeedFpm: 0);
         Assert.Equal(110, Evaluate(monitor, [Own, Other, high]).ModelTrackDegrees);
         var descent = high with { VerticalSpeedFpm = -1000, UpdatedAtUtc = Now.AddSeconds(1) };
         var changed = Evaluate(monitor, [Own, Other, descent], Now.AddSeconds(1));

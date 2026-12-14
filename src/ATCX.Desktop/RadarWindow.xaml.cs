@@ -75,7 +75,7 @@ public partial class RadarWindow : Window
         var result = routeTracker.Track(new AccAircraftTrack(
             own.Callsign, own.Position, own.AltitudeFeet,
             own.GroundSpeedKnots ?? own.IndicatedAirspeedKnots,
-            own.TrackDegrees, ownAircraftAssignedRoute, VerticalSpeedFpm: own.VerticalSpeedFpm));
+            own.TrackDegrees, ownAircraftAssignedRoute));
         RouteStatusText.Text = result.Status == "Route unavailable"
             ? $"航路不可用 · {ownAircraftAssignedRoute}"
             : result.IsDeviating
@@ -304,7 +304,9 @@ public partial class RadarWindow : Window
                     ? new SolidColorBrush(Color.FromRgb(248, 113, 113))
                     : new SolidColorBrush(Color.FromRgb(251, 191, 36));
             AddLine(pa.X, pa.Y, pb.X, pb.Y, alertBrush, 2);
-            var cpaText = alert.TimeToClosestPointMinutes is double cpaMinutes && alert.PredictedHorizontalNm is double cpaDistance
+            var cpaText = alert.VerticalOverlap is { } risk && risk.TimeMinutes != alert.TimeToClosestPointMinutes
+                ? $"垂直交叉 {risk.HorizontalNm:F1}NM/{risk.TimeMinutes:F1}MIN · V {risk.VerticalFeet:F0}FT"
+                : alert.TimeToClosestPointMinutes is double cpaMinutes && alert.PredictedHorizontalNm is double cpaDistance
                 ? $"CPA {cpaDistance:F1}NM/{cpaMinutes:F1}MIN · V {alert.PredictedVerticalFeet ?? alert.VerticalFeet:F0}FT"
                 : $"{alert.HorizontalNm:F1}NM/{alert.VerticalFeet:F0}FT";
             AddText($"{alert.Level.ToString().ToUpperInvariant()} {cpaText}", (pa.X + pb.X) / 2, (pa.Y + pb.Y) / 2 - 14, alert.Level == AccAlertLevel.Emergency ? "#DC2626" : alert.Level == AccAlertLevel.Warning ? "#F87171" : "#FBBF24");
@@ -338,7 +340,8 @@ public partial class RadarWindow : Window
             };
             AddText($"{track.Callsign} {origin} #{track.TrackId}" + sectorLabel, point.X + 12, point.Y - 8, isOwn ? "#67E8F9" : "#86EFAC");
             var speed = track.GroundSpeedKnots ?? track.IndicatedAirspeedKnots;
-            AddText($"{track.AltitudeFeet / 100:000} · {speed:000} · V/S {track.VerticalSpeedFpm:+0;-0;0}", point.X + 12, point.Y + 5, "#E5EDF7");
+            var rate = track.VerticalSpeedFpm is double vs && double.IsFinite(vs) ? $"{vs:+0;-0;0}" : "—";
+            AddText($"{track.AltitudeFeet / 100:000} · {speed:000} · V/S {rate}", point.X + 12, point.Y + 5, "#E5EDF7");
         }
     }
 

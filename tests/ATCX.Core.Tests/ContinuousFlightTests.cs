@@ -105,6 +105,11 @@ public sealed class ContinuousFlightTests
                 Assert.Equal(ClearanceStatus.Active, c.Current!.Status);
                 Assert.Equal(RunwayStatus.Reserved, host.Runway.Inspect(context.AirportIcao!, instruction.Runway!, now));
             }
+            else if (instruction.AltitudeFeet.HasValue)
+            {
+                Assert.False(c.TryComplete(id, context, now));
+                Assert.Equal(id, c.GetVerifiedAltitude(now)!.Id);
+            }
             else Assert.True(c.TryComplete(id, context, now));
             Assert.False(c.Current!.IsOperationalClearance);
         }
@@ -134,15 +139,25 @@ public sealed class ContinuousFlightTests
 
         now = now.AddSeconds(6); // no telemetry or backup
         Assert.Equal(TrackingMode.PilotReports, host.Tick(now, En)!.Tracking);
+        Assert.Equal(ClearanceStatus.Interrupted, host.Clearances.Current.Status);
         now = now.AddMinutes(1);
         Assert.Contains("Confirm progress", host.Tick(now, En)!.Message);
         Assert.Equal(FlightPhase.Climb, session.Phase);
-        for (int i = 0; i < 16; i++) Frame(false, 18000, 0, 270);
+        Frame(false, 8000, 1200, 240);
+        Assert.Null(host.Clearances.GetVerifiedAltitude(now));
+        Exercise(new(ClearanceKind.Climb, AltitudeFeet: 18000), Origin);
+        Frame(false, 18000, 0, 270);
+        Assert.True(host.Clearances.TryComplete(instructionId, Origin, now));
+        for (int i = 1; i < 16; i++) Frame(false, 18000, 0, 270);
         Assert.Equal(FlightPhase.Cruise, session.Phase);
         Transfer(ControllerPosition.Center);
         Exercise(new(ClearanceKind.Descend, AltitudeFeet: 6000), destination);
         for (int i = 0; i < 3; i++) Frame(false, 17900 - i * 20, -1100, 260);
         Assert.Equal(FlightPhase.Descent, session.Phase);
+        Assert.Equal(instructionId, host.Clearances.GetVerifiedAltitude(now)!.Id);
+        Assert.False(host.Offer(ControllerPosition.Approach, now));
+        Frame(false, 6000, 0, 200);
+        Assert.True(host.Clearances.TryComplete(instructionId, destination, now));
         Transfer(ControllerPosition.Approach);
         Exercise(new(ClearanceKind.Approach, "AP1"), destination);
         Frame(false, 5000, -600, 180, FlightMilestoneKind.ApproachEstablished);

@@ -54,6 +54,8 @@ public sealed partial class FlightAutomation
         Handoffs = resumedAt is { } at ? SeatHandoff.Restore(session, at) : new(session.Flight);
         Clearances = new(session, () => Handoffs.Owner,
             () => Handoffs.IsPending || SectorTransferPending, () => Handoffs.Id, routeVerified, Runway);
+        Clearances.VerticalOwnerValid = VerticalOwnerValid;
+        Clearances.VerticalReentryValid = VerticalReentryValid;
         lastEvent = lastMilestone = resumedAt;
     }
 
@@ -63,7 +65,11 @@ public sealed partial class FlightAutomation
         if (!InOrder(now) || Clearances.Connected == connected) return;
         Clearances.SetConnected(connected, now);
         if (Clearances.Connected != connected) return;
-        if (!connected) InterruptAirspace(now);
+        if (!connected)
+        {
+            reentry = null;
+            InterruptAirspace(now);
+        }
         Handoffs.Check(now, Clearances.BlocksHandoff, Clearances.Connected);
     }
 
@@ -211,6 +217,11 @@ public sealed partial class FlightAutomation
         if (propose && !managed && !Handoffs.IsPending && call is not null && Handoffs.Owner != call.Seat)
             Offer(call.Seat, now);
         RecoverHandoff(managed, now, language, ref message);
+        if (Session.LastGoAroundAt.HasValue && !VerticalReentryValid(ClearanceKind.Descend, now) &&
+            call is not null && Session.Phase is FlightPhase.Climb or FlightPhase.Descent or FlightPhase.Approach)
+            message += language == Language.ChineseMandarin
+                ? " 复飞前的垂直剖面已取消。报告位置和高度，重新协调，不沿用原下降许可。"
+                : " Previous vertical profile withdrawn. Report position and altitude; coordinate again. No prior descent authority.";
 
         if (call is null && !withdrawn && string.IsNullOrWhiteSpace(message)) return null;
         call ??= Session.Contact(now, language);
