@@ -39,7 +39,8 @@
 - [x] Climb estimate constrained by explicit cleared altitude — `parallel/i-integration`.
 - [x] Three-to-one TOD planning estimate — `parallel/i-integration`.
 - [x] Stale route/position/traffic/weather guards in baseline vertical engine — `parallel/i-integration`.
-- [ ] Cruise altitude deviation monitor integrated into the common branch.
+- [x] Cruise altitude deviation monitor implemented with 8 regression tests on the controlled feature branch (CI passed).
+- [ ] Integrate the reviewed cruise altitude monitor into the canonical integration branch through an approved PR.
 - [ ] Explicit cleared-altitude capture, revision and expiry semantics.
 - [ ] Aircraft-aware climb/descent performance model; do not treat generic 3:1 as aircraft guidance.
 - [ ] TOD recomputation on route, wind, speed, altitude or destination changes.
@@ -144,12 +145,14 @@
 
 ## Current execution focus
 
-1. Bring the existing cruise altitude monitor into this controlled work branch and verify it.
-2. Improve vertical-management safety/edge-case tests without issuing clearances.
-3. Next: clearance lifecycle and vertical handoff integration.
+1. Cruise altitude monitor implemented and CI-verified on the controlled feature branch; canonical integration remains pending review.
+2. Next: explicit cleared-altitude capture, revision and expiry semantics.
+3. Then: vertical safety/edge-case tests and ACC/Approach handoff integration.
 4. Then: voice diagnostics and text fallback.
 5. Then: traffic/ground integration and full-flight acceptance.
 
 ## Change log
 
 - 2026-12-14: Initial consolidated checklist based on repository/branch/PR/CI inspection. Completed marks indicate code foundations only unless explicitly stated; all live MSFS/provider acceptance remains open.
+
+- 2026-12-14: CruiseAltitudeMonitor implemented on `feature/atcx-master-roadmap-vertical`; 8 focused tests added; GitHub Actions run #49295781161 succeeded. Not yet merged into canonical integration.
