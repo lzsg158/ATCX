@@ -37,7 +37,7 @@ public sealed class WindowsMicrophoneCapture : IAudioInput
         {
             SingleReader = true,
             SingleWriter = false,
-            FullMode = BoundedChannelFullMode.DropOldest
+            FullMode = BoundedChannelFullMode.Wait
         });
 
         using var microphone = new WaveInEvent
@@ -53,8 +53,13 @@ public sealed class WindowsMicrophoneCapture : IAudioInput
             if (eventArgs.BytesRecorded <= 0) return;
             var copy = new byte[eventArgs.BytesRecorded];
             Buffer.BlockCopy(eventArgs.Buffer, 0, copy, 0, eventArgs.BytesRecorded);
-            channel.Writer.TryWrite(new AudioChunk(copy, "audio/pcm", options.SampleRate,
-                options.Channels, DateTimeOffset.UtcNow));
+            if (!channel.Writer.TryWrite(new AudioChunk(copy, "audio/pcm", options.SampleRate,
+                options.Channels, DateTimeOffset.UtcNow)))
+            {
+                // Never silently discard speech: fail the capture stream if the consumer falls behind.
+                channel.Writer.TryComplete(new InvalidOperationException(
+                    "Microphone audio backlog exceeded the bounded queue; recognition was stopped to avoid losing speech."));
+            }
         };
         microphone.RecordingStopped += (_, eventArgs) =>
             channel.Writer.TryComplete(eventArgs.Exception);

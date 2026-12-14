@@ -15,7 +15,8 @@ public interface IAsrProvider
 public sealed record AsrRequestOptions(
     string? LanguageHint = null,
     string? SessionId = null,
-    string? CallsignHint = null);
+    string? CallsignHint = null,
+    IReadOnlyList<string>? Keywords = null);
 
 /// <summary>Unnormalized response received from a real ASR provider.</summary>
 public sealed record AsrProviderUpdate(

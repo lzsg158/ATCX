@@ -22,7 +22,7 @@ The following existing components remain the single TTS/voice implementation:
 - `AsrResultNormalizer`: canonicalizes Mandarin/English locale tags, trims empty transcripts, validates confidence, and never guesses an unknown language.
 - `ContinuousSpeechSession`: single-session ownership, session identity, monotonic event sequence, chunk validation, cancellation and stop/dispose handling.
 
-The ASR endpoint is `wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime`. It requires an account with the Realtime ASR 2.0 service enabled and an API Key supplied via environment variable `ATCX_SPEECH_DOUBAO_ASR_API_KEY`. Never commit API keys. The adapter requests mono 16 kHz PCM, high-accuracy delay by default, server VAD and optional callsign keyword hint. The service's documented supported recognition languages include Mandarin and English; it does not promise that every aviation callsign or clearance will be transcribed correctly.
+The ASR endpoint is `wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime`. It requires an account with the Realtime ASR 2.0 service enabled and an API Key supplied via environment variable `ATCX_SPEECH_DOUBAO_ASR_API_KEY`. Never commit API keys. The adapter requests mono 16 kHz PCM, high-accuracy delay by default, server VAD and optional callsign/domain keyword hints (up to 100 unique terms). Microphone buffering is bounded; if capture falls behind, the stream fails explicitly instead of silently dropping speech. The service's documented supported recognition languages include Mandarin and English; it does not promise that every aviation callsign or clearance will be transcribed correctly.
 
 ## Playback
 

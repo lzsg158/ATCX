@@ -2,6 +2,7 @@ using System.Net.WebSockets;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using ATCX.Speech.Asr;
 
 namespace ATCX.Speech.Doubao;
@@ -29,6 +30,11 @@ public sealed record DoubaoAsrOptions(
 /// </summary>
 public sealed class DoubaoRealtimeAsrProvider : IAsrProvider
 {
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
     private readonly DoubaoAsrOptions _options;
 
     public string Name => "Doubao Realtime ASR 2.0";
@@ -195,7 +201,7 @@ public sealed class DoubaoRealtimeAsrProvider : IAsrProvider
 
     private static async Task SendJsonAsync(ClientWebSocket socket, object payload, CancellationToken cancellationToken)
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(payload);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
         await socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true,
             cancellationToken).ConfigureAwait(false);
     }
