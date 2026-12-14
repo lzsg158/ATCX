@@ -44,7 +44,7 @@ public sealed class ContinuousSpeechSessionTests
     {
         var provider = new StopAwareAsrProvider();
         var session = new ContinuousSpeechSession(provider);
-        var enumerator = session.RecognizeAsync(Frames(1)).GetAsyncEnumerator();
+        var enumerator = session.RecognizeAsync(FramesUntilCancelled()).GetAsyncEnumerator();
         Assert.True(await enumerator.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2)));
         Assert.Equal("partial transcript", enumerator.Current.Text);
 
@@ -95,6 +95,13 @@ public sealed class ContinuousSpeechSessionTests
                 DateTimeOffset.UnixEpoch.AddMilliseconds(i));
             await Task.Yield();
         }
+    }
+
+    private static async IAsyncEnumerable<AudioChunk> FramesUntilCancelled(
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        yield return new AudioChunk(new byte[] { 1, 2, 3, 4 }, "audio/pcm", 16000, 1, DateTimeOffset.UtcNow);
+        await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
     }
 
     private sealed class FakeAsrProvider : IAsrProvider

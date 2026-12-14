@@ -25,24 +25,27 @@ public sealed class LiveVoiceRecognitionServiceTests
     }
 
     [Fact]
-    public async Task StopCancelsLiveRecognitionSession()
+    public async Task StopClosesMicrophoneInputAndReturnsFinalTranscript()
     {
-        var input = new FakeAudioInput();
-        var provider = new BlockingAsrProvider();
+        var input = new BlockingAudioInput();
+        var provider = new StopAwareAsrProvider();
         await using var session = new ContinuousSpeechSession(provider);
         var service = new LiveVoiceRecognitionService(input, session);
 
         await using var enumerator = service.RecognizeMicrophoneAsync().GetAsyncEnumerator();
-        var pending = enumerator.MoveNextAsync().AsTask();
-        await provider.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.True(await enumerator.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal("partial transcript", enumerator.Current.Text);
+
         await service.StopAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await pending);
+        Assert.True(await enumerator.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal("final transcript", enumerator.Current.Text);
+        Assert.True(enumerator.Current.IsFinal);
+        Assert.False(await enumerator.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2)));
     }
 
     private sealed class FakeAudioInput : IAudioInput
     {
         public int FramesProduced { get; private set; }
-
         public async IAsyncEnumerable<AudioChunk> CaptureAsync(
             AudioCaptureOptions? options = null,
             [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
@@ -58,11 +61,21 @@ public sealed class LiveVoiceRecognitionServiceTests
         }
     }
 
+    private sealed class BlockingAudioInput : IAudioInput
+    {
+        public async IAsyncEnumerable<AudioChunk> CaptureAsync(
+            AudioCaptureOptions? options = null,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            yield return new AudioChunk(new byte[] { 1, 2 }, "audio/pcm", 16000, 1, DateTimeOffset.UtcNow);
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        }
+    }
+
     private sealed class EchoAsrProvider : IAsrProvider
     {
         public string Name => "explicit-test-fake";
         public int FramesConsumed { get; private set; }
-
         public async IAsyncEnumerable<AsrProviderUpdate> RecognizeAsync(
             IAsyncEnumerable<AudioChunk> audio, AsrRequestOptions options,
             [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
@@ -75,21 +88,34 @@ public sealed class LiveVoiceRecognitionServiceTests
         }
     }
 
-    private sealed class BlockingAsrProvider : IAsrProvider
+    private sealed class StopAwareAsrProvider : IAsrProvider
     {
-        public string Name => "explicit-blocking-test-fake";
-        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
+        public string Name => "stop-aware-test-provider";
         public async IAsyncEnumerable<AsrProviderUpdate> RecognizeAsync(
             IAsyncEnumerable<AudioChunk> audio, AsrRequestOptions options,
             [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
-            await foreach (var _ in audio.WithCancellation(cancellationToken))
+            var enumerator = audio.GetAsyncEnumerator(cancellationToken);
+            try
             {
-                Started.TrySetResult();
-                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
-                yield break;
+                bool moved;
+                try { moved = await enumerator.MoveNextAsync(); }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { moved = false; }
+                if (moved) yield return new AsrProviderUpdate("partial transcript", "en-US", 0.8, false);
+
+                while (true)
+                {
+                    try { moved = await enumerator.MoveNextAsync(); }
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { break; }
+                    if (!moved) break;
+                }
             }
+            finally
+            {
+                await enumerator.DisposeAsync();
+            }
+
+            yield return new AsrProviderUpdate("final transcript", "en-US", 0.99, true);
         }
     }
 }
