@@ -24,10 +24,12 @@ public static class FlightPlanCompatibility
 {
     public static FlightPlanImportResult Parse(string content)
     {
-        if (string.IsNullOrWhiteSpace(content))
+        if (content is null)
             return Invalid("Flight plan is empty.");
         if (content.Length > 8 * 1024 * 1024)
             return Invalid("Flight plan exceeds the 8 MB import limit.");
+        if (string.IsNullOrWhiteSpace(content))
+            return Invalid("Flight plan is empty.");
 
         var trimmed = content.TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
         return trimmed.StartsWith("<", StringComparison.Ordinal)
