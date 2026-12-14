@@ -8,6 +8,7 @@ public enum NavigationMode { Unavailable, Partial, Mismatch, MatchingLabels }
 public sealed record NavigationEvidence(string? Origin = null, string? Destination = null,
     string? PlanCycle = null, string? AircraftCycle = null, bool MissingFix = false)
 {
+    public NavigationRevision? Revision { get; init; }
     // Equality is not evidence of currency, procedure equivalence or permission.
     public NavigationMode Compare(FlightIdentity flight)
     {
@@ -23,7 +24,7 @@ public sealed record NavigationEvidence(string? Origin = null, string? Destinati
 
     private static bool Different(string? a, string b) =>
         !string.IsNullOrWhiteSpace(a) && !string.Equals(a.Trim(), b, StringComparison.OrdinalIgnoreCase);
-    private static bool Valid(string? cycle) =>
+    internal static bool Valid(string? cycle) =>
         cycle is not null && Regex.IsMatch(cycle, @"\A[0-9]{2}(0[1-9]|1[0-3])\z");
 
     // Backward-compatible JSON entry point. XML and legacy OFP callers use FlightPlanCompatibility.

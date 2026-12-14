@@ -64,11 +64,14 @@ public partial class FlightWindow
         var flight = session!.Flight;
         if (!ReferenceEquals(SelectedPlan, comparedPlan) || comparison?.Applies(flight, now) != true)
             comparison = null;
-        var review = NavigationSnapshot.Review(flight, SelectedPlan, comparison,
-            ModelCycle.Text, MissingFix.IsChecked == true, now);
-        ReviewStatus.Text = comparison is null ? "无有效机载快照 · 仅核对标签" :
-            $"顺序 {review.Sequence.Status} · 坐标 {review.Identity.Status} · 程序见提示";
-        ReviewStatus.ToolTip = string.Join("\n", review.Procedures.Select(p => $"{p.Key}   {p.Value.Status}"));
+        var decision = NavigationCompatibility.Assess(flight, SelectedPlan, comparison,
+            ModelCycle.Text, MissingFix.IsChecked == true, now, session.Inputs.Observe(now).Mode,
+            planRevision: planRevision, snapshotRevision: comparisonRequest);
+        var review = decision.Review;
+        ReviewStatus.Text = $"{decision.Reason} · {decision.NextAction}";
+        ReviewStatus.ToolTip = $"机载周期来源 {decision.AircraftCycleSource} · {decision.Capabilities}\n" +
+            $"顺序 {review.Sequence.Status} · 坐标 {review.Identity.Status}\n" +
+            string.Join("\n", review.Procedures.Select(p => $"{p.Key}   {p.Value.Status}"));
         return review.Evidence;
     }
 }
