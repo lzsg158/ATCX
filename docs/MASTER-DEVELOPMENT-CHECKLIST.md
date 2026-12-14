@@ -43,7 +43,8 @@
 - [ ] Integrate the reviewed cruise altitude monitor into the canonical integration branch through an approved PR.
 - [x] Explicit cleared-altitude lifecycle manager implemented on the controlled feature branch: issue, amend, revoke, expiry, revision conflict protection and audit history (17 focused test cases; CI passed).
 - [ ] Integrate the clearance lifecycle manager with ATC Core / Vertical Management and persistent storage through an approved integration change.
-- [ ] Aircraft-aware climb/descent performance model; do not treat generic 3:1 as aircraft guidance.
+- [x] Aircraft-aware climb/descent performance estimator implemented with altitude/weight performance-grid interpolation, wind-adjusted groundspeed, explicit clearance matching and stale-data guards (12 focused tests; CI passed). Uses supplied aircraft profiles; no validated real-aircraft profile dataset is included yet.
+- [ ] Populate and validate aircraft-specific performance profiles from traceable aircraft data sources; confirm values against aircraft documentation and simulator telemetry.
 - [ ] TOD recomputation on route, wind, speed, altitude or destination changes.
 - [ ] Published STAR/approach altitude and speed constraints.
 - [ ] Descent clearance limits and restriction compliance monitor.
@@ -148,9 +149,9 @@
 
 1. Cruise altitude monitor implemented and CI-verified on the controlled feature branch; canonical integration remains pending review.
 2. Clearance lifecycle manager implemented and CI-verified; ATC Core integration and durable persistence remain pending.
-3. Next: integrate active clearance lookup with Vertical Management and add clearance-to-advisory safety tests.
-4. Then: voice diagnostics and text fallback.
-5. Then: traffic/ground integration and full-flight acceptance.
+3. Aircraft performance estimator code is implemented and CI-verified; validated aircraft profile data and live telemetry calibration remain pending.
+4. Next: integrate active clearance lookup with Vertical Management and add clearance-to-advisory safety tests.
+5. Then: voice diagnostics and text fallback; subsequently traffic/ground integration and full-flight acceptance.
 
 ## Change log
 
@@ -159,3 +160,5 @@
 - 2026-12-14: CruiseAltitudeMonitor implemented on `feature/atcx-master-roadmap-vertical`; 8 focused tests added; GitHub Actions run #49295781161 succeeded. Not yet merged into canonical integration.
 
 - 2026-12-14: AltitudeClearanceManager implemented with issue/amend/revoke/expiry, revision-based stale-write protection, concurrency lock and immutable revision history. Added 17 focused test cases. GitHub Actions run #49299462777 succeeded; 341 total tests passed. Two initial xUnit analyzer warnings were fixed and the final run completed without build/test warnings.
+
+- 2026-12-14: AircraftVerticalPerformanceModel added with altitude/weight bilinear performance-grid interpolation, wind-adjusted along-track speed, clearance-target consistency checks, and stale/invalid telemetry guards. Added 12 focused tests. GitHub Actions run #49304212708 succeeded; 353 total tests passed. No real aircraft performance dataset or MSFS calibration has been claimed.
