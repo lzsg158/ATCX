@@ -60,13 +60,15 @@ public partial class FlightWindow : Window
         runwayProvider = provider;
     }
 
-    public void Publish(FlightSample? sample, string? family = null, string? title = null,
+    public void Publish(FlightSample? sample) => Publish(sample, null, null);
+
+    internal void Publish(FlightSample? sample, string? family, string? title,
         SimulatorNavigation? gps = null, bool phaseHint = false)
     {
         var now = DateTimeOffset.UtcNow;
         if (sample is not null && (!sample.IsUsable(now) || sample.At < latest?.At)) return;
         adapterCoordinator?.ObserveModel(family, title, sample?.At ?? now);
-        if (latestTitle != null && latestTitle != title)
+        if (sample is null || latestTitle != null && latestTitle != title)
         {
             comparisonRequest++;
             comparison = null;

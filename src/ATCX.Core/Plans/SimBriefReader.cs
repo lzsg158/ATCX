@@ -63,6 +63,7 @@ public sealed class SimBriefReader
             uri += "&static_id=" + staticId;
         }
 
+        uri += "&client=ATCX";
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(timeout);
         try
@@ -71,7 +72,10 @@ public sealed class SimBriefReader
             var token = deadline.Token;
             return await Task.Run(() => DownloadAsync(uri, token), token).WaitAsync(token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(cancellation);
+        }
         catch (Exception ex)
         {
             // Do not propagate an HTTP exception containing an account-bearing URL or OFP content.

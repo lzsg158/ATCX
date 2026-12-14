@@ -58,7 +58,13 @@ public sealed record NavigationReview(
         var identityConflict = plan is { IsValid: true } &&
             ((!string.IsNullOrWhiteSpace(plan.Callsign) && !ProcedureCompatibility.Same(plan.Callsign, flight.Callsign)) ||
              (!string.IsNullOrWhiteSpace(plan.Aircraft) && !ProcedureCompatibility.Same(plan.Aircraft, flight.Aircraft)));
-        var routeIssue = identityConflict || evidence.MissingFix ||
+        var arrivals = new[] { ProcedureKind.Star, ProcedureKind.Approach }
+            .Select(kind => procedures[kind].Handoff).OfType<ProcedureEvidenceV1>().ToArray();
+        var inconsistentArrivals = arrivals.Length == 2 &&
+            (!ProcedureCompatibility.SameRunway(arrivals[0].Runway, arrivals[1].Runway) ||
+             arrivals[0].RouteStart > arrivals[1].RouteStart ||
+             arrivals[0].IsSynthetic != arrivals[1].IsSynthetic);
+        var routeIssue = inconsistentArrivals || identityConflict || evidence.MissingFix ||
             sequence.Status is RouteComparisonStatus.PartialMatch or RouteComparisonStatus.Mismatch ||
             identity.Status is RouteComparisonStatus.PartialMatch or RouteComparisonStatus.Mismatch ||
             procedures.Values.Any(x => x.Status is ProcedureComparisonStatus.PartialMatch or ProcedureComparisonStatus.Mismatch);

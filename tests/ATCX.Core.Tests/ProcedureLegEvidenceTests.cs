@@ -67,4 +67,39 @@ public class ProcedureLegEvidenceTests
         Assert.Null(Review(Detail, gap: true).Procedures[ProcedureKind.Star].Handoff);
         Assert.Null(Review(Detail, entered: "2610").Procedures[ProcedureKind.Star].Handoff);
     }
+
+    [Theory]
+    [InlineData("""{"destination":{"plan_rwy":"09"}}""")]
+    [InlineData("<OFP><destination><plan_rwy>09</plan_rwy></destination></OFP>")]
+    public void ParentRunwayConflictWithMatchingLabelsWithdrawsLimits(string content)
+    {
+        var runway = FlightPlanCompatibility.Parse(content).ArrivalRunway;
+        Assert.Equal("09", runway);
+        var p = new ProcedureEvidence(ProcedureKind.Star, "TEST1","01","2001",["T1","T2"]) { Detail = Detail };
+        var snapshot = new NavigationSnapshot(Flight, Now, "2001", Fixes, [p], [p]);
+        var review = NavigationSnapshot.Review(Flight, Plan with { ArrivalRunway = runway }, snapshot, null, false, Now);
+        Assert.True(review.HasConflict);
+        Assert.Null(review.Procedures[ProcedureKind.Star].Handoff);
+    }
+
+    [Theory]
+    [InlineData("RouteStart")]
+    [InlineData("IsSynthetic")]
+    public void MissingFieldsDoNotDefaultToRouteStartOrRealData(string field)
+    {
+        var json = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(Detail))!.AsObject();
+        json.Remove(field);
+        Assert.Throws<JsonException>(() => json.Deserialize<ProcedureDetail>());
+    }
+
+    [Fact]
+    public void DivergentArrivalRunwaysWithdrawBothHandoffs()
+    {
+        var star = new ProcedureEvidence(ProcedureKind.Star,"TEST1","01","2001",["T1","T2"]) { Detail = Detail };
+        var app = star with { Kind = ProcedureKind.Approach, Runway = "02" };
+        var snapshot = new NavigationSnapshot(Flight, Now, "2001", Fixes, [star,app], [star,app]);
+        var review = NavigationSnapshot.Review(Flight, Plan, snapshot, null, false, Now);
+        Assert.True(review.HasConflict);
+        Assert.All(review.Procedures.Values, p => Assert.Null(p.Handoff));
+    }
 }

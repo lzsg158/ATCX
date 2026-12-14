@@ -31,7 +31,7 @@ public static class NavigationDiagnostic
             PlanFormat = format, Manual = manual, evidence.Revision,
             PlanCycle = NavigationEvidence.Valid(evidence.PlanCycle) ? evidence.PlanCycle : null,
             AircraftCycle = NavigationEvidence.Valid(evidence.AircraftCycle) ? evidence.AircraftCycle : null,
-            decision.AircraftCycleSource, decision.Capabilities, decision.Status, decision.Cycles,
+            decision.PlanCycleSource, decision.AircraftCycleSource, decision.Capabilities, decision.Status, decision.Cycles,
             review.HasConflict, Sequence = review.Sequence.Status, Identity = review.Identity.Status,
             Procedures = review.Procedures.ToDictionary(pair => pair.Key, pair => pair.Value.Status)
         }, Options);

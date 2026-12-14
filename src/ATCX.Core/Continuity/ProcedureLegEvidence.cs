@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace ATCX.Core.Continuity;
 
 /// <summary>Ordered, fix-terminated legs only. Restriction strings are opaque to navigation.
@@ -5,8 +7,8 @@ namespace ATCX.Core.Continuity;
 public sealed record ProcedureLegEvidence(string Path, RouteFixEvidence Fix,
     string? Altitude = null, string? IndicatedSpeed = null);
 
-public sealed record ProcedureDetail(string Airport, string Transition, int RouteStart,
-    string Source, string Revision, bool IsSynthetic, DateTimeOffset EffectiveUtc,
+public sealed record ProcedureDetail(string Airport, string Transition, [property: JsonRequired] int RouteStart,
+    string Source, string Revision, [property: JsonRequired] bool IsSynthetic, DateTimeOffset EffectiveUtc,
     DateTimeOffset ExpiresUtc, ProcedureLegEvidence[] Legs);
 
 /// <summary>Version 1 diagnostic handoff. An imported snapshot cannot establish a licensed
@@ -43,6 +45,9 @@ internal static class ProcedureLegReview
             !RouteCompatibility.ValidIdent(left.ProcedureIdent) ||
             !RouteCompatibility.ValidIdent(a.Transition) || !Same(a.Transition, b.Transition))
             return Fail("Airport or transition differs.");
+        var runway = left.Kind == ProcedureKind.Sid ? plan?.DepartureRunway : plan?.ArrivalRunway;
+        if (!string.IsNullOrWhiteSpace(runway) && !ProcedureCompatibility.SameRunway(runway, left.Runway))
+            return Fail("Procedure runway conflicts with the parent plan.");
         if (!Valid(a) || !Valid(b) || a.IsSynthetic != b.IsSynthetic ||
             a.EffectiveUtc != b.EffectiveUtc || a.ExpiresUtc != b.ExpiresUtc ||
             a.EffectiveUtc > captured || a.ExpiresUtc <= now)

@@ -14,6 +14,9 @@ public sealed record NavigationCompatibility(CompatibilityStatus Status, CycleRe
     NavigationSource AircraftCycleSource, NavigationCapabilities Capabilities,
     string Reason, string NextAction, NavigationReview Review)
 {
+    public NavigationSource PlanCycleSource => string.IsNullOrWhiteSpace(Review.Evidence.PlanCycle)
+        ? NavigationSource.Unknown : NavigationSource.PlanDeclaration;
+
     // Reference is optional and supplied by the host. No calendar, currency or clearance is inferred.
     public static NavigationCompatibility Assess(FlightIdentity flight, FlightPlanImportResult? plan,
         NavigationSnapshot? snapshot, string? enteredCycle, bool missingFix, DateTimeOffset now,

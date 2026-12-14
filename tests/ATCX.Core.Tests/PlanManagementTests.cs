@@ -32,7 +32,7 @@ public class PlanManagementTests
         using var http = new HttpClient(new Handler(request =>
         {
             Assert.Equal(HttpMethod.Get, request.Method);
-            Assert.Equal("https://www.simbrief.com/api/xml.fetcher.php?" + query, request.RequestUri!.AbsoluteUri);
+            Assert.Equal("https://www.simbrief.com/api/xml.fetcher.php?" + query + "&client=ATCX", request.RequestUri!.AbsoluteUri);
             Assert.Null(request.Headers.Authorization);
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Xml) });
         }));

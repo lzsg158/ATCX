@@ -6,7 +6,7 @@ public enum ProcedureKind { Sid, Star, Approach }
 public enum ProcedureComparisonStatus { Unavailable, MatchingLabelsOnly, PartialMatch, Mismatch, MatchingLegEvidence }
 
 public sealed record ProcedureEvidence(
-    ProcedureKind Kind,
+    [property: System.Text.Json.Serialization.JsonRequired] ProcedureKind Kind,
     string? ProcedureIdent,
     string? Runway,
     string? NavigationCycle,
@@ -62,7 +62,7 @@ public static class ProcedureCompatibility
     private static bool ValidCycle(string? cycle) =>
         cycle is not null && Regex.IsMatch(cycle.Trim(), @"\A[0-9]{2}(0[1-9]|1[0-3])\z");
 
-    private static bool SameRunway(string? a, string? b)
+    internal static bool SameRunway(string? a, string? b)
     {
         static string? Label(string? value)
         {
