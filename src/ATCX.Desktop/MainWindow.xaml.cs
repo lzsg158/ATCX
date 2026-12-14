@@ -405,7 +405,7 @@ public partial class MainWindow : Window
         finally { previewCancellation = null; }
     }
 
-    public MainWindow() { InitializeComponent(); VoiceResults.ItemsSource = voiceResults; StartMultiplayer(); }
+    public MainWindow() { InitializeComponent(); VoiceResults.ItemsSource = voiceResults; StartRunLog(); StartMultiplayer(); }
 
     private void SetProfileBusy(bool value)
     {
