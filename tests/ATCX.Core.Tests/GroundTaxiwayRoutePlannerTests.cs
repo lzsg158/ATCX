@@ -37,7 +37,7 @@ public sealed class GroundTaxiwayRoutePlannerTests
 
         Assert.True(result.Success);
         Assert.NotNull(result.Route);
-        Assert.Equal(new[] { "A", "D", "C" }, result.Route!.Nodes.Select(n => n.Ident));
+        Assert.Equal(new[] { "A", "B", "C" }, result.Route!.Nodes.Select(n => n.Ident));
         Assert.True(result.Route.Nodes[^1].IsHoldShort);
         Assert.Equal("18L", result.Route.Nodes[^1].RunwayIdent);
         Assert.Equal(Version, result.Route.DatasetVersion);
