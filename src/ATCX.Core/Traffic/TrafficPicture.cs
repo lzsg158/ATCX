@@ -48,10 +48,62 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
     private TrafficEvidence[] evidence = [];
     private DateTimeOffset sessionFloor = DateTimeOffset.MinValue;
 
-    public void PublishOwn(AccRadarTrack track, string? model = null)
+    private SimConnectSession? currentSession;
+
+    /// <summary>Bind once per client. Only this handle may publish for the lifetime of the connection.</summary>
+    public SimConnectSession OpenSimConnectSession()
+    {
+        lock (gate)
+        {
+            var now = time.GetUtcNow();
+            WithdrawSimConnect(now);
+            return currentSession = new SimConnectSession(this, now);
+        }
+    }
+
+    public sealed class SimConnectSession
+    {
+        private readonly TrafficPicture picture;
+        internal DateTimeOffset StartedAt { get; }
+
+        internal SimConnectSession(TrafficPicture picture, DateTimeOffset startedAt)
+        {
+            this.picture = picture;
+            StartedAt = startedAt;
+        }
+
+        public void PublishOwn(AccRadarTrack track, string? model = null) =>
+            picture.PublishOwn(track, model, this);
+
+        public void ReplaceNearby(DateTimeOffset capturedAt, IReadOnlyList<TrafficSample> rows) =>
+            picture.Replace(Native, capturedAt, rows, this);
+
+        public void Disconnect()
+        {
+            lock (picture.gate)
+            {
+                if (!ReferenceEquals(picture.currentSession, this)) return;
+                picture.currentSession = null;
+                picture.WithdrawSimConnect(picture.time.GetUtcNow());
+            }
+        }
+    }
+
+    // Caller holds gate. Reconcile only after both feeds are gone so shared IDs retain external evidence.
+    private void WithdrawSimConnect(DateTimeOffset now)
+    {
+        feeds.Remove(Own);
+        feeds.Remove(Native);
+        Reconcile(now, now);
+    }
+
+    public void PublishOwn(AccRadarTrack track, string? model = null) =>
+        PublishOwn(track, model, null);
+
+    private void PublishOwn(AccRadarTrack track, string? model, SimConnectSession? session)
     {
         if (track.Source == AccTrafficSource.OwnAircraft && Ids.Equals(track.TrackId, OwnId))
-            Replace(Own, track.UpdatedAtUtc, [new(track, model)]);
+            Replace(Own, track.UpdatedAtUtc, [new(track, model)], session);
     }
 
     public void ReplaceNearby(DateTimeOffset capturedAt, IReadOnlyList<TrafficSample> rows) =>
@@ -77,10 +129,12 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
         }
     }
 
+    /// <summary>Explicit global reset. Invalidates the current client and all providers.</summary>
     public void Reset()
     {
         lock (gate)
         {
+            currentSession = null;
             sessionFloor = time.GetUtcNow();
             feeds.Clear();
             history.Clear();
@@ -88,10 +142,15 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
         }
     }
 
-    private void Replace(string provider, DateTimeOffset stamp, IReadOnlyList<TrafficSample> rows)
+    private void Replace(string provider, DateTimeOffset stamp, IReadOnlyList<TrafficSample> rows,
+        SimConnectSession? session = null)
     {
         lock (gate)
         {
+            // Compare under the same lock as the write. Legacy standalone callers use no handle.
+            if ((provider is Native or Own) && !ReferenceEquals(session, currentSession)) return;
+            if (session != null && (stamp < session.StartedAt ||
+                (rows.Count > 0 && rows.All(row => row.Track.UpdatedAtUtc < session.StartedAt)))) return;
             var now = time.GetUtcNow();
             feeds.TryGetValue(provider, out var previous);
             if (stamp <= sessionFloor || !TrafficAttribution.Fresh(stamp, now) || (previous != null && stamp <= previous.Stamp)) return;
@@ -121,7 +180,8 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
                 if (!next.TryGetValue(id, out var retained) && previous != null &&
                     previous.Rows.TryGetValue(id, out retained) && TrafficAttribution.Fresh(retained.Track.UpdatedAtUtc, now))
                     next[id] = retained;
-                if (!Valid(t) || t.UpdatedAtUtc <= sessionFloor || !TrafficAttribution.Fresh(t.UpdatedAtUtc, now) || t.UpdatedAtUtc > stamp ||
+                if (!Valid(t) || t.UpdatedAtUtc <= sessionFloor || (session != null && t.UpdatedAtUtc < session.StartedAt) ||
+                    !TrafficAttribution.Fresh(t.UpdatedAtUtc, now) || t.UpdatedAtUtc > stamp ||
                     (retained != null && retained.Track.UpdatedAtUtc > t.UpdatedAtUtc) ||
                     (history.TryGetValue(id, out var prior) && t.UpdatedAtUtc <= prior.RejectThrough)) continue;
                 next[id] = sample with { Track = t with { TrackId = id, Callsign = t.Callsign.Trim() } };

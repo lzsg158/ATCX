@@ -229,4 +229,130 @@ public class TrafficProTests
         clock.Advance(5);
         Assert.Empty(p.Read().RadarTracks);
     }
+
+    private AccRadarTrack OwnTrack(double altitude = 18000) =>
+        SimConnectAccTrackAdapter.FromOwnAircraft(1, 1, altitude, 240, 90, Now, "CCA1234");
+
+    [Fact]
+    public void SimConnectDisconnectRetainsExternalPositionsAndIndependentEvidenceUntilTheirOriginalExpiry()
+    {
+        var picture = new TrafficPicture(clock);
+        var client = picture.OpenSimConnectSession();
+        var backup = Object(7, 1.2) with { LinkedSimObjectId = 7 };
+        picture.ReplaceProvider("network", Now, [backup, Object(8, 1.3)]);
+        picture.ReplaceEvidence([Proof(7, AccTrafficSource.MultiplayerAircraft, "directory")]);
+        clock.Advance();
+        client.PublishOwn(OwnTrack());
+        client.ReplaceNearby(Now, [Object(1), Object(7)]);
+        var before = picture.Read();
+        Assert.Equal(4, before.Targets.Count);
+        Assert.Equal("SimConnect", Assert.Single(before.Targets, x => x.Track.TrackId == "SIM-7").PositionProvider);
+
+        client.Disconnect();
+        var after = picture.Read();
+        Assert.Equal(2, after.Targets.Count);
+        Assert.All(after.Targets, x => Assert.Equal("network", x.PositionProvider));
+        Assert.Contains(after.Targets, x => x.Track.Position.Longitude == 1.3);
+        var fallback = Assert.Single(after.Targets, x => x.Track.TrackId == "SIM-7");
+        Assert.Equal(backup.Track.Position, fallback.Track.Position);
+        Assert.Equal(backup.Track.UpdatedAtUtc, fallback.Track.UpdatedAtUtc);
+        Assert.Equal(AccTrafficSource.MultiplayerAircraft, fallback.Track.Source);
+        Assert.Equal("directory", Assert.Single(fallback.OriginProviders));
+        Assert.Equal(2, after.Inactive.Count);
+        Assert.Contains(after.Inactive, x => x.TrackId == "SIM-1");
+        Assert.Contains(after.Inactive, x => x.TrackId == "MSFS-USER-AIRCRAFT");
+        clock.Advance(5.1);
+        Assert.Empty(picture.Read().RadarTracks);
+    }
+
+    [Fact]
+    public void SimConnectReconnectAcceptsNewOwnAndNearbyFramesWhileExternalFeedKeepsUpdating()
+    {
+        var picture = new TrafficPicture(clock);
+        var first = picture.OpenSimConnectSession();
+        first.PublishOwn(OwnTrack());
+        first.ReplaceNearby(Now, [Object(1)]);
+        picture.ReplaceProvider("external", Now, [Object(2)]);
+        clock.Advance();
+        first.Disconnect();
+        picture.ReplaceProvider("external", Now, [Object(2, 1.4)]);
+        Assert.Equal(1.4, Assert.Single(picture.Read().RadarTracks).Position.Longitude);
+
+        clock.Advance();
+        var next = picture.OpenSimConnectSession();
+        next.PublishOwn(OwnTrack(19000));
+        next.ReplaceNearby(Now, [Object(1, 1.5)]);
+        clock.Advance();
+        next.PublishOwn(OwnTrack(19500));
+        next.ReplaceNearby(Now, [Object(1, 1.6)]);
+        var targets = picture.Read().Targets;
+        Assert.Equal(3, targets.Count);
+        Assert.Equal(19500, Assert.Single(targets, x => x.Track.Source == AccTrafficSource.OwnAircraft).Track.AltitudeFeet);
+        Assert.Equal(1.6, Assert.Single(targets, x => x.Track.TrackId == "SIM-1").Track.Position.Longitude);
+        Assert.Equal(1.4, Assert.Single(targets, x => x.PositionProvider == "external").Track.Position.Longitude);
+    }
+
+    [Fact]
+    public void OldSessionCannotPublishOrDisconnectItsSuccessorEvenWithFreshTimestamps()
+    {
+        var picture = new TrafficPicture(clock);
+        var old = picture.OpenSimConnectSession();
+        var delayed = Object(7);
+        old.ReplaceNearby(Now, [Object(1)]);
+        clock.Advance();
+        old.Disconnect();
+        clock.Advance();
+        old.PublishOwn(OwnTrack());
+        old.ReplaceNearby(Now, [Object(1)]);
+        Assert.Empty(picture.Read().RadarTracks);
+
+        var live = picture.OpenSimConnectSession();
+        var own = OwnTrack(21000);
+        var good = Object(2);
+        live.PublishOwn(own);
+        live.ReplaceNearby(Now, [good]);
+        clock.Advance();
+        old.PublishOwn(OwnTrack());
+        old.ReplaceNearby(Now, [Object(1)]);
+        old.Disconnect();
+        live.ReplaceNearby(Now, [delayed]);
+        var snapshot = picture.Read();
+        Assert.Equal(2, snapshot.RadarTracks.Count);
+        Assert.Contains(own, snapshot.RadarTracks);
+        Assert.Contains(good.Track, snapshot.RadarTracks);
+        clock.Advance();
+        live.ReplaceNearby(Now, [delayed, Object(3)]);
+        Assert.Equal("SIM-3", Assert.Single(picture.Read().Targets, x => x.PositionProvider == "SimConnect").Track.TrackId);
+    }
+
+    [Fact]
+    public void ExplicitResetClearsAllSourcesHistoryEvidenceAndOutstandingSimConnectHandles()
+    {
+        var picture = new TrafficPicture(clock);
+        var client = picture.OpenSimConnectSession();
+        client.PublishOwn(OwnTrack());
+        client.ReplaceNearby(Now, [Object(1), Object(2)]);
+        picture.ReplaceProvider("external", Now, [Object(3)]);
+        picture.ReplaceEvidence([Proof(1, AccTrafficSource.AiAircraft)]);
+        clock.Advance();
+        client.ReplaceNearby(Now, [Object(1)]);
+        var before = picture.Read();
+        Assert.Equal(3, before.Targets.Count);
+        Assert.Single(before.Inactive);
+        Assert.Contains(before.RadarTracks, x => x.Source == AccTrafficSource.AiAircraft);
+
+        picture.Reset();
+        clock.Advance();
+        client.PublishOwn(OwnTrack());
+        client.ReplaceNearby(Now, [Object(2)]);
+        var cleared = picture.Read();
+        Assert.Empty(cleared.Targets);
+        Assert.Empty(cleared.Inactive);
+        var next = picture.OpenSimConnectSession();
+        next.ReplaceNearby(Now, [Object(1)]);
+        var target = Assert.Single(picture.Read().Targets);
+        Assert.Equal(OriginConfidence.Unverified, target.Confidence);
+        Assert.Empty(target.OriginProviders);
+        Assert.Null(target.RecoveredAtUtc);
+    }
 }

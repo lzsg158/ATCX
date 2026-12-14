@@ -41,6 +41,17 @@ AccAutomationSnapshot result = monitor.Evaluate(frame.RadarTracks);
 - Targets 中 PositionProvider 指明位置提供方。OriginProviders 为参与归属判断的提供方。Confidence 分为 Own、Unverified、ProviderReported、Corroborated 和 Conflicting。多方一致只表示不同提供方名称报告同一类别。可信度不代表定位精度。对单个提供方无条件信任需要由接入方避免。
 - 超过 6 秒时，位置从 Targets 和 RadarTracks 中撤下。Inactive 只含标识、最后观测时间和 Withdrawn 或 Expired，在最后观测后最多保留一分钟。短时间内恢复可读取 RecoveredAtUtc。撤回之前的迟到记录不能复活目标。重置会清空会话并拒绝重置前的位置和证据。6 秒和一分钟均为仿真策略。
 
+## 审核修复 · SimConnect 来源隔离
+
+[审核指令 7699259976](https://github.com/lzsg158/ATCX/pull/13#issuecomment-7699259976) 指出 SimConnect 掉线会误清整个交通快照。复查发现客户端释放路径也会调用全局重置。两处现在共用 DisconnectTraffic。
+
+- 每个客户端绑定一次 `OpenSimConnectSession()`。本机和附近批次通过返回的会话句柄发布。桌面端在执行排队回调时同时核对客户端和句柄，核心在写入锁内再次核对句柄。独立使用时仍可通过原来的 PublishOwn 和 ReplaceNearby 入口发布。
+- `Disconnect()` 同时撤销 SimConnect.User 和 SimConnect 两份数据，随后重新计算活动目标。同一对象若有仍有效的外部来源，则回退到该来源的观测，保留其时间戳及匹配证据。其他提供方可继续更新。断开不会延长外部记录的 6 秒有效期。
+- 重连创建新句柄。旧句柄即使携带新时间戳也不能发布或撤销新会话。整批早于新连接的观测会被忽略，混合批次仅接受有效记录。关联外部对象的适配器仍需在重连时重新核实对象号。
+- 仅在明确清空所有交通时调用 `TrafficPicture.Reset()`。该操作同时作废当前句柄，清除全部提供方、身份依据与历史。继续接收原生数据需重新绑定客户端。
+
+四项回归直接核对 Read() 的实际结果，覆盖外部独立及共享目标和来源证据、重连更新、迟到批次与旧断开事件、显式全局重置。Windows 离线检查覆盖原有全局清空操作。实机仍需在真实 SimConnect 断连及自动重连期间，验证独立在线来源持续更新，并核查对象号复用和乱序回调。
+
 ## 离线验证与复现
 
 [首轮运行](https://github.com/lzsg158/ATCX/actions/runs/49275897774) 在 86a27d3 完成 Release 构建，编译器 0 警告、0 错误，专项 18/18、全量 323/323，Windows WPF 两条检查通过。后续会话边界补测及最新提交结果见 [PR #13](https://github.com/lzsg158/ATCX/pull/13) 的 CI 记录。专项已计入全量。
@@ -50,10 +61,11 @@ AccAutomationSnapshot result = monitor.Evaluate(frame.RadarTracks);
 | TrafficProTests.cs | 本机加两架 AI 与两架模拟多人、同名同位置、连续更新、撤回、延迟、恢复、跨源合并、主备失效、矛盾证据、会话重置、既有 CPA 和交接撤销 |
 | TrafficProNativeTests.cs | 合成内存回调、多目标、错误批次、截断、非零本机 ID、模型缺失或错误标签，未加载真实 DLL |
 | TrafficCoordinationTests.cs | 复用既有归属、同呼号交接与冲突预测回归 |
-| ATCX.Desktop.Smoke/Program.cs | Windows 离线打开雷达前已有交通、证据更新、关窗重开、断连清空及原有双语航班控件流程 |
+| ATCX.Desktop.Smoke/Program.cs | Windows 离线打开雷达前已有交通、证据更新、关窗重开、显式全局清空及原有双语航班控件流程 |
 
 ```sh
-dotnet build ATCX.sln -c Release
+dotnet restore ATCX.sln -p:Configuration=Release
+dotnet build ATCX.sln -c Release --no-restore
 dotnet test tests/ATCX.Core.Tests -c Release --no-build --filter "FullyQualifiedName~TrafficPro|FullyQualifiedName~TrafficCoordinationTests"
 dotnet test ATCX.sln -c Release --no-build
 # Windows

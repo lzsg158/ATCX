@@ -15,22 +15,27 @@ public partial class MainWindow
     public void UpdateTrafficProvider(string provider, DateTimeOffset capturedAt, IReadOnlyList<TrafficSample> rows) =>
         trafficPicture.ReplaceProvider(provider, capturedAt, rows);
 
-    private void ResetTraffic()
+    private TrafficPicture.SimConnectSession? trafficSession;
+
+    private void DisconnectTraffic()
     {
-        trafficPicture.Reset();
+        trafficSession?.Disconnect();
+        trafficSession = null;
         radarWindow?.RefreshPicture();
     }
 
     private void BindTraffic(SimConnectNativeClient client)
     {
+        var session = trafficPicture.OpenSimConnectSession();
+        trafficSession = session;
         void OnDispatcher(Action apply) => Dispatcher.BeginInvoke(new Action(() =>
         {
-            if (ReferenceEquals(simConnectClient, client)) apply();
+            if (ReferenceEquals(simConnectClient, client) && ReferenceEquals(trafficSession, session)) apply();
         }));
 
         client.StatusChanged += (_, state) =>
         {
-            if (state == "Disconnected") OnDispatcher(ResetTraffic);
+            if (state == "Disconnected") OnDispatcher(DisconnectTraffic);
         };
 
         client.TrafficUpdated += (_, batch) =>
@@ -50,7 +55,7 @@ public partial class MainWindow
                     }
                     catch (ArgumentException) { /* Reject only the damaged observation. */ }
                 }
-                trafficPicture.ReplaceNearby(capturedAt, rows);
+                session.ReplaceNearby(capturedAt, rows);
                 radarWindow?.RefreshPicture();
                 Status.Text = $"模拟器附近飞机批次收到 {rows.Count} 架，来源以雷达标记为准";
             });
@@ -63,7 +68,7 @@ public partial class MainWindow
                 var track = SimConnectAccTrackAdapter.FromOwnAircraft(t.LatitudeDegrees, t.LongitudeDegrees,
                     t.AltitudeFeet, t.IndicatedAirspeedKnots, t.TrueHeadingDegrees, t.ReceivedAtUtc,
                     string.IsNullOrWhiteSpace(t.AtcId) ? "OWN" : t.AtcId, t.VerticalSpeedFpm);
-                trafficPicture.PublishOwn(track with { GroundSpeedKnots = t.GroundSpeedKnots }, t.AircraftModel);
+                session.PublishOwn(track with { GroundSpeedKnots = t.GroundSpeedKnots }, t.AircraftModel);
                 radarWindow?.RefreshPicture();
             }
             catch (ArgumentOutOfRangeException)
