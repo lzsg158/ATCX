@@ -105,6 +105,62 @@ public class FlightPlanCompatibilityTests
     }
 
     [Fact]
+    public void ParsesCoordinateAndFacilityEvidenceFromJsonNavlog()
+    {
+        var result = FlightPlanCompatibility.Parse("""
+            {
+              "origin": { "icao_code": "ZBAD" },
+              "destination": { "icao_code": "ZSJN" },
+              "navlog": [
+                { "ident": "FIXA", "pos_lat": "39.1234", "pos_long": "116.5678", "type": "wpt", "region": "CN" },
+                { "ident": "FIXB", "lat": 40.25, "lon": 117.5, "facility_type": "VOR" }
+              ]
+            }
+            """);
+
+        Assert.True(result.IsValid);
+        Assert.Equal(2, result.FixEvidence!.Count);
+        Assert.Equal(39.1234, result.FixEvidence[0].Latitude);
+        Assert.Equal(116.5678, result.FixEvidence[0].Longitude);
+        Assert.Equal("CN", result.FixEvidence[0].Region);
+        Assert.Equal("wpt", result.FixEvidence[0].FacilityType);
+        Assert.Equal(40.25, result.FixEvidence[1].Latitude);
+        Assert.Equal(117.5, result.FixEvidence[1].Longitude);
+    }
+
+    [Fact]
+    public void ParsesCoordinateEvidenceFromXmlNavlog()
+    {
+        var result = FlightPlanCompatibility.Parse("""
+            <OFP>
+              <origin><icao_code>ZBAD</icao_code></origin>
+              <destination><icao_code>ZSJN</icao_code></destination>
+              <navlog>
+                <fix><ident>FIXA</ident><pos_lat>39.1234</pos_lat><pos_long>116.5678</pos_long><type>wpt</type><region>CN</region></fix>
+              </navlog>
+            </OFP>
+            """);
+
+        Assert.True(result.IsValid);
+        Assert.Single(result.FixEvidence!);
+        Assert.Equal(39.1234, result.FixEvidence[0].Latitude);
+        Assert.Equal(116.5678, result.FixEvidence[0].Longitude);
+    }
+
+    [Fact]
+    public void InvalidCoordinateTextIsPreservedAsUnknownNotCoercedToZero()
+    {
+        var result = FlightPlanCompatibility.Parse("""
+            {
+              "navlog": [{ "ident": "FIXA", "pos_lat": "unknown", "pos_long": "116.5" }]
+            }
+            """);
+        Assert.True(result.IsValid);
+        Assert.Null(result.FixEvidence![0].Latitude);
+        Assert.Equal(116.5, result.FixEvidence[0].Longitude);
+    }
+
+    [Fact]
     public void MalformedAndUnsafeDocumentsFailClosedWithoutThrowing()
     {
         foreach (var content in new[] { "{", "[]", "<OFP>", "<!DOCTYPE x [<!ENTITY e SYSTEM 'file:///etc/passwd'>]><OFP>&e;</OFP>" })
