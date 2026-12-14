@@ -56,7 +56,7 @@ public sealed class FlightInputs
         {
             if (value is null) { recent.Remove(source); return; }
             if (value.IsUsable(now) && (!recent.TryGetValue(source, out var last) ||
-                last.At < value.At || last.At > now)) recent[source] = value;
+                last.At <= value.At || last.At > now)) recent[source] = value;
         }
     }
 
