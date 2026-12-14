@@ -148,6 +148,27 @@ public class FlightContinuityTests
     }
 
     [Fact]
+    public void SourceFailoverUsesReplacementSourceTimelineWithoutPoolingEvidence()
+    {
+        var engine = new FlightContinuityEngine(Flight);
+        foreach (var phase in new[] { FlightPhase.Pushback, FlightPhase.TaxiOut, FlightPhase.Takeoff })
+            engine.Report(phase, Now, En);
+
+        // The simulator's last frame is newer than the first backup frame.
+        engine.Inputs.Publish(FlightSource.Simulator, Sample(2), Now.AddSeconds(2));
+        Assert.Equal(FlightPhase.Takeoff, engine.Tick(Now.AddSeconds(2), En)!.Phase);
+        engine.Inputs.Publish(FlightSource.Simulator, null, Now.AddSeconds(3));
+
+        for (var second = 1; second <= 3; second++)
+        {
+            var at = Now.AddSeconds(second + 2);
+            engine.Inputs.Publish(FlightSource.AircraftAdapter, Sample(second), at);
+            engine.Tick(at, En);
+            Assert.Equal(second < 3 ? FlightPhase.Takeoff : FlightPhase.Climb, engine.Phase);
+        }
+    }
+
+    [Fact]
     public void OutOfOrderReportsAndTicksCannotMoveFlightStateOrClockBackwards()
     {
         var engine = new FlightContinuityEngine(Flight);
