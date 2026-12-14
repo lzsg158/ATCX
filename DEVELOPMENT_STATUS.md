@@ -331,3 +331,7 @@
 - [SimBrief OFP 结构说明](https://simbrief.mrlm.net/docs/ofp/)记载 JSON v2 的 Params/AIRAC、Origin/Destination、NavLog；[Navigraph 官方 API 文档](https://developers.navigraph.com/docs/simbrief/fetching-ofp-data)说明 fetcher 支持 XML 与 JSON。ATCX 当前仅做本地文件导入，尚未实现在线 fetcher、账号授权或轮询。
 - CI run 49196951450（提交 f4c88ba）：165/165 tests passed，0 warnings、0 errors。此后增加 8 MB 输入限制及测试，最终提交 b13cda6 的 CI 需重新确认。
 - 未完成：不同机模的真实 FMS/AIRAC 自动读取、实际导航点坐标/程序匹配、SimBrief 在线授权获取、Windows WPF 文件导入实机验证、MSFS 2024 全程实飞回归。
+
+- 阶段 10 最终提交 `16ad607`：[CI run 49197684212](https://github.com/lzsg158/ATCX/actions/runs/49197684212) Build 成功，0 warnings、0 errors；167/167 tests passed。过程中先后修复了超大空白输入测试夹具及一次 using 指令换行转义，最终提交全绿。
+- 桌面 FlightWindow 增加 `PublishAircraftAdapter(FlightSample?)` 公共输入接缝，允许未来机型专用 FMS/遥测适配器独立送入样本；与 SimConnect 源并存，冲突时暂停自动阶段推进，单源失效后按剩余来源/机组报告降级。当前尚未提供任何第三方机模专用 adapter，也未接入具体 FMS SDK。
+- 当前计划格式兼容为本地文件导入，不包含 SimBrief 在线 API、账号认证、自动轮询、机载 AIRAC 自动读取或程序/航路有效性认证。
