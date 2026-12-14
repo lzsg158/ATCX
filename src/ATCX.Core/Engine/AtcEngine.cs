@@ -1,9 +1,20 @@
+using ATCX.Core.Traffic;
 using ATCX.Core.Domain;
 
 namespace ATCX.Core.Engine;
 
 public sealed class AtcEngine
 {
+    public AtcResponse Process(PilotRequest request, AircraftState aircraft, OperationalContext context,
+        ITrafficPicture picture, DateTimeOffset now)
+    {
+        var traffic = SeatTraffic.Read(picture, request.Position, now);
+        return Process(request, aircraft, context with
+        {
+            TrafficPictureFresh = context.TrafficPictureFresh && !traffic.Degraded && traffic.Alerts.Count == 0
+        });
+    }
+
     public AtcResponse Process(PilotRequest request, AircraftState aircraft, OperationalContext context)
     {
         ArgumentNullException.ThrowIfNull(request);

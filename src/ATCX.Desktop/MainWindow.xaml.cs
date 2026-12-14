@@ -33,7 +33,7 @@ public partial class MainWindow : Window
     private void OpenFlight(object sender, RoutedEventArgs e)
     {
         if (flightWindow is not null) { flightWindow.Activate(); return; }
-        flightWindow = new FlightWindow(rows) { Owner = this };
+        flightWindow = new FlightWindow(rows) { Owner = this, Traffic = Traffic };
         flightWindow.Closed += (_, _) => flightWindow = null;
         flightWindow.Show();
     }
@@ -151,7 +151,7 @@ public partial class MainWindow : Window
     {
         if (radarWindow is null || !radarWindow.IsVisible)
         {
-            radarWindow = new RadarWindow();
+            radarWindow = new RadarWindow(trafficPicture);
             if (radarSectors is not null) radarWindow.ConfigureAutomation(radarSectors);
             if (simulatedRouteDirectory is not null) radarWindow.ConfigureRoutes(simulatedRouteDirectory);
             radarWindow.Closed += (_, _) => radarWindow = null;
@@ -211,16 +211,7 @@ public partial class MainWindow : Window
                     SimulatorBadge.Text = message.StartsWith("Connected;", StringComparison.Ordinal)
                         ? "●  SimConnect 已连接" : "●  " + message;
                 }));
-                client.TrafficUpdated += (_, traffic) => Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    if (!ReferenceEquals(simConnectClient, client)) return;
-                    var tracks = traffic.Select(item => ATCX.Core.Acc.SimConnectAccTrackAdapter.FromNearbyAircraft(
-                        item.ObjectId, item.Callsign, item.LatitudeDegrees, item.LongitudeDegrees,
-                        item.AltitudeFeet, item.GroundSpeedKnots, item.TrueHeadingDegrees,
-                        item.ReceivedAtUtc, item.VerticalSpeedFpm)).ToArray();
-                    radarWindow?.UpdateNearbyAircraft(tracks);
-                    Status.Text = $"已接收模拟器附近飞机目标（来源待核实）：{tracks.Length} 架";
-                }));
+                BindTraffic(client);
                 client.SourceChanged += (_, _) => Dispatcher.BeginInvoke(new Action(() =>
                 {
                     if (!ReferenceEquals(simConnectClient, client)) return;
@@ -246,18 +237,6 @@ public partial class MainWindow : Window
                         : "\nGPS 航点不可用 · FMC 周期未知，可人工报告";
                     if (telemetry.FbwPhaseHint is { } hint)
                         TelemetryText.Text += $"\nFBW FMGC · {hint}（仅供诊断）";
-                    try
-                    {
-                        var track = ATCX.Core.Acc.SimConnectAccTrackAdapter.FromOwnAircraft(
-                            telemetry.LatitudeDegrees, telemetry.LongitudeDegrees, telemetry.AltitudeFeet,
-                            telemetry.IndicatedAirspeedKnots, telemetry.TrueHeadingDegrees, telemetry.ReceivedAtUtc,
-                            verticalSpeedFpm: telemetry.VerticalSpeedFpm);
-                        radarWindow?.UpdateOwnAircraft(track with { GroundSpeedKnots = telemetry.GroundSpeedKnots });
-                    }
-                    catch (ArgumentOutOfRangeException)
-                    {
-                        Status.Text = "收到无效飞机位置，暂不绘制雷达目标。";
-                    }
                 }));
 
                 Status.Text = "正在启动 SimConnect 连接……请先启动 MSFS 2024 并载入飞机。";
@@ -313,13 +292,14 @@ public partial class MainWindow : Window
         TelemetryText.Text = "遥测已断开，请人工报告。";
         // Invalidate ownship even when an exceptional disconnect skips StatusChanged.
         flightWindow?.Publish(null);
-        radarWindow?.ResetSimulatorTracks();
+        DisconnectTraffic();
         try { await client.DisposeAsync(); }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); }
     }
 
     protected override async void OnClosed(EventArgs e)
     {
+        roomLifetime.Cancel();
         simulatorLifetime?.Cancel();
         if (simulatorSupervisor is not null)
         {
@@ -357,7 +337,7 @@ public partial class MainWindow : Window
         finally { previewCancellation = null; }
     }
 
-    public MainWindow() { InitializeComponent(); VoiceResults.ItemsSource = voiceResults; }
+    public MainWindow() { InitializeComponent(); VoiceResults.ItemsSource = voiceResults; StartMultiplayer(); }
 
     private async void LoadSettings(object sender, RoutedEventArgs e)
     {

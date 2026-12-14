@@ -28,7 +28,7 @@ public enum FbwFlightPhase { Preflight, Takeoff, Climb, Cruise, Descent, Approac
 /// <summary>
 /// Native SimConnect connection host for MSFS 2024/2020.
 /// All SimConnect calls are serialized on one dedicated worker thread.
-/// Reads user-aircraft telemetry and periodically snapshots nearby AI aircraft.
+/// Reads user-aircraft telemetry and periodically snapshots nearby aircraft of unknown origin.
 /// </summary>
 public sealed class SimConnectNativeClient : IAsyncDisposable
 {
@@ -38,12 +38,25 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     private const uint DefinitionTelemetry = 1;
     private const uint RequestTelemetry = 1;
     private const uint DefinitionTraffic = 2;
-    private const uint RequestTraffic = 2;
+    // Definitions 5 and 6 are reserved by the navigation adapter.
+    private const uint Identity = 71, AiState = 72;
+    private bool aiStateEnabled;
+    private readonly Dictionary<uint, (string Label, string State)> states = new();
+    private const uint TrafficString128 = 8;
+    private uint trafficRequest = 100;
+    private bool identityEnabled;
+    private DateTimeOffset requestedAt;
+    private readonly HashSet<uint> reportedObjects = [];
+    private readonly Dictionary<uint, (string Label, string Model)> models = new();
+    private (string Label, string Model, DateTimeOffset Stamp)? userIdentity;
+    private uint nextEntry = 1;
+    private bool completeSequence;
+    private bool positionsComplete, metadataChanged;
     private const uint SimConnectObjectTypeAircraft = 2;
     private const uint TrafficSearchRadiusMeters = 200_000;
     private const uint TrafficRefreshMilliseconds = 2_000;
     private const int TrafficDataOffset = 40;
-    private const int TrafficStringOffset = TrafficDataOffset + 6 * sizeof(double);
+    private const int TrafficStringOffset = TrafficDataOffset + 7 * sizeof(double);
     private const int TrafficString32Bytes = 32;
     private const uint SimConnectPeriodSecond = 4;
     private const uint ReceiveSimObjectData = 8;
@@ -213,7 +226,18 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
                 [("TITLE", "NULL", String128)]), "TITLE");
             gpsRequested = TryOptional(() => RegisterGps(handle), "GPS");
             var com = radioRequested = TryOptional(() => RegisterTelemetry(handle, Radio, RadioVariables), "COM");
-            var traffic = TryOptional(() => RegisterTrafficDefinition(handle), "AI");
+            identityEnabled = TryOptional(() => RegisterIdentity(handle), "ATC identity");
+            if (identityEnabled)
+                TryOptional(() => Marshal.ThrowExceptionForHR(native.SimConnect_RequestDataOnSimObject(
+                    handle, Identity, Identity, UserObjectId, SimConnectPeriodSecond, 0, 0, 0, 0)), "User identity");
+            aiStateEnabled = TryOptional(() =>
+            {
+                Marshal.ThrowExceptionForHR(native.SimConnect_AddToDataDefinition(handle, AiState,
+                    "ATC ID", "NULL", String32, 0, 0));
+                Marshal.ThrowExceptionForHR(native.SimConnect_AddToDataDefinition(handle, AiState,
+                    "AI TRAFFIC STATE", "NULL", String32, 0, 1));
+            }, "AI state");
+            var traffic = TryOptional(() => RegisterTrafficDefinition(handle), "Nearby aircraft");
             if (traffic) TryOptional(() => RequestTrafficSnapshot(handle), "AI");
             nextTrafficRequestUtc = DateTimeOffset.UtcNow.AddMilliseconds(TrafficRefreshMilliseconds);
             connected = true;
@@ -227,6 +251,11 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
                 var dispatchHr = native.SimConnect_CallDispatch(handle, DispatchCallback, IntPtr.Zero);
                 if (dispatchHr < HResultOk)
                     Marshal.ThrowExceptionForHR(dispatchHr);
+                if (positionsComplete && metadataChanged)
+                {
+                    metadataChanged = false;
+                    TrafficUpdated?.Invoke(this, trafficSnapshot.Values.ToArray());
+                }
                 if (DateTimeOffset.UtcNow >= nextTrafficRequestUtc)
                 {
                     if (traffic) TryOptional(() => RequestTrafficSnapshot(handle), "AI");
@@ -282,6 +311,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
 
     private void InvalidateSource()
     {
+        userIdentity = null;
         title = null;
         gps = null;
         phaseHint = null;
@@ -308,6 +338,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             if (hr < 0) Marshal.ThrowExceptionForHR(hr);
         }
         if (titleRequested) titleRequested = TryOptional(() => Renew(Title), "TITLE");
+        if (identityEnabled) identityEnabled = TryOptional(() => Renew(Identity), "ATC identity");
         Renew(DefinitionTelemetry);
         if (gpsRequested) gpsRequested = TryOptional(() => Renew(Gps), "GPS");
         if (phaseRequested) phaseRequested = TryOptional(() => Renew(FbwPhase), "FBW FMGC");
@@ -348,9 +379,15 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         if (header.MessageId != ReceiveSimObjectData && header.MessageId != ReceiveSimObjectDataByType) return;
         if (size < SimObjectDataOffset) return;
         var requestId = unchecked((uint)Marshal.ReadInt32(data, 12));
-        if (requestId == RequestTraffic && header.MessageId == ReceiveSimObjectDataByType)
+        if (header.MessageId == ReceiveSimObjectDataByType)
         {
-            DispatchTrafficData(data, size);
+            // Different request IDs for each sweep prevent queued replies from renewing an old position.
+            if (!ATCX.Core.Acc.TrafficAttribution.Fresh(requestedAt, DateTimeOffset.UtcNow)) return;
+            var definition = unchecked((uint)Marshal.ReadInt32(data, 20));
+            if (requestId == trafficRequest && definition == DefinitionTraffic) DispatchTrafficData(data, size);
+            else if (aiStateEnabled && requestId == trafficRequest + 2 && definition == AiState)
+                DispatchAiState(data, size);
+            else if (identityEnabled && definition == Identity && requestId == trafficRequest + 1) DispatchIdentity(data, size, false);
             return;
         }
         if (header.MessageId != ReceiveSimObjectData) return;
@@ -358,6 +395,11 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         if (renewing || requestId < requestOffset) return;
         requestId -= requestOffset;
         if (Marshal.ReadInt32(data, 20) != requestId) return;
+        if (identityEnabled && requestId == Identity)
+        {
+            DispatchIdentity(data, size, true);
+            return;
+        }
         if (requestId == Title && titleRequested)
         {
             var next = size >= SimObjectDataOffset + 128 && Marshal.ReadInt32(data, 20) == Title &&
@@ -416,6 +458,8 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             phaseHint is not null && (now - phaseAt).TotalSeconds is >= 0 and <= 5)
             snapshot = snapshot with { FbwPhaseHint = phaseHint };
         if (loadEvents && currentTitle != null && gps?.Fresh(now) == true) snapshot = snapshot with { Gps = gps };
+        if (userIdentity is { } user && ATCX.Core.Acc.TrafficAttribution.Fresh(user.Stamp, now))
+            snapshot = snapshot with { AircraftModel = user.Model, AtcId = user.Label };
         TelemetryUpdated?.Invoke(this, snapshot);
     }
 
@@ -471,6 +515,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             ("GROUND VELOCITY", "knots", Float64),
             ("PLANE HEADING DEGREES TRUE", "degrees", Float64),
             ("VERTICAL SPEED", "feet per minute", Float64),
+            ("IS USER SIM", "Bool", Float64),
             ("ATC ID", "NULL", String32)
         };
         for (uint i = 0; i < fields.Length; i++)
@@ -482,46 +527,131 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         }
     }
 
+    private void RegisterIdentity(IntPtr handle)
+    {
+        Marshal.ThrowExceptionForHR(native.SimConnect_AddToDataDefinition(handle, Identity,
+            "ATC ID", "NULL", String32, 0, 0));
+        Marshal.ThrowExceptionForHR(native.SimConnect_AddToDataDefinition(handle, Identity,
+            "ATC MODEL", "NULL", TrafficString128, 0, 1));
+    }
+
     private void RequestTrafficSnapshot(IntPtr handle)
     {
-        var expiry = DateTimeOffset.UtcNow.AddSeconds(-6);
-        foreach (var staleId in trafficSnapshot.Where(x => x.Value.ReceivedAtUtc < expiry).Select(x => x.Key).ToArray())
-            trafficSnapshot.Remove(staleId);
-        TrafficUpdated?.Invoke(this, trafficSnapshot.Values.ToArray());
-        var hr = native.SimConnect_RequestDataOnSimObjectType(handle, RequestTraffic,
+        requestedAt = DateTimeOffset.UtcNow;
+        foreach (var (id, row) in trafficSnapshot.ToArray())
+            if (!ATCX.Core.Acc.TrafficAttribution.Fresh(row.ReceivedAtUtc, requestedAt)) trafficSnapshot.Remove(id);
+        trafficRequest = trafficRequest >= uint.MaxValue - 5 ? 100 : trafficRequest + 3;
+        positionsComplete = metadataChanged = false;
+        reportedObjects.Clear();
+        models.Clear();
+        states.Clear();
+        nextEntry = 1;
+        completeSequence = true;
+        if (identityEnabled)
+            TryOptional(() => Marshal.ThrowExceptionForHR(native.SimConnect_RequestDataOnSimObjectType(handle,
+                trafficRequest + 1, Identity, TrafficSearchRadiusMeters, SimConnectObjectTypeAircraft)), "Traffic model");
+        if (aiStateEnabled)
+            TryOptional(() => Marshal.ThrowExceptionForHR(native.SimConnect_RequestDataOnSimObjectType(handle,
+                trafficRequest + 2, AiState, TrafficSearchRadiusMeters, SimConnectObjectTypeAircraft)), "AI state");
+        var hr = native.SimConnect_RequestDataOnSimObjectType(handle, trafficRequest,
             DefinitionTraffic, TrafficSearchRadiusMeters, SimConnectObjectTypeAircraft);
-        if (hr < HResultOk) Marshal.ThrowExceptionForHR(hr);
+        if (hr < HResultOk)
+        {
+            trafficSnapshot.Clear();
+            TrafficUpdated?.Invoke(this, []);
+            Marshal.ThrowExceptionForHR(hr);
+        }
     }
+
+    private static string ReadText(IntPtr data, int offset, int count)
+    {
+        var bytes = new byte[count];
+        Marshal.Copy(IntPtr.Add(data, offset), bytes, 0, count);
+        var end = Array.IndexOf(bytes, (byte)0);
+        return System.Text.Encoding.ASCII.GetString(bytes, 0, end < 0 ? count : end).Trim();
+    }
+
+    private void DispatchIdentity(IntPtr data, uint size, bool user)
+    {
+        if (size < TrafficDataOffset + TrafficString32Bytes + 128) return;
+        var label = ReadText(data, TrafficDataOffset, TrafficString32Bytes);
+        var model = ReadText(data, TrafficDataOffset + TrafficString32Bytes, 128);
+        if (user)
+        {
+            userIdentity = (label, model, DateTimeOffset.UtcNow);
+            return;
+        }
+        var id = unchecked((uint)Marshal.ReadInt32(data, 16));
+        if (id == UserObjectId || model.Length == 0) return;
+        models[id] = (label, model);
+        if (trafficSnapshot.TryGetValue(id, out var row) && row.ReceivedAtUtc == requestedAt && row.Callsign == label)
+        {
+            trafficSnapshot[id] = row with { AircraftModel = model };
+            metadataChanged = true;
+        }
+    }
+
+    // Optional, sweep-local evidence. Neither an object number nor an ATC label
+    // alone distinguishes an AI flight from another injected aircraft.
+    private void DispatchAiState(IntPtr data, uint size)
+    {
+        if (size < TrafficDataOffset + 2 * TrafficString32Bytes) return;
+        var id = unchecked((uint)Marshal.ReadInt32(data, 16));
+        var label = ReadText(data, TrafficDataOffset, TrafficString32Bytes);
+        var state = ReadText(data, TrafficDataOffset + TrafficString32Bytes, TrafficString32Bytes);
+        if (id == UserObjectId || label.Length == 0 || !KnownAiState(state)) return;
+        states[id] = (label, state);
+        if (trafficSnapshot.TryGetValue(id, out var row) && row.ReceivedAtUtc == requestedAt && row.Callsign == label)
+        {
+            trafficSnapshot[id] = row with { AiTrafficState = state };
+            metadataChanged = true;
+        }
+    }
+
+    internal static bool KnownAiState(string state) => ATCX.Core.Traffic.TrafficSample.KnownAiState(state);
 
     private void DispatchTrafficData(IntPtr data, uint size)
     {
-        const int requiredSize = TrafficStringOffset + TrafficString32Bytes;
-        if (size < requiredSize) return;
-        var objectId = unchecked((uint)Marshal.ReadInt32(data, 16));
-        if (objectId == UserObjectId) return;
-        var values = new double[6];
-        for (var i = 0; i < values.Length; i++)
-            values[i] = Marshal.PtrToStructure<double>(IntPtr.Add(data, TrafficDataOffset + i * sizeof(double)));
-        if (!double.IsFinite(values[0]) || values[0] is < -90 or > 90 ||
-            !double.IsFinite(values[1]) || values[1] is < -180 or > 180) return;
-        var verticalSpeedFpm = values[5];
-        if (!values.All(double.IsFinite) || values[3] < 0 || values[4] is < 0 or >= 360) return;
-        var callSignBytes = new byte[TrafficString32Bytes];
-        Marshal.Copy(IntPtr.Add(data, TrafficStringOffset), callSignBytes, 0, callSignBytes.Length);
-        var terminator = Array.IndexOf(callSignBytes, (byte)0);
-        var callSign = System.Text.Encoding.ASCII.GetString(callSignBytes, 0, terminator < 0 ? callSignBytes.Length : terminator).Trim();
-        if (string.IsNullOrWhiteSpace(callSign)) callSign = $"AI-{objectId}";
-        var track = new SimConnectTrafficSnapshot(objectId, $"MSFS-AI-{objectId}", callSign,
-            values[0], values[1], values[2], values[3], values[4], verticalSpeedFpm, DateTimeOffset.UtcNow);
-        trafficSnapshot[objectId] = track;
-
-        var entryNumber = unchecked((uint)Marshal.ReadInt32(data, 28));
-        var totalEntries = unchecked((uint)Marshal.ReadInt32(data, 32));
-        if (totalEntries > 0 && entryNumber >= totalEntries)
+        var entry = unchecked((uint)Marshal.ReadInt32(data, 28));
+        var total = unchecked((uint)Marshal.ReadInt32(data, 32));
+        if (entry == 0 && total == 0)
         {
-            var current = trafficSnapshot.Values.ToArray();
-            TrafficUpdated?.Invoke(this, current);
+            trafficSnapshot.Clear();
+            TrafficUpdated?.Invoke(this, []);
+            return;
         }
+        if (entry == 0 || entry > total) return;
+        completeSequence &= entry == nextEntry++;
+        var id = unchecked((uint)Marshal.ReadInt32(data, 16));
+        var row = DecodeTraffic(data, size, id, requestedAt);
+        if (row != null)
+        {
+            reportedObjects.Add(id);
+            if (models.TryGetValue(id, out var metadata) && metadata.Label == row.Callsign)
+                row = row with { AircraftModel = metadata.Model };
+            if (states.TryGetValue(id, out var ai) && ai.Label == row.Callsign)
+                row = row with { AiTrafficState = ai.State };
+            trafficSnapshot[id] = row;
+        }
+        if (entry != total) return;
+        positionsComplete = true;
+        metadataChanged = false;
+        if (completeSequence)
+            foreach (var missing in trafficSnapshot.Keys.Where(k => !reportedObjects.Contains(k)).ToArray())
+                trafficSnapshot.Remove(missing);
+        TrafficUpdated?.Invoke(this, trafficSnapshot.Values.ToArray());
+    }
+
+    private static SimConnectTrafficSnapshot? DecodeTraffic(IntPtr data, uint size, uint id, DateTimeOffset stamp)
+    {
+        if (size < TrafficStringOffset + TrafficString32Bytes || id == UserObjectId) return null;
+        var values = new double[7];
+        Marshal.Copy(IntPtr.Add(data, TrafficDataOffset), values, 0, values.Length);
+        if (!values.All(double.IsFinite) || values[0] is < -90 or > 90 || values[1] is < -180 or > 180 ||
+            values[3] < 0 || values[4] is < 0 or >= 360 || values[6] != 0) return null;
+        var label = ReadText(data, TrafficStringOffset, TrafficString32Bytes);
+        if (label.Length == 0) label = $"OBJ-{id}";
+        return new(id, $"SIM-{id}", label, values[0], values[1], values[2], values[3], values[4], values[5], stamp);
     }
 
     private void RegisterTelemetry(IntPtr handle, uint id, string[] fields)
@@ -601,7 +731,11 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     public sealed record SimConnectTrafficSnapshot(
         uint ObjectId, string TrackId, string Callsign, double LatitudeDegrees,
         double LongitudeDegrees, double AltitudeFeet, double GroundSpeedKnots,
-        double TrueHeadingDegrees, double VerticalSpeedFpm, DateTimeOffset ReceivedAtUtc);
+        double TrueHeadingDegrees, double VerticalSpeedFpm, DateTimeOffset ReceivedAtUtc)
+    {
+        public string? AiTrafficState { get; init; }
+        public string? AircraftModel { get; init; }
+    }
 
     public sealed record SimConnectTelemetrySnapshot(
         double LatitudeDegrees, double LongitudeDegrees, double AltitudeFeet,
@@ -617,6 +751,8 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         public AircraftFamily DetectedFamily { get; init; } = AircraftFamily.Unknown;
         public string? SelectedFamilyId { get; init; }
         public SimulatorNavigation? Gps { get; init; }
+        public string? AtcId { get; init; }
+        public string? AircraftModel { get; init; }
         public FbwFlightPhase? FbwPhaseHint { get; init; }
     }
 

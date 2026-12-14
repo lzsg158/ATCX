@@ -1,3 +1,4 @@
+using ATCX.Core.Traffic;
 using ATCX.Core.Acc;
 using ATCX.Core.Control;
 using ATCX.Core.Domain;
@@ -12,6 +13,7 @@ public sealed record SimulationFrame(FlightCheckpoint State, NavigationEvidence 
     long HandoffId, AccHandoffStatus? HandoffStatus, ClearanceRecord? Current,
     bool Connected, ClearanceKind? AwaitingReview)
 {
+    public SeatTraffic? Traffic { get; init; }
     public long LastAltitudeId { get; init; }
     public VerticalIssuer? VerticalOwner { get; init; }
     public bool AwaitingVerticalReentry { get; init; }
@@ -124,6 +126,7 @@ public sealed class SimulationControllerDriver
             seats.Owner, seats.Target, seats.Id, seats.Pending?.Status, control.Current,
             control.Connected, awaitingReview)
         {
+            Traffic = session.Traffic is { } picture ? SeatTraffic.Read(picture, seats.Owner, now) : null,
             LastAltitudeId = control.LastAltitudeId,
             VerticalOwner = Automation.CurrentVerticalIssuer(now),
             AwaitingVerticalReentry = Automation.AwaitingVerticalReentryAt(now)

@@ -1,0 +1,32 @@
+name: Traffic Pro
+on:
+  push:
+    branches: [test/traffic-pro-53201cca]
+permissions:
+  contents: read
+jobs:
+  traffic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+      - name: Restore Release
+        run: dotnet restore ATCX.sln -p:Configuration=Release
+      - name: Build Release
+        run: dotnet build ATCX.sln -c Release --no-restore
+      - name: Traffic and attribution
+        run: dotnet test tests/ATCX.Core.Tests -c Release --no-build --filter "FullyQualifiedName~TrafficPro|FullyQualifiedName~TrafficCoordinationTests" --verbosity normal
+      - name: Full regression
+        run: dotnet test ATCX.sln -c Release --no-build --verbosity normal
+  radar:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet run --project tests/ATCX.Desktop.Smoke -c Release

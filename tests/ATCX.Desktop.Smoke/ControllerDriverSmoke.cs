@@ -23,14 +23,14 @@ internal sealed class ControllerDriverSmoke : ISimulationController
 
     public static void Check()
     {
-        var window = new FlightWindow(Array.Empty<SeatRow>());
+        var window = new FlightWindow(Array.Empty<SeatRow>()) { Traffic = new ATCX.Core.Traffic.TrafficPicture() };
         var adapter = new ControllerDriverSmoke();
         window.RegisterSimulationController(adapter);
         void Click(string id) => ((Button)window.FindName(id)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Click("StartButton");
         ((ComboBox)window.FindName("Locale")).SelectedIndex = 1;
         var log = ((TextBox)window.FindName("Transcript")).Text;
-        if (adapter.latest is not { AwaitingReview: ClearanceKind.Route, Current: null } ||
+        if (adapter.latest is not { Traffic: { Degraded: true, Seat: ControllerPosition.Clearance }, AwaitingReview: ClearanceKind.Route, Current: null } ||
             !log.Contains("重新申请", StringComparison.Ordinal) ||
             !log.Contains("request a new review", StringComparison.Ordinal))
             throw new Exception("Controller driver did not preserve a denied route request on the WPF clock.");

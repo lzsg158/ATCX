@@ -70,6 +70,7 @@
    <TextBlock x:Name="Summary" Text="等待开始  /  STANDBY" TextWrapping="Wrap" Foreground="#A5F3FC" FontWeight="SemiBold"/>
     <TextBlock x:Name="VerticalStatus" Text="垂直监控待机 / Vertical advisory standby" TextWrapping="Wrap"
       Margin="0,4,0,0" Foreground="#FCD48A"/>
+   <TextBlock x:Name="TrafficStatus" TextWrapping="Wrap" Foreground="#FCD48A"/>
    </StackPanel>
   </Border>
   <TextBox x:Name="Transcript" Grid.Row="3" Margin="0,8" IsReadOnly="True" TextWrapping="Wrap"
