@@ -24,12 +24,11 @@ public static class AsrResultNormalizer
         if (string.IsNullOrEmpty(text)) return null;
 
         var tag = NormalizeTag(update.LanguageTag);
-        var language = tag is null ? null : tag.StartsWith("zh-", StringComparison.OrdinalIgnoreCase)
-            ? SpeechLanguage.ChineseMandarin
-            : tag.StartsWith("en-", StringComparison.OrdinalIgnoreCase)
-                ? SpeechLanguage.InternationalEnglish : null;
+        SpeechLanguage? language = tag is null ? null :
+            tag.StartsWith("zh-", StringComparison.OrdinalIgnoreCase) ? SpeechLanguage.ChineseMandarin :
+            tag.StartsWith("en-", StringComparison.OrdinalIgnoreCase) ? SpeechLanguage.InternationalEnglish : null;
 
-        var confidence = update.Confidence is double value && double.IsFinite(value) && value is >= 0 and <= 1
+        double? confidence = update.Confidence is double value && double.IsFinite(value) && value is >= 0 and <= 1
             ? value : null;
 
         return new SpeechRecognitionResult(
