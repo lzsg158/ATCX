@@ -213,6 +213,36 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 - [ ] Production code signing, release approval and public release.
 
 
+## Independent final audit — 2026-12-15 (UTC+8)
+
+**Final product acceptance: NOT ACCEPTED.** Audit comment: [PR #30 final review #7710466858](https://github.com/lzsg158/ATCX/pull/30#issuecomment-7710466858). Fixed candidate: `integration/dot-joint-acceptance@cff862b3f595e6a8d5ae5bf34dcaa091ce2df7f7`.
+
+### Repository and CI state verified
+
+- `main` remains `6b53e416df8b9ed7e6619d12256af4f1998a7760`; PR #30 candidate is 224 commits ahead of main. No code from the joint candidate has been merged into main.
+- PR #1–#30: all 30 remain open Draft; 0 merged.
+- Current sections 1–9: 68 checklist items have code/CI evidence, 63 remain open (131 total). This is not a product-completion percentage.
+- PR #30 CI passed: Release 1215/1215, 0 warnings / 0 errors; voice scorer 6/6, installer policy 5/5, packaging 8/8; Windows WPF smoke and Windows Runner installer lifecycle passed.
+- PR #13 latest head is `1450d027`, but PR #30/report still pins Work Traffic `34aa1d49`; the latest Work commit is not in the joint candidate.
+- Main branch API currently reports branch protection disabled.
+
+### Blocking final findings
+
+- **P0 — No complete production ATC controller.** Desktop registers `InstructorSimulationController` only when `ATCX_SUPERVISED_TRAINING=1`; default flight window is advisory-only. The instructor adapter is a manual instructor surface, only allows HoldPosition/Climb/Maintain/Descend, and `VerifyReference` returns false. It does not implement a complete six-seat route/runway/taxi/takeoff/approach/landing controller.
+- **P1 — Traffic evidence provenance gap.** Public `MainWindow.UpdateTrafficEvidence` calls `TrafficPicture.ReplaceEvidence`; evidence is filtered for freshness but not authenticated against a registered provider capability or SimConnect generation. `TrafficAttribution.Resolve` trusts a nonempty provider string plus matching TrackId/Callsign. Existing tests cover external sample-link stripping, not fresh forged evidence. Require capability/generation binding and forged/replay/reused-object regression tests.
+- **P1 — Stale traffic dependency.** PR #30 includes Work `34aa1d49`, not latest PR #13 `1450d027`; integrate latest Work fix and rerun joint CI.
+- **P1 — No production aviation data.** Governance report says 348 seeded coverage checks are all Missing, including ZBAD/ZSJN. The Desktop host exposes catalog registration but no production review source/catalog is registered. No licensed real airport geometry/procedure/sector packages are active.
+- **P1 — Voice not proven for automatic readback.** Doubao ASR path has no usable confidence; UI treats it as unverified text and requires manual confirmation. Real Doubao account and Windows audio device testing are absent; human voice corpus is 0/360.
+- **P1 — No real simulator or true online multiplayer acceptance.** CCA1234 14/14 is synthetic, not an MSFS 2020/2024 flight. Shared-folder traffic is a cooperative file-exchange prototype, not an authenticated public multiplayer service.
+- **P2 — Release incomplete.** Package is unsigned; Windows Runner lifecycle is not clean Windows 10/11 client acceptance; main branch protection is disabled.
+
+### Final decision
+
+- Offline engineering/CI candidate: **conditionally passed**.
+- Full ATCX product acceptance: **failed / not accepted**.
+- PR #30: changes required; keep Draft. No PR merged and main unchanged.
+- Reopen final acceptance only after the P0/P1 fixes, synchronized joint candidate and new CI, followed by real Windows/Doubao/MSFS 2020/2024/airport-data/multiplayer evidence.
+
 ## Current execution focus
 
 1. **Ownership:** Dot owns items 4, 6, 7, 8 and 9; Work owns item 5. The total-development window performs independent review, trust-boundary checks, integration oversight and final approval.
