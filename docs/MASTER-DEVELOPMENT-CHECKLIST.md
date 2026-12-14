@@ -172,44 +172,42 @@
 All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacked on PR #26. Keep dependencies explicit; do not duplicate commits or merge stacked PRs independently without reviewing their base.
 
 
-## 8. ATCX Aviation Data Center — existing CSV base + self-authored missing layers (Dot owner; Draft PR #27)
+## 8. ATCX Aviation Data Center — runtime MSFS airport/scenery data ingestion (Dot owner; Draft PR #27)
 
-**Corrected product decision (2026-12-15):** Stop pursuing new external real-data procurement, but preserve and reuse the aviation CSV materials already imported during the initial project. The correct route is **existing CSV base + ATCX-authored missing layers**, not rebuilding the entire database from zero.
+**Corrected technical decision (2026-12-15):** ATCX must read airport facilities from the simulator at runtime. Do not manually recreate taxiways, parking stands, hold-short points or runway geometry that already exist in the active MSFS airport scenery. The same runtime query path must serve default airports and third-party scenery, subject to verified API coverage.
 
-### Existing CSV materials and code — preserve and reuse
-- [x] `OurAirportsCsvImporter` reads the four original user-provided files: `airports.csv`, `runways.csv`, `airport-frequencies.csv`, `navaids.csv`.
-- [x] `NationalAirportDataset` unifies airport, runway, airport-frequency and navaid records; supports region filtering and airport-level lookup.
-- [x] Historical uploaded OurAirports snapshot recorded in `docs/NATIONAL-COVERAGE-PLAN.md`: CN 790, HK 153, MO 5, TW 125; total 1,073 airport/facility records; 397 runway records, 293 airport-frequency records, 336 navaid records.
-- [x] `NationalAirspaceBuilder` creates the existing four-region synthetic ACC grid with Low/High/Upper altitude layers from imported airport coordinates.
-- [x] `NationalRouteNetworkBuilder` and `NationalRoutePathBuilder` provide existing synthetic airport-to-airport network and multi-point route-path foundations.
-- [ ] Confirm and preserve the original CSV files/snapshot in the project data assets; package them with the application and add automatic versioned startup loading. The importer exists, but the coverage document says the snapshot is not yet packaged and startup does not yet load it by default.
-- [ ] Connect imported airport/runway/frequency/navaid records to airport detail UI, navigation, Ground, ACC/Approach and radar runtime logic.
+### Existing CSV base — preserve
+- [x] `OurAirportsCsvImporter` reads `airports.csv`, `runways.csv`, `airport-frequencies.csv`, `navaids.csv`.
+- [x] `NationalAirportDataset` unifies airport, runway, frequency and navaid metadata.
+- [x] Historical uploaded snapshot recorded: CN 790, HK 153, MO 5, TW 5? **Use the exact original report values:** CN 790, HK 153, MO 5, TW 125; total 1,073 airport/facility records, 397 runways, 293 frequencies, 336 navaids.
+- [x] Existing national synthetic ACC grid and route-network/path builders remain reusable foundations.
+- [ ] Package the existing CSV snapshot and automatically load/version it at startup. CSV is auxiliary airport metadata, not authoritative active-scenery ground geometry.
 
-**Data provenance:** Existing CSV records must retain an `OURAIRPORTS_IMPORTED` source marker plus snapshot/version information. They are useful base data but are not a complete official AIP and must not be represented as officially verified. New records authored by ATCX must carry `ATCX_AUTHORED` and `SIMULATION_ONLY`.
+### Runtime airport facility acquisition — required primary source
+- [ ] Implement a SimConnect Facility Data reader using `SimConnect_AddToFacilityDefinition`, `SimConnect_RequestFacilityData`, facility-data callbacks and completion handling.
+- [ ] Identify the user's current airport from live aircraft position and airport ICAO; query the airport facility record and all required child structures.
+- [ ] Read and correlate `TAXI_NAME`, `TAXI_PATH`, `TAXI_POINT`, `TAXI_PARKING`, `RUNWAY`, `FREQUENCY`, `ARRIVAL`, `DEPARTURE`, and `APPROACH`.
+- [ ] Preserve indexes, node/path relationships, taxiway names, parking identifiers/types/headings, hold-short point types and runway associations; build a routable ground graph without inventing edges.
+- [ ] Use the same runtime acquisition path for default and third-party airports. Verify experimentally whether the Facility API reflects the currently active third-party scenery package and its overrides; do not claim universal compatibility until verified.
+- [ ] Handle paging/batching, request failures, timeouts, cancellation, incomplete results, duplicate records, stale airport/session changes and cache invalidation.
+- [ ] Record simulator version, airport ICAO, query time, returned data completeness and scenery/package identity where the API exposes it.
+- [ ] If a third-party scenery's geometry is not exposed or is incomplete/conflicting, mark that airport unsupported/degraded and do not issue unsafe taxi routes or runway-crossing instructions. Do not silently substitute mismatched CSV geometry.
+- [ ] Only investigate alternative official SDK-supported access when SimConnect demonstrably lacks a needed field. Do not reverse-engineer proprietary BGL formats or manually fabricate ground geometry.
 
-### Only author the missing layers — do not duplicate existing CSV data
-- [ ] Inspect coverage and field completeness for ZBAD, ZSJN and the national airport catalog; reuse existing airport, runway, frequency and navaid records wherever present. Add or correct only missing/invalid fields with provenance and change history.
-- [ ] Airport ground geometry not present in the CSV base: taxiway centerlines/nodes/edges, aprons, stands/gates, pushback paths, hold-short points, runway crossings and restricted areas.
-- [ ] Expand the existing synthetic route graph with intermediate waypoints and usable simulated route corridors; do not recreate the existing airport directory/network foundations.
-- [ ] Author simulator-only SID, STAR, approach and missed-approach procedures with explicit constraints and procedure identifiers.
-- [ ] Refine the existing synthetic ACC grid into six-seat responsibility areas, handoff points and simulation frequencies.
-- [ ] Unified schema, coordinate/unit conventions, editor/import/export tools, topology and procedure validators, diff/upgrade/rollback support.
-- [ ] Missing, stale, conflicting or incomplete data must show an explicit degraded state and fail closed; do not fabricate authoritative clearances.
+### Ground / ATC integration
+- [ ] Feed the validated active-scenery ground graph into Airport Ground Guidance Pro, taxi route calculation, turn-by-turn guidance, stand selection and hold-short/runway-crossing safety.
+- [ ] Connect runtime runway/approach/frequency data to Tower, Approach and navigation consumers where appropriate.
+- [ ] Keep OurAirports CSV as auxiliary airport identity/coordinate/runway/frequency/navaid metadata only; clearly preserve its imported provenance and snapshot version.
 
-### First end-to-end target
-- [ ] Build CCA1234 A320 ZBAD → ZSJN by reusing existing CSV records for both airports and available runways/frequencies/navaids; document exact gaps before authoring additions.
-- [ ] Add only the missing ground layouts, route/procedure layers and six-seat handoff definitions needed for the route.
-- [ ] Validate compatibility against the selected MSFS 2020 and MSFS 2024 scenery. This proves simulator-scene compatibility only, not real-world aviation accuracy.
-- [ ] After the first route is accepted, expand authoring templates and data tools to mainland China, Hong Kong, Macau and Taiwan coverage.
-
-### Acceptance
-- [ ] Existing CSV import/package/startup-load tests, source/version preservation, field-quality checks, duplicate detection and airport/runway/frequency/navaid relationship checks.
-- [ ] Ground topology, route connectivity, procedure constraints, sector coverage, six-seat handoff and version upgrade/rollback tests.
-- [ ] Complete CCA1234 ZBAD→ZSJN synthetic flight-data validation with no silent stalls.
-- [ ] Deliver the reused base dataset package, missing-layer authored data, authoring/validation tools, documentation and fixed-SHA Release/Windows CI evidence.
+### First end-to-end target and acceptance
+- [ ] CCA1234 A320 ZBAD→ZSJN: query both airports from the active simulator scenery at runtime; use the returned ground layout at departure and destination.
+- [ ] Validate at least one default and one third-party airport in each simulator version: MSFS 2020 and MSFS 2024.
+- [ ] Export facility-query samples and compare runway, taxi path, taxi point/hold-short and parking data against the actual in-game scenery; report unsupported/missing fields explicitly.
+- [ ] Test query success/failure, partial result, timeout, scenery change, airport switch, cache expiry and 2020/2024 compatibility.
+- [ ] Deliver reader, data model, cache, Ground integration, exported samples, tests, fixed-SHA Release/Windows CI and actual simulator test report.
 - [ ] Keep PR #27 Draft until independently reviewed; no merge without total-development approval.
 
-**Scope boundary:** Existing imported CSV and new ATCX-authored additions are for the MSFS simulator product and software testing. Do not represent them as official complete aeronautical information or use them for real-world navigation, flight operations or air traffic control.
+**Scope boundary:** Data read from MSFS is simulator scenery data. The add-on must not represent it as certified real-world aeronautical information or use it for real-world operations.
 
 ## 9. Integration and acceptance gates (Dot owner for delivery; total-development window for independent review)
 
