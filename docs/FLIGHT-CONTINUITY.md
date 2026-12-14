@@ -40,3 +40,13 @@
 - [Navigraph：Fetching OFP Data](https://developers.navigraph.com/docs/simbrief/fetching-ofp-data) 说明 SimBrief fetcher 可返回 XML 或 JSON，并建议使用 JSON v2。当前 ATCX 不调用该 fetcher；只由用户手动选择本地文件。
 
 自动化验证：CI run 49196951450（165/165，0 warning、0 error）覆盖首次 JSON/XML 解析实现；增加输入大小上限后，需以最终提交对应 CI 复核。Windows 文件选择、真实 SimBrief 文件样本及 MSFS 实机仍待验证。
+
+## 阶段 11 · 机模适配器注册与故障切换（2026-12-14）
+
+新增 `IAircraftTelemetryAdapter` 和 `AircraftAdapterCoordinator`。多个机模/FMS 适配器可并发提供标准化 FlightSample，按优先级和数据新鲜度选择活动源。样本过期、流结束或适配器抛出异常时，协调器自动选用下一个健康来源；全部不可用时清除备用来源，使 FlightInputs/FlightContinuityEngine 退回其他遥测或机组报告。健康状态暴露适配器 ID、显示名、优先级、运行状态、最后样本时间和最近错误。
+
+桌面 FlightWindow 增加航班开始前的 `RegisterAircraftAdapter`，航班开始时启动协调器，结束/关闭时取消并等待后台读取器退出。适配器是只读数据接口，必须将各机型数据统一为英尺、英尺/分钟、节和带时区时间戳；本阶段不写入 FMS，不向模拟器发送控制事件，不产生运行许可。
+
+测试覆盖优先级选择、主适配器故障切换、样本过期、无效帧、重复 ID、重复启动和 Dispose 清理。最终 CI run 49213023596：172/172 通过，0 warnings、0 errors。
+
+边界：接口虽已可供宿主注册，但目前没有具体 PMDG/Fenix/FBW 等供应商实现，也没有自动机模探测或 MSFS 实机字段映射验收。SimConnect 官方建议 out-of-process，并指出 API 非线程安全；ATCX 保持原生调用单 worker 串行。多人模式用户机体读取使用 `SIMCONNECT_OBJECT_ID_USER`，不能依赖动态对象 ID。
