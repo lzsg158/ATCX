@@ -264,3 +264,94 @@
 
 - 最终默认分支复核 CI run 49110887135：112/112 tests passed，0 warnings、0 errors。
 - 最终 Windows installer run 49110887177：成功，生成 ATCX-Windows-Installer artifact（约 50.8 MB），包含本阶段当前源码构建。该 artifact 保留期按 GitHub Actions 设置执行。
+
+## ATCX 接管 · 2026-12-14
+双分支基线、风险、分阶段开发计划与实机验收要求见 [审查报告](docs/FLIGHT-CONTINUITY.md)。基线两次历史 CI 各 112 项通过，未实飞。后续在 feature/flight-continuity 独立开发。
+
+### 阶段 1 · 连续性核心
+[阶段 0 复测](https://github.com/lzsg158/ATCX/actions/runs/49171344883) 112/112。新增 FlightInputs、NavigationEvidence、FlightContinuityEngine 和 FlightContinuityTests。CI 验证项目包括数据过期、单源失败、冲突、周期组合、重复帧、乱序、复飞和短航段。5 秒有效期、3 帧确认、60 秒联系间隔均为训练策略。计划标签相同也不表示程序有效。通用机型适配输入尚未接入专用 FMS。测试结果在下次提交回填。
+
+### 阶段 2 · 只读主机与数据隔离
+[阶段 1 结果](https://github.com/lzsg158/ATCX/actions/runs/49171532814) 3eec435 构建成功，124/124。阶段 2 隔离可选 COM、交通请求并显式使用 FLOAT64，加入地面标志和地速，修正断开徽标与故障后释放，后台导入排除坏坐标，雷达常显训练标签。TelemetryIsolationTests 在跨平台测试项目中编译同一解码器，覆盖合成数据映射、缺失/过期 COM、坏帧和 CSV。未加载原生 DLL，连接、异步异常、刷新率、重连与 UI 仍需 Windows 验证。
+
+### 阶段 3 · 双语交互和语音输出
+[阶段 2 结果](https://github.com/lzsg158/ATCX/actions/runs/49171685171) e147b1d，128/128。FlightDialogue 区分固定词汇报告与请求，增加最后进近、复飞、选择性训练目标和英文安全原因。FlightVoice 沿用原有六席位音色配置，支持超时、取消、故障文字降级。FlightDialogueTests 使用内存替身，不连接豆包、不播放真实声音。下一步接入 WPF 与麦克风。
+
+### 阶段 4 · 桌面联接
+[阶段 3 结果](https://github.com/lzsg158/ATCX/actions/runs/49171867268) 10f744c，136/136。新增双语训练窗口，连接只读遥测、独立秒钟、可选本地 JSON、手填机载周期、文字及 Windows 固定词汇收音、可选豆包席位播报。XAML XML 和事件处理器名称已静态核对。跨平台 CI 编译桌面项目，不能验收窗口运行、识别质量或付费 API。实时指单次语句交互，非连续自由语音。
+
+### 阶段 5 · 全程合成回放
+[阶段 4 结果](https://github.com/lzsg158/ATCX/actions/runs/49172066013) 007d0ba，136/136，编译 0 警告、0 错误。Cca1234AcceptanceTests 回放 7 组计划与机载周期组合、2 组全程人工报告。合成帧与相对时间只验证状态转换，不代表真实航迹和飞机性能。加入提前训练高度提示、目标高度稳定 15 秒转巡航、数据源切换清空连续帧判据，复飞与中断起飞要求明确报告。窗口、原生 DLL、实际收音和外部 TTS 均未实测。
+
+### 阶段 5 补测 · 等待点移交与机场检索
+[首次整合结果](https://github.com/lzsg158/ATCX/actions/runs/49172293830) dbb93c1，145/145，含九个全程回放。补齐推出完成与等待点报告、塔台接收及中断起飞退回地面，补测切换数据源不得拼接成连续爬升。新增济南遥墙目录检索，来源见国内机场目录文档。保留原有六席位和许可门控。
+
+### 本轮结论 · 2026-12-14
+代码提交 0e5a8f6 的 [Release 构建和 xUnit](https://github.com/lzsg158/ATCX/actions/runs/49172442639) 通过 148/148，编译 0 警告、0 错误。阶段明细、复现、双语通话表和未验项目见 [CCA1234 验收记录](docs/CCA1234-ACCEPTANCE.md)。[草稿 PR #2](https://github.com/lzsg158/ATCX/pull/2) 保留，包含 #1 的基线。下一步为 Windows 运行验收、原生通信和第三方机模适配，尚无实飞结论。
+
+### 阶段 6 · 状态机时间顺序保护（2026-12-14）
+- 检查 FlightContinuityEngine 的阶段报告与遥测 Tick，发现旧时间戳事件可能在较新的阶段记录之后再次进入状态处理。
+- 新增单调时间保护：迟到的人工阶段报告被忽略并返回双语说明；时间倒退的 Tick 不触发阶段推进；地面报告和直接联系不会把最后联系时间回拨。
+- 新增 OutOfOrderReportsAndTicksCannotMoveFlightStateOrClockBackwards 回归测试。
+- CI run 49181337677（提交 b1ec17d）：Release 构建成功，0 warnings、0 errors；150/150 tests passed。
+- 本阶段是 Core 状态机与跨平台自动化测试结果，不代表 SimConnect 原生连接/断线重连已在 Windows 实机验证。PR #2 继续保持 Draft，不合并。
+
+### 阶段 7 · AIRAC 标签边界校验（2026-12-14）
+- 复核导航周期标签校验规则，发现旧实现允许序号 14；AIRAC 年度序号应为 01–13。
+- 将格式校验收紧为 YY01–YY13；无效的 YY14 不再被当作有效周期标签，而是进入 Partial 降级，不阻断训练通话。
+- 新增 2613 有效、2614 无效的边界用例；既有 2001 旧周期、2610 较新周期、周期冲突、缺失周期和缺失航路点测试继续保留。
+- CI run 49181598011（提交 0186b29）：Release 构建成功，0 warnings、0 errors；152/152 tests passed。
+- 周期标签相同仍不证明航路点、SID/STAR、跑道或程序内容有效。SimBrief 在线计划与第三方 FMC/AIRAC 自动读取尚未接入；失配/缺失只触发提示与人工报告降级。
+
+### 阶段 8 · SimConnect 原生故障注入与自动恢复（2026-12-14）
+- 将原生 P/Invoke 包装在 ISimConnectNativeApi 适配器后，生产环境仍调用原生 SimConnect.dll；测试通过注入假 API，不加载原生 DLL。
+- 新增连接打开失败、必需遥测注册失败、可选 COM/AI 注册失败、连接后 Dispatch 失败四类生命周期测试。
+- 验证必需遥测启动失败会向 StartAsync 传播异常并关闭已打开句柄；COM/AI 可选请求失败不阻止必需遥测启动；Dispatch 失败后状态回到 Disconnected 并释放句柄。
+- 暴露 Completion 任务，桌面端在连接循环退出后销毁旧客户端，5 秒后创建新客户端重连；模拟器 QUIT、启动失败和 Dispatch 异常均进入重试路径。关闭主窗口时取消监督循环并等待清理。
+- 将原生状态事件的 UI 更新改为异步 Dispatcher 投递，避免关闭窗口时 UI 线程等待 worker、worker 又同步等待 UI 的死锁。
+- CI run 49182456505（提交 20e8774）：Release 构建成功，0 warnings、0 errors；156/156 tests passed。
+- 这些自动化测试证明托管生命周期与错误路径可控；不证明真实 SimConnect.dll 版本、MSFS 2024 进程退出行为、断线后实际重连成功或机模兼容。以上仍需 Windows 实机验证。
+
+### 阶段 9 · SimConnect 生命周期收尾与并发释放（2026-12-14）
+- 将 StartAsync 与 DisposeAsync 生命周期操作置于同一锁保护；DisposeAsync 共享单一释放任务，重复及并发调用不会重复关闭句柄或重复 Dispose CancellationTokenSource。
+- 禁止释放后再次启动客户端；允许未启动客户端安全释放。
+- RunAsync 在调用 SimConnect_Open 前检查取消令牌，避免已取消的启动请求仍打开原生句柄。
+- 新增预取消启动、外部取消运行中 Dispatch、释放前启动保护，以及并发 Dispose 测试。
+- CI run 49192978342（提交 7640a17）：159/159 tests passed，0 warnings、0 errors。
+- CI run 49193101717（提交 89c5807）：159/159 tests passed，0 warnings、0 errors。
+- 仍未进行 Windows/MSFS 实机故障注入；原生 API 是否会在异常关机时阻塞、驱动实际重连、真实 SDK ABI/数据布局，必须在实机验证。
+
+### 阶段 10 · SimBrief 航班计划兼容导入（2026-12-14）
+- 新增 `FlightPlanCompatibility` 离线解析层，支持 SimBrief JSON v2 常见结构、旧版/大小写差异 JSON 结构，以及 SimBrief OFP XML。
+- 解析起飞机场、目的机场、AIRAC 标签、呼号、机型和 navlog 航路点标识；支持 JSON navlog 数组、`navlog.fix` 包装结构及 XML `navlog/fix`。
+- WPF 导入窗口由仅 JSON 扩展为 JSON/XML；显示检测格式、起讫点、航路点数量；缺少 navlog 或计划字段不全时仍可继续通用遥测/机组报告训练。
+- 输入文件限制 8 MB；畸形 JSON/XML、非对象 JSON 根节点、危险 DTD/XML 和超限输入均失败关闭，不抛出到 UI，不发起网络请求。
+- 计划数据仅作为机场/周期标签证据，不从导入的航路、跑道、SID/STAR 或频率自动生成运行许可；周期一致不证明导航数据库内容有效。
+- 新增 `FlightPlanCompatibilityTests`：覆盖 JSON v2、旧版结构、大小写差异、XML、navlog 变体、缺失航路点、畸形/危险文件和大小上限。
+- [SimBrief OFP 结构说明](https://simbrief.mrlm.net/docs/ofp/)记载 JSON v2 的 Params/AIRAC、Origin/Destination、NavLog；[Navigraph 官方 API 文档](https://developers.navigraph.com/docs/simbrief/fetching-ofp-data)说明 fetcher 支持 XML 与 JSON。ATCX 当前仅做本地文件导入，尚未实现在线 fetcher、账号授权或轮询。
+- CI run 49196951450（提交 f4c88ba）：165/165 tests passed，0 warnings、0 errors。此后增加 8 MB 输入限制及测试，最终提交 b13cda6 的 CI 需重新确认。
+- 未完成：不同机模的真实 FMS/AIRAC 自动读取、实际导航点坐标/程序匹配、SimBrief 在线授权获取、Windows WPF 文件导入实机验证、MSFS 2024 全程实飞回归。
+
+- 阶段 10 最终提交 `16ad607`：[CI run 49197684212](https://github.com/lzsg158/ATCX/actions/runs/49197684212) Build 成功，0 warnings、0 errors；167/167 tests passed。过程中先后修复了超大空白输入测试夹具及一次 using 指令换行转义，最终提交全绿。
+- 桌面 FlightWindow 增加 `PublishAircraftAdapter(FlightSample?)` 公共输入接缝，允许未来机型专用 FMS/遥测适配器独立送入样本；与 SimConnect 源并存，冲突时暂停自动阶段推进，单源失效后按剩余来源/机组报告降级。当前尚未提供任何第三方机模专用 adapter，也未接入具体 FMS SDK。
+- 当前计划格式兼容为本地文件导入，不包含 SimBrief 在线 API、账号认证、自动轮询、机载 AIRAC 自动读取或程序/航路有效性认证。
+
+### 阶段 11 · 机模适配器注册与故障切换（2026-12-14）
+- 新增 `IAircraftTelemetryAdapter` 统一只读接口：稳定 ID、显示名称、优先级和异步 FlightSample 流。适配器须把各机模/FMS SDK 的字段转换为 ATCX 统一单位（ft、ft/min、kt）及带时区时间戳，不得直接写模拟器变量或签发许可。
+- 新增 `AircraftAdapterCoordinator`：并发监视多个已注册机模适配器，优先选择优先级最高且样本新鲜的健康适配器；优先适配器崩溃、流结束或样本过期时自动切换到下一个可用适配器；全部失效时撤销备用遥测，让 FlightContinuityEngine 回退到 SimConnect 或机组报告。
+- 增加适配器健康状态（运行状态、最后样本时间、最近错误）和重复 ID 拒绝。
+- FlightWindow 增加 `RegisterAircraftAdapter` 注册入口，并在航班开始/结束时启动/停止协调器；原有 `PublishAircraftAdapter` 低层接入仍保留。
+- 新增 5 项自动化测试：优先级与异常故障切换、样本过期回退、坏帧过滤、重复 ID/重复启动保护、释放后撤销输入。
+- 第一次 CI 暴露同一时间戳下切换适配器时 FlightInputs 不覆盖旧样本的问题，已允许等时间戳的有效样本替换；最终 [CI run 49213023596](https://github.com/lzsg158/ATCX/actions/runs/49213023596)：172/172 tests passed，0 warnings、0 errors。
+- 适配器接口和协调器已接入桌面会话生命周期，但仓库目前没有 PMDG/Fenix/FBW 等具体供应商适配器实现；也未在 MSFS 2024 实机验证各 SDK 字段和单位映射。适配器注册由桌面宿主/后续插件集成代码调用，不会自动探测安装的机模。
+- MSFS 2024 官方 SimConnect 文档建议采用 out-of-process 客户端，并指出 SimConnect 客户端当前并非线程安全；ATCX 原生调用仍集中在单一 worker 线程。多人模式下用户飞机遥测应使用 `SIMCONNECT_OBJECT_ID_USER`，不能依赖动态对象 ID。见 [SDK 概述](https://docs.flightsimulator.com/msfs2024/flighting/programming-apis/simconnect/simconnect-sdk/) 和 [RequestDataOnSimObject](https://docs.flightsimulator.com/msfs2024/flighting/programming-apis/simconnect/api-reference/events-and-data/simconnect_requestdataonsimobject/)。
+
+### 阶段 12A · 多源遥测时间线连续性（2026-12-14）
+- 审查发现 FlightContinuityEngine 使用单一 lastSample 水位线约束所有遥测来源；若 SimConnect 最后一帧时间晚于备用机模的首帧，切换后备用源的有效样本可能被全部当作乱序帧拒绝，导致自动阶段推进停滞。
+- 修复：当有效遥测来源改变或当前无有效样本时，清空来源专属样本水位线及候选阶段证据；仍保留 entered 阶段进入时间约束，拒绝早于当前阶段的样本。
+- 新增跨源时间线回归测试：备用源首帧早于原来源最后一帧，但晚于当前阶段进入时间；确认不混合两路确认次数，且备用源能在自身时间线上独立满足三帧及持续时间门槛。
+- CI run 49213984863：https://github.com/lzsg158/ATCX/actions/runs/49213984863，173/173 tests passed，0 warnings、0 errors。
+- 限制：样本时间必须是可比较的 UTC/offset-aware 时间；若机模适配器提供本地墙上时间或错误时钟，必须在适配器层转换/校验，不能由 Core 猜测时区。
+
+### 六组独立开发与集成 · 2026-12-14
+以 a1a0ae0 为基线，完成 [分支审查](docs/parallel/AUDIT.md) 和 [A–F 组独立交付、接口与验收](docs/parallel/RESULTS.md)。集成代码 5fc341d 的 Linux Release 构建与 290 项 xUnit 测试通过，Windows 独立 WPF 离线事件测试通过。保留草稿 [#9](https://github.com/lzsg158/ATCX/pull/9)。尚未实飞。实际账号、付费语音、真实多人和第三方机模数据不得依据此结果标为可用。

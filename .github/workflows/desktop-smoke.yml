@@ -1,0 +1,21 @@
+name: Windows WPF smoke
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'tests/ATCX.Desktop.Smoke/**'
+      - '.github/workflows/desktop-smoke.yml'
+permissions:
+  contents: read
+jobs:
+  desktop-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Exercise WPF control events offline
+        run: dotnet run --project tests/ATCX.Desktop.Smoke -c Release

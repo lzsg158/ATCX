@@ -13,7 +13,7 @@
         <DockPanel Margin="0,0,0,12">
             <TextBlock DockPanel.Dock="Right" x:Name="ConnectionStatus" Text="等待 MSFS 遥测" Foreground="#FBBF24" VerticalAlignment="Center"/>
             <StackPanel>
-                <TextBlock Text="ACC RADAR" Foreground="#67E8F9" FontSize="11"/>
+                <TextBlock Text="ACC RADAR · 频率 / 航路 / 扇区均为训练数据" Foreground="#67E8F9" FontSize="11"/>
                 <TextBlock Text="区域管制 · 实时目标监视" FontSize="24" FontWeight="SemiBold"/>
             </StackPanel>
         </DockPanel>
@@ -24,7 +24,7 @@
                     <StackPanel>
                         <TextBlock Text="TRAFFIC" Foreground="#67E8F9" FontSize="10"/>
                         <TextBlock x:Name="TrafficCountText" Text="0 TARGETS" Foreground="#E5EDF7" FontSize="11" Margin="0,4,0,0"/>
-                        <TextBlock Text="AI SNAPSHOTS · MULTIPLAYER NOT CONNECTED" Foreground="#FBBF24" FontSize="9" Margin="0,3,0,0"/>
+                        <TextBlock x:Name="TrafficSources" Text="来源待核实 · 未直连多人网络" Foreground="#FBBF24" FontSize="9" Margin="0,3,0,0"/>
                     </StackPanel>
                 </Border>
                 <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Background="#E0112030" CornerRadius="6" Padding="10" Margin="12">
@@ -35,7 +35,7 @@
                         <TextBlock x:Name="HandoffStatusText" Text="移交：无待处理项目" Foreground="#E5EDF7" FontSize="10" TextWrapping="Wrap" Margin="0,3,0,0"/>
                         <TextBlock x:Name="ControlAdvisoryText" Text="管制建议：无" Foreground="#FBBF24" FontSize="10" TextWrapping="Wrap" Margin="0,3,0,0"/>
                         <DockPanel Margin="0,6,0,0">
-                            <TextBox x:Name="HandoffCallsignInput" Width="90" Height="24" Background="#17283A" Foreground="#E5EDF7" BorderBrush="#49627A" ToolTip="输入呼号"/>
+                            <TextBox x:Name="HandoffCallsignInput" Width="90" Height="24" Background="#17283A" Foreground="#E5EDF7" BorderBrush="#49627A" ToolTip="输入唯一呼号，重名时使用 #航迹ID"/>
                             <Button Content="接受移交" Click="AcceptHandoff" Margin="6,0,0,0" Padding="8,2"/>
                             <Button Content="完成移交" Click="CompleteHandoff" Margin="6,0,0,0" Padding="8,2"/>
                             <Button Content="拒绝" Click="RejectHandoff" Margin="6,0,0,0" Padding="8,2"/>

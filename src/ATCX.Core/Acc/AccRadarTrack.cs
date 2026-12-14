@@ -1,6 +1,6 @@
 namespace ATCX.Core.Acc;
 
-public enum AccTrafficSource { OwnAircraft, AiAircraft, MultiplayerAircraft, TrainingTarget }
+public enum AccTrafficSource { OwnAircraft, AiAircraft, MultiplayerAircraft, TrainingTarget, UnclassifiedAircraft }
 
 public sealed record AccRadarTrack(
     string TrackId, string Callsign, GeoPoint Position, double AltitudeFeet,
@@ -26,6 +26,18 @@ public static class SimConnectAccTrackAdapter
             indicatedAirspeedKnots, trackDegrees, AccTrafficSource.OwnAircraft, receivedAtUtc,
             VerticalSpeedFpm: verticalSpeedFpm);
     }
+    // A nearby SimConnect object is not sufficient evidence of AI or player origin.
+    public static AccRadarTrack FromNearbyAircraft(
+        uint objectId, string callsign, double latitudeDegrees, double longitudeDegrees,
+        double altitudeFeet, double groundSpeedKnots, double trackDegrees, DateTimeOffset receivedAtUtc,
+        double verticalSpeedFpm = 0)
+    {
+        var label = callsign == $"AI-{objectId}" ? $"OBJ-{objectId}" : callsign;
+        return FromAiAircraft($"SIM-{objectId}", label, latitudeDegrees, longitudeDegrees,
+            altitudeFeet, groundSpeedKnots, trackDegrees, receivedAtUtc, verticalSpeedFpm)
+            with { Source = AccTrafficSource.UnclassifiedAircraft };
+    }
+
     public static AccRadarTrack FromAiAircraft(
         string trackId, string callsign, double latitudeDegrees, double longitudeDegrees,
         double altitudeFeet, double groundSpeedKnots, double trackDegrees, DateTimeOffset receivedAtUtc,
