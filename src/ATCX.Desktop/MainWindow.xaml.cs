@@ -193,7 +193,8 @@ public partial class MainWindow : Window
 
     private async Task RunSimulatorSupervisorAsync(CancellationToken cancellationToken)
     {
-        var retryDelay = TimeSpan.FromSeconds(5);
+        var retrySeconds = 5;
+        void IncreaseRetryDelay() => retrySeconds = Math.Min(retrySeconds * 2, 60);
         while (!cancellationToken.IsCancellationRequested)
         {
             SimConnectNativeClient? client = null;
@@ -245,10 +246,17 @@ public partial class MainWindow : Window
 
                 Status.Text = "正在启动 SimConnect 连接……请先启动 MSFS 2024 并载入飞机。";
                 await client.StartAsync(cancellationToken);
+                var connectedAt = DateTimeOffset.UtcNow;
                 Status.Text = "SimConnect 已连接；监视连接状态中。";
                 await client.Completion;
                 if (!cancellationToken.IsCancellationRequested)
-                    Status.Text = "SimConnect 已断开，5 秒后自动重连。";
+                {
+                    if ((DateTimeOffset.UtcNow - connectedAt).TotalSeconds >= 30)
+                        retrySeconds = 5;
+                    else
+                        IncreaseRetryDelay();
+                    Status.Text = $"SimConnect 已断开，{retrySeconds} 秒后自动重连。";
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -257,7 +265,10 @@ public partial class MainWindow : Window
             catch (Exception ex)
             {
                 if (!cancellationToken.IsCancellationRequested)
-                    Status.Text = "SimConnect 连接中断：" + ex.Message + "；5 秒后自动重连。";
+                {
+                    IncreaseRetryDelay();
+                    Status.Text = $"SimConnect 连接中断：{ex.Message}；{retrySeconds} 秒后自动重连。";
+                }
             }
             finally
             {
@@ -274,7 +285,7 @@ public partial class MainWindow : Window
             }
 
             if (!cancellationToken.IsCancellationRequested)
-                await Task.Delay(retryDelay, cancellationToken);
+                await Task.Delay(TimeSpan.FromSeconds(retrySeconds), cancellationToken);
         }
     }
 
