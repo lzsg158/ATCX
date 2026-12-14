@@ -53,16 +53,24 @@ public sealed partial class FlightAutomation
                 warning = !Clearances.EndRunway(ClearanceKind.Takeoff, sample, now, airborne: true) ||
                     Clearances.Current?.Status != ClearanceStatus.Completed;
                 break;
-            case null when before is FlightPhase.Approach or FlightPhase.Final && sample.OnGround:
-                // Protect the assigned runway from the first ground frame, including
-                // the debounce window. Vacancy still requires confirmed Landing and
-                // a later, explicitly identified exit on that strip.
+            case FlightMilestoneKind.Touchdown when sample.OnGround &&
+                before is FlightPhase.Approach or FlightPhase.Final or FlightPhase.Landing:
+                // Observe has checked flight, source binding, sample and sequence.
+                // Only this independent position can match a landing reservation.
+                warning = !Clearances.BeginRunway(Runway, ClearanceKind.Land, live,
+                    milestone.Airport, milestone.Runway, now);
+                if (!warning)
+                    call = Session.Contact(now, language, "已核实接地跑道。", "Touchdown runway verified.");
+                break;
+            case var _ when before is FlightPhase.Approach or FlightPhase.Final && sample.OnGround:
+                // OnGround alone proves no location. Protect the assigned strip
+                // immediately, but never supply the assignment as physical evidence.
                 if (Clearances.Moving == null && Clearances.Current is
                     { Status: ClearanceStatus.Active or ClearanceStatus.AwaitingReadback,
-                      Instruction: { Kind: ClearanceKind.Land, Runway: { } runway } } &&
+                      Instruction.Kind: ClearanceKind.Land } &&
                     (phase == FlightPhase.Landing || !Session.PredatesPhase(sample)))
                     warning = !Clearances.BeginRunway(Runway, ClearanceKind.Land, live,
-                        Session.Flight.Destination, runway, now);
+                        null, null, now);
                 if (phase == FlightPhase.Landing && Clearances.Current?.Status != ClearanceStatus.Executing)
                     warning = true;
                 break;

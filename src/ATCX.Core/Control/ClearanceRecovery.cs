@@ -69,9 +69,13 @@ public sealed partial class ClearanceSession
         lastPrompt = now;
         var cn = language == Language.ChineseMandarin;
         pronunciation ??= new CallsignEngine().Pronounce(Flight.Callsign);
+        var caution = !unverifiedLandingNotice ? string.Empty : cn
+            ? " 接地跑道未核实，拟用跑道仍锁定，请核对位置。"
+            : " Touchdown runway unverified. Assigned strip held. Verify position.";
+        unverifiedLandingNotice = false;
         string Say(string zh, string en) => cn
-            ? $"训练，{pronunciation.Chinese}，{zh}"
-            : $"Training, {pronunciation.English}, {en}";
+            ? $"训练，{pronunciation.Chinese}，{zh}{caution}"
+            : $"Training, {pronunciation.English}, {en}{caution}";
 
         if (!Connected)
             return Say("通信中断，转文字核对，原指令不再有效。请报告位置和意向。",

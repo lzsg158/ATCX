@@ -24,6 +24,7 @@ public partial class FlightWindow : Window
     // A single gate per host. Without a trusted provider, no runway evidence is published.
     private static readonly RunwaySafetyGate runwayGate = new();
     private ISimulationController? controller;
+    private ISimulationRunwayProvider? runwayProvider;
     private SimulationControllerDriver? driver;
     private FlightSample? latest;
     private FlightSample? latestAircraftAdapter;
@@ -48,6 +49,15 @@ public partial class FlightWindow : Window
         ArgumentNullException.ThrowIfNull(source);
         if (session is not null) throw new InvalidOperationException("Register the controller before starting a flight.");
         controller = source;
+    }
+
+    /// <summary>Optional independent simulator identity and exit source.
+    /// A new window must register the same trusted source before starting.</summary>
+    public void RegisterRunwayRecovery(ISimulationRunwayProvider provider)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        if (session is not null) throw new InvalidOperationException("Register the runway provider before starting a flight.");
+        runwayProvider = provider;
     }
 
     public void Publish(FlightSample? sample)
@@ -104,6 +114,7 @@ public partial class FlightWindow : Window
         checkpoint = null;
         ResumeButton.IsEnabled = false;
         driver = new SimulationControllerDriver(session, controller, runwayGate, resumedAt: sender == ResumeButton ? now : null);
+        var bindingFailed = runwayProvider is not null && !driver.BindRunwayRecovery(runwayProvider, now);
         if (aircraftAdapters.Count > 0)
         {
             try
@@ -120,6 +131,9 @@ public partial class FlightWindow : Window
         IdentityPanel.IsEnabled = Targets.IsEnabled = StartButton.IsEnabled = false;
         Feedback.Text = Pilot.Text = "";
         Transcript.Text = $"TRAINING  ·  {flight.Callsign}  /  {flight.Aircraft}  ·  {flight.Origin} → {flight.Destination}\n";
+        if (bindingFailed) Write("ATCX", Selected == AtcLanguage.ChineseMandarin
+            ? "未核验模拟场景和飞机身份，无法恢复遗留跑道占用。"
+            : "Scenario and aircraft identity unverified. Prior runway occupancy cannot be recovered.");
         if (sender == ResumeButton) Write("ATCX", "已按确认恢复训练阶段，重新核对导航及遥测。");
         clock.Start();
         Pulse();
@@ -135,7 +149,8 @@ public partial class FlightWindow : Window
         listening?.Cancel();
         var now = DateTimeOffset.UtcNow;
         // Ending a session withdraws authority; unconfirmed runway motion remains protected.
-        driver?.Automation.SetConnected(false, now);
+        driver?.Close(now);
+        var pending = driver?.Automation.Clearances.RunwayRecoveryPending == true;
         if (session is { Phase: not FlightPhase.Parked })
         {
             try { checkpoint = session.Capture(now); }
@@ -156,7 +171,9 @@ public partial class FlightWindow : Window
         }
         IdentityPanel.IsEnabled = Targets.IsEnabled = StartButton.IsEnabled = true;
         ResumeButton.IsEnabled = checkpoint is not null;
-        Summary.Text = "会话已结束  /  SESSION ENDED";
+        Summary.Text = pending
+            ? "会话已结束，未核验的遗留跑道仍锁定  /  SESSION ENDED: UNVERIFIED RUNWAY HOLD REMAINS"
+            : "会话已结束  /  SESSION ENDED";
     }
 
     private void SwitchLanguage(object sender, SelectionChangedEventArgs e)

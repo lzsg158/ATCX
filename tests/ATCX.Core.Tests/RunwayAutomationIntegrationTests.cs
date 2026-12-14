@@ -153,13 +153,15 @@ public sealed class RunwayAutomationIntegrationTests
                         airborne: i >= finish - 2);
                     break;
                 case ClearanceKind.Land:
-                    Frame(first, i, 135 - 4 * i, i == finish ? FlightMilestoneKind.RunwayVacated : null, airport);
+                    Frame(first, i, 135 - 4 * i, i == 1 ? FlightMilestoneKind.Touchdown :
+                        i == finish ? FlightMilestoneKind.RunwayVacated : null, airport);
+                    if (i == 1) first.Tick(now, En);
                     break;
             }
             if (i == finish) break;
             Assert.False(CanReserve(now));
             Assert.True(first.Clearances.BlocksHandoff);
-            if (landing && i < 3) continue; // debounce touchdown
+            if (landing && i < 3) Assert.Equal(FlightPhase.Final, first.Session.Phase);
             Assert.Equal(ClearanceStatus.Executing, first.Clearances.Current!.Status);
             Assert.Equal(RunwayStatus.Occupied, gate.Inspect(airport, "17L", now));
             Assert.False(first.Clearances.TryComplete(1, context, now));
@@ -301,6 +303,135 @@ public sealed class RunwayAutomationIntegrationTests
     }
 
     [Fact]
+    public void GroundFramesDoNotProveTheAssignedRunwayOrExecuteLanding()
+    {
+        var gate = new RunwaySafetyGate();
+        var sim = Resume(gate, FlightPhase.Final, false);
+        var other = Resume(gate, FlightPhase.Final, false, "CCA5678");
+        var destination = Origin with { AirportIcao = "ZSJN" };
+        Authorize(sim, ClearanceKind.Land, destination);
+
+        var warning = Frame(sim, 1, 130);
+        Assert.Equal(ClearanceStatus.Interrupted, sim.Clearances.Current!.Status);
+        Assert.Contains("unverified", warning!.Message);
+        Assert.False(warning.IsOperationalClearance);
+        Assert.Equal(FlightPhase.Final, sim.Session.Phase);
+        Assert.Equal(RunwayStatus.Occupied, gate.Inspect("ZSJN", "17L", Start.AddSeconds(1)));
+
+        Frame(sim, 2, 125);
+        Frame(sim, 3, 120);
+        Assert.Equal(FlightPhase.Landing, sim.Session.Phase);
+        var now = Start.AddSeconds(3);
+        Assert.True(gate.Publish(new(destination, now, now, false), now));
+        Assert.False(other.Clearances.TryIssueRunway(1, ClearanceKind.Land, "17L", gate, now));
+        Assert.False(sim.Clearances.TryComplete(1, destination, now));
+        Assert.Equal(ClearanceStatus.Interrupted, sim.Clearances.Current.Status);
+
+        Frame(sim, 4, 10, FlightMilestoneKind.RunwayVacated, "ZSJN");
+        Assert.Equal(ClearanceStatus.Interrupted, sim.Clearances.Current.Status);
+        Assert.Equal(RunwayStatus.Unknown, gate.Inspect("ZSJN", "17L", Start.AddSeconds(4)));
+    }
+
+    [Theory]
+    [InlineData("ZSJN", null, "17L")] // missing strip: protect the assignment only
+    [InlineData("ZSJN", "17R", "17R")]
+    [InlineData("ZSJN", "35R", "35R")] // same physical strip, wrong direction
+    [InlineData("ZBAD", "17L", "17L")] // correct label at the wrong airport
+    public void OnlyAnExactTouchdownCanUseTheLandingReadback(string airport, string? actual, string protectedRunway)
+    {
+        var gate = new RunwaySafetyGate();
+        var sim = Resume(gate, FlightPhase.Final, false);
+        Authorize(sim, ClearanceKind.Land, Origin with { AirportIcao = "ZSJN" });
+
+        var warning = Frame(sim, 1, 130, FlightMilestoneKind.Touchdown, airport, actual);
+        Assert.Contains("unverified", warning!.Message);
+        Assert.False(warning.IsOperationalClearance);
+        Assert.Equal(ClearanceStatus.Interrupted, sim.Clearances.Current!.Status);
+        Assert.Equal(RunwayStatus.Occupied, gate.Inspect(airport, protectedRunway, Start.AddSeconds(1)));
+        sim.Tick(Start.AddSeconds(1), En);
+        Frame(sim, 2, 120);
+        Frame(sim, 3, 110);
+        Assert.Equal(FlightPhase.Landing, sim.Session.Phase);
+
+        Frame(sim, 4, 10, FlightMilestoneKind.RunwayVacated, airport, protectedRunway);
+        Assert.Equal(ClearanceStatus.Interrupted, sim.Clearances.Current.Status);
+        Assert.Equal(RunwayStatus.Unknown, gate.Inspect(airport, protectedRunway, Start.AddSeconds(4)));
+    }
+
+    [Fact]
+    public void TouchdownMustMatchTheLiveFlightAndMailboxAndCannotBeReplayed()
+    {
+        var sim = Resume(new RunwaySafetyGate(), FlightPhase.Final, false);
+        Authorize(sim, ClearanceKind.Land, Origin with { AirportIcao = "ZSJN" });
+        var inputs = sim.Session.Inputs;
+        var now = Start.AddSeconds(1);
+        var sample = new FlightSample(now, true, 50, 0, 130);
+        inputs.Publish(FlightSource.Simulator, sample, now);
+        var otherInputs = new FlightInputs();
+        otherInputs.Publish(FlightSource.Simulator, sample, now); // same object, foreign binding
+        var touchdown = new FlightMilestone(sim.Session.Flight, 3, inputs.Observe(now),
+            FlightMilestoneKind.Touchdown, "ZSJN", "17L");
+        Assert.Null(sim.Observe(touchdown with { Observation = otherInputs.Observe(now) }, now, En));
+        Assert.Null(sim.Observe(touchdown with { Flight = sim.Session.Flight with { Callsign = "CCA5678" } }, now, En));
+        Assert.Equal(ClearanceStatus.Active, sim.Clearances.Current!.Status);
+
+        var call = sim.Observe(touchdown, now, En);
+        Assert.NotNull(call);
+        Assert.DoesNotContain("unverified runway movement", call.Message);
+        Assert.Equal(ClearanceStatus.Executing, sim.Clearances.Current.Status);
+        Assert.Null(sim.Observe(touchdown with { Sequence = 4, Runway = "17R" }, now, En));
+        sim.Tick(now, En);
+        now = Start.AddSeconds(2);
+        inputs.Publish(FlightSource.Simulator, sample with { At = now }, now);
+        var replay = touchdown with { Observation = inputs.Observe(now), Runway = "17R" };
+        Assert.Null(sim.Observe(replay, now, En));
+        Assert.Null(sim.Observe(replay with { Sequence = 2 }, now, En));
+        Assert.Equal(RunwayStatus.Unknown, sim.Runway.Inspect("ZSJN", "17R", now));
+        sim.Tick(now, En);
+        Assert.Equal(FlightPhase.Final, sim.Session.Phase);
+        Frame(sim, 3, 110);
+        Assert.Equal(FlightPhase.Landing, sim.Session.Phase);
+        Assert.Equal(ClearanceStatus.Executing, sim.Clearances.Current.Status);
+        Frame(sim, 4, 10, FlightMilestoneKind.RunwayVacated, "ZSJN");
+        Assert.Equal(ClearanceStatus.Completed, sim.Clearances.Current.Status);
+        Assert.Equal(RunwayStatus.Unknown, sim.Runway.Inspect("ZSJN", "17L", Start.AddSeconds(4)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GroundSampleBeforeHeartbeatProtectsTheAssignmentDespiteLinkLossOrLateReadback(bool linkLost)
+    {
+        var sim = Resume(new RunwaySafetyGate(), FlightPhase.Final, false);
+        var destination = Origin with { AirportIcao = "ZSJN" };
+        Assert.True(sim.Runway.Publish(new(destination, Start, Start, false), Start));
+        Assert.True(sim.Clearances.TryIssueRunway(1, ClearanceKind.Land, "17L", sim.Runway, Start));
+        var landing = sim.Clearances.Current!.Instruction;
+        if (linkLost)
+            Assert.True(sim.Clearances.TryReadback(1, "CCA1234", landing, destination, Start));
+
+        var now = Start.AddSeconds(1);
+        sim.Session.Inputs.Publish(FlightSource.Simulator, new(now, true, 50, 0, 130), now);
+        if (linkLost)
+            sim.SetConnected(false, now);
+        else
+        {
+            Assert.Equal(ClearanceStatus.AwaitingReadback, sim.Clearances.Current.Status);
+            Assert.False(sim.Clearances.TryReadback(1, "CCA1234", landing, destination, now));
+        }
+        Assert.Equal(RunwayStatus.Occupied, sim.Runway.Inspect("ZSJN", "17L", now));
+        Assert.Equal(ClearanceStatus.Interrupted, sim.Clearances.Current.Status);
+        Assert.Contains("unverified", sim.Tick(now, En)!.Message);
+        Frame(sim, 2, 125);
+        Frame(sim, 3, 120);
+        Assert.Equal(FlightPhase.Landing, sim.Session.Phase);
+        Assert.Equal(RunwayStatus.Occupied, sim.Runway.Inspect("ZSJN", "17L", Start.AddSeconds(3)));
+        Frame(sim, 4, 10, FlightMilestoneKind.RunwayVacated, "ZSJN");
+        Assert.Equal(ClearanceStatus.Interrupted, sim.Clearances.Current.Status);
+        Assert.Equal(RunwayStatus.Unknown, sim.Runway.Inspect("ZSJN", "17L", Start.AddSeconds(4)));
+    }
+
+    [Fact]
     public void DisconnectOnFirstTouchdownFrameCannotReleaseTheStrip()
     {
         var gate = new RunwaySafetyGate();
@@ -308,7 +439,9 @@ public sealed class RunwayAutomationIntegrationTests
         var other = Resume(gate, FlightPhase.Final, false, "CCA5678");
         var context = Origin with { AirportIcao = "ZSJN" };
         Authorize(sim, ClearanceKind.Land, context);
-        Frame(sim, 1, 130);
+        Frame(sim, 1, 130, FlightMilestoneKind.Touchdown, "ZSJN");
+        sim.Tick(Start.AddSeconds(1), En);
+        Assert.Equal(ClearanceStatus.Executing, sim.Clearances.Current!.Status);
         Assert.Equal(FlightPhase.Final, sim.Session.Phase);
         sim.SetConnected(false, Start.AddSeconds(1));
         var second = Start.AddSeconds(2);

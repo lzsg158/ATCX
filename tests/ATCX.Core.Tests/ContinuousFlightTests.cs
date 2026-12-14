@@ -158,7 +158,10 @@ public sealed class ContinuousFlightTests
         Frame(false, 1400, -500, 140, FlightMilestoneKind.FinalEstablished);
         Transfer(ControllerPosition.Tower);
         Exercise(new(ClearanceKind.Land, Runway: "19"), destination);
-        for (int i = 0; i < 3; i++) Frame(true, 0, 0, 115 - 10 * i);
+        Frame(true, 0, 0, 115, FlightMilestoneKind.Touchdown, destination);
+        host.Tick(now, En);
+        Frame(true, 0, 0, 105);
+        Frame(true, 0, 0, 95);
         Assert.Equal(FlightPhase.Landing, session.Phase);
         Assert.Equal(ClearanceStatus.Executing, host.Clearances.Current.Status);
         Assert.Equal(RunwayStatus.Occupied, host.Runway.Inspect("ZSJN", "19", now));

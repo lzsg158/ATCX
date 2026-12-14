@@ -22,6 +22,15 @@ public interface ISimulationController
     bool VerifyReference(FlightIdentity flight, NavigationEvidence navigation, ClearanceInstruction instruction);
 }
 
+/// <summary>Independent nonblocking simulator adapter, registered explicitly.
+/// Reuse that provider across windows, but resolve the simulator's stable scenario
+/// and aircraft identities anew on each start. Never derive them from UI fields,
+/// a flight plan, callsign or clearance. Return null when uncertain.</summary>
+public interface ISimulationRunwayProvider : IRunwayExitProvider
+{
+    RunwayActor? Identify(FlightIdentity flight);
+}
+
 public abstract record SimulationInput(SimulationFrame Frame)
 {
     public sealed record Issue(SimulationFrame Frame, long Id, ClearanceInstruction Instruction,
@@ -49,6 +58,7 @@ public sealed class SimulationControllerDriver
     private readonly ISimulationController? source;
     private ClearanceKind? awaitingReview;
     private bool verificationFailed;
+    private bool recoveryBound, reportedPending, closed;
 
     public FlightAutomation Automation { get; }
 
@@ -64,8 +74,28 @@ public sealed class SimulationControllerDriver
         Automation = new(session, Verify, runway, resumedAt);
     }
 
+    public bool BindRunwayRecovery(ISimulationRunwayProvider provider, DateTimeOffset now)
+    {
+        if (closed || recoveryBound) return false;
+        RunwayActor? actor;
+        try { actor = provider.Identify(Automation.Session.Flight); }
+        catch (Exception) { return false; }
+        recoveryBound = actor is not null && Automation.Clearances.BindRunwayRecovery(provider, actor, now);
+        return recoveryBound;
+    }
+
+    // Final disposal only. A link interruption alone is not a session handover.
+    public void Close(DateTimeOffset now)
+    {
+        if (closed) return;
+        closed = true;
+        Automation.SetConnected(false, now);
+        Automation.Clearances.RetireRunwaySession(now);
+    }
+
     public FlightContact Receive(string text, Language language, DateTimeOffset now)
     {
+        ObjectDisposedException.ThrowIf(closed, this);
         var previous = Automation.Clearances.Current;
         var call = Automation.Receive(text, language, now);
         TrackReview(previous);
@@ -75,8 +105,11 @@ public sealed class SimulationControllerDriver
     public FlightContact? Tick(DateTimeOffset now, Language language)
     {
         var session = Automation.Session;
-        if (session.IsLate(now) || session.Phase == FlightPhase.Parked) return null;
+        if (closed || session.IsLate(now) || session.Phase == FlightPhase.Parked) return null;
         var control = Automation.Clearances;
+        // Separate from Poll/Publish. No controller frame, ordinary clear picture
+        // or pilot report is an exit observation for an abandoned occupation.
+        var recovered = recoveryBound && control.RunwayRecoveryPending && control.TryRecoverRunway(now);
         var seats = Automation.Handoffs;
         var frame = new SimulationFrame(session.Capture(now), session.Navigation, session.Inputs.Observe(now),
             seats.Owner, seats.Target, seats.Id, seats.Pending?.Status, control.Current,
@@ -133,6 +166,13 @@ public sealed class SimulationControllerDriver
         else if (input is SimulationInput.Offer or SimulationInput.Respond)
             notice = zh ? $"当前管制席位：{seats.Owner}。请核对移交状态。" :
                 $"Current owner: {seats.Owner}. Check handoff status.";
+        if (recovered)
+            notice = (notice is null ? "" : notice + " ") + (zh
+                ? "已核验遗留占用的脱离证据，仍须重新核实跑道状态。"
+                : "Prior runway exit evidence verified. A fresh runway assessment is still required.");
+        var pending = control.RunwayRecoveryPending;
+        if (pending && !reportedPending) call ??= session.Contact(now, language);
+        reportedPending = pending;
         if (notice is not null)
         {
             call ??= session.Contact(now, language);
@@ -160,8 +200,12 @@ public sealed class SimulationControllerDriver
 
     private FlightContact Explain(FlightContact call)
     {
-        if (call.Phase == FlightPhase.Parked) return call;
         var zh = call.Language == Language.ChineseMandarin;
+        if (Automation.Clearances.RunwayRecoveryPending)
+            call = call with { Message = call.Message + (zh
+                ? " 存在未核验的遗留跑道占用，相关跑道仍锁定，需独立脱离证据。"
+                : " Unverified prior runway occupancy. Affected strip remains locked pending independent exit evidence.") };
+        if (call.Phase == FlightPhase.Parked) return call;
         string? note = null;
         if (source is null)
             note = zh ? "未接入模拟管制器，仅按机组报告跟进；请报告位置和意向。" :

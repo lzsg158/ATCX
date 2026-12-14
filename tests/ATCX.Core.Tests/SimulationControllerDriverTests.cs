@@ -165,11 +165,11 @@ public sealed class SimulationControllerDriverTests
         Step(f => new Input.Readback(f, 7, Flight.Callsign, new(ClearanceKind.Land, Runway: "19"), Destination));
         Assert.Equal(ClearanceStatus.Active, control.Current.Status);
         (onGround, altitude, rate, speed) = (true, 0, 0, 90);
+        Move(FlightMilestoneKind.Touchdown, 90, Destination);
         Step(f => new Input.Publish(f, new(Destination, now, now, false)));
         Step();
-        Step();
         Assert.Equal(FlightPhase.Landing, session.Phase);
-        Assert.NotEqual(ClearanceStatus.Completed, control.Current.Status);
+        Assert.Equal(ClearanceStatus.Executing, control.Current.Status);
         Move(FlightMilestoneKind.RunwayVacated, 10, Destination);
         Assert.Equal(ClearanceStatus.Completed, control.Current.Status);
         Receiver(ControllerPosition.Ground);

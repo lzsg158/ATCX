@@ -11,7 +11,10 @@ public enum FlightMilestoneKind
 {
     PushbackStarted, PushbackStopped, TaxiOutStarted, HoldingPoint, TakeoffRoll,
     RejectedTakeoff, ApproachEstablished, FinalEstablished, GoAround, RunwayVacated, ParkedAtStand,
-    CrossingStarted, CrossingCompleted
+    CrossingStarted, CrossingCompleted,
+    // Physical airport + runway direction from the simulation provider, never
+    // copied from the clearance. Deliver before Tick on the first ground frame.
+    Touchdown
 }
 
 public sealed record FlightMilestone(FlightIdentity Flight, long Sequence, FlightObservation Observation,
@@ -129,7 +132,8 @@ public sealed partial class FlightAutomation
     /// Capture Inputs.Observe at event production, not when dispatching a queued
     /// callback. Counters restart per source revision. The mailbox binding prevents
     /// old callbacks crossing a reconnect even if a sample instance is reused.
-    /// Airborne, cruise, descent and touchdown use the existing multi-frame Tick.
+    /// Touchdown identifies a strip; it does not bypass Tick's multi-frame
+    /// confirmation of the landing phase or establish runway vacancy.
     /// </summary>
     public FlightContact? Observe(FlightMilestone? e, DateTimeOffset now, Language language)
     {
