@@ -13,7 +13,7 @@ public partial class MainWindow
         trafficPicture.ReplaceEvidence(evidence);
 
     public void UpdateTrafficProvider(string provider, DateTimeOffset capturedAt, IReadOnlyList<TrafficSample> rows) =>
-        trafficPicture.ReplaceProvider(provider, capturedAt, rows);
+        trafficPicture.ReplaceProvider(provider, capturedAt, ATCX.Core.Continuity.JointTrafficIntake.IsolateExternalRows(rows));
 
     private readonly CancellationTokenSource roomLifetime = new();
 
