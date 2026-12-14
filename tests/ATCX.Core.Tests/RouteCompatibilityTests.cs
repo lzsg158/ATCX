@@ -6,6 +6,31 @@ namespace ATCX.Core.Tests;
 public sealed class RouteCompatibilityTests
 {
     [Fact]
+    public void ValidImportedSimBriefPlanCanBeComparedDirectlyWithAircraftRoute()
+    {
+        var imported = FlightPlanCompatibility.Parse("""
+            {
+              "origin": { "icao_code": "ZBAD" },
+              "destination": { "icao_code": "ZSJN" },
+              "navlog": [
+                { "ident": "DOVPA" },
+                { "ident": "PIMOL" }
+              ]
+            }
+            """);
+        var result = RouteCompatibility.Compare(imported, ["DOVPA", "PIMOL"]);
+        Assert.Equal(RouteComparisonStatus.Matching, result.Status);
+    }
+
+    [Fact]
+    public void InvalidImportedPlanCannotBeComparedAsMatching()
+    {
+        var imported = FlightPlanCompatibility.Parse("{");
+        var result = RouteCompatibility.Compare(imported, ["FIXA"]);
+        Assert.Equal(RouteComparisonStatus.Unavailable, result.Status);
+    }
+
+    [Fact]
     public void IdenticalRoutesMatchIgnoringCaseAndWhitespace()
     {
         var result = RouteCompatibility.Compare(
