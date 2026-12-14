@@ -1,4 +1,4 @@
-using System.Text.Json;
+using System.Text;\nusing System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -26,7 +26,7 @@ public static class FlightPlanCompatibility
     {
         if (content is null)
             return Invalid("Flight plan is empty.");
-        if (content.Length > 8 * 1024 * 1024)
+        if (Encoding.UTF8.GetByteCount(content) > 8 * 1024 * 1024)
             return Invalid("Flight plan exceeds the 8 MB import limit.");
         if (string.IsNullOrWhiteSpace(content))
             return Invalid("Flight plan is empty.");
