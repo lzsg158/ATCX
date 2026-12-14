@@ -35,12 +35,21 @@ internal sealed class ControllerDriverSmoke : ISimulationController
             !log.Contains("request a new review", StringComparison.Ordinal))
             throw new Exception("Controller driver did not preserve a denied route request on the WPF clock.");
         // No simulator: exercise the actual WPF navigation withdrawal on same-title reload.
+        // StartFlight establishes a withdrawal barrier at its start time. Samples must
+        // be timestamped at/after that barrier and no later than publication, otherwise
+        // the mailbox correctly rejects them as delayed pre-session telemetry.
         var cycle = (TextBox)window.FindName("ModelCycle");
-        var at = DateTimeOffset.UtcNow.AddSeconds(-2);
-        FlightSample Sample(int offset, long generation) => new(at.AddMilliseconds(offset), true, 0, 0, 0)
+        var at = DateTimeOffset.UtcNow;
+        FlightSample Sample(int offset, long generation)
         {
-            Simulator = new(generation, "FENIX", "Fenix A320")
-        };
+            var sampleAt = at.AddMilliseconds(offset);
+            var remaining = sampleAt - DateTimeOffset.UtcNow;
+            if (remaining > TimeSpan.Zero) System.Threading.Thread.Sleep(remaining);
+            return new(sampleAt, true, 0, 0, 0)
+            {
+                Simulator = new(generation, "FENIX", "Fenix A320")
+            };
+        }
         window.Publish(Sample(0, 1));
         cycle.Text = "2001";
         window.Publish(Sample(100, 1));
