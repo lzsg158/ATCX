@@ -24,7 +24,9 @@ The WPF map window now renders explicitly supplied airport geometry, route arrow
 
 A topology-based shortest-path planner is also present. It accepts only explicit taxiway graph nodes/edges whose taxiway identifiers exist in the supplied airport dataset, rejects airport/version mismatches and excessive start/destination snapping, and preserves hold-short nodes. The planner does not generate airport geometry or topology from airport reference points.
 
-A validated airport-data importer and operator workflow are still required before real airport maps can be populated.
+A GeoJSON FeatureCollection importer is now available for explicitly supplied Point, LineString and Polygon features (runways, taxiways, aprons, terminals, stands, hold-short points and restricted areas). It validates WGS84 coordinates, feature identifiers and required provenance. Every imported dataset is forcibly labelled `ImportedUnverified`; the importer cannot self-certify a source as official. Unsupported geometry is rejected instead of flattened or guessed.
+
+The WPF map does not yet expose an operator import workflow, and the importer has not been populated with verified AIP/airport ground geometry. Real airport coverage remains outstanding.
 
 ## Integration contract
 
@@ -34,4 +36,4 @@ A validated airport-data importer and operator workflow are still required befor
 
 ## Validation
 
-Unit tests cover route guidance, expiry, version mismatch, stale telemetry, trust warnings, hold-short advisories, restricted-area detection, and shortest-path planning/rejection cases. Windows CI builds the full solution and runs the test suite. MSFS live visual validation and official AIP ground-data validation remain outstanding.
+Unit tests cover route guidance, expiry, version mismatch, stale telemetry, trust warnings (including missing expiry), hold-short advisories, restricted-area detection, shortest-path planning/rejection cases, and GeoJSON geometry/provenance validation. Windows CI builds the full solution and runs the test suite. MSFS live visual validation and official AIP ground-data validation remain outstanding.
