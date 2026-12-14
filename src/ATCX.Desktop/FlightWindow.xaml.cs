@@ -23,6 +23,8 @@ public partial class FlightWindow : Window
     private FlightDialogue? dialogue;
     private FlightSample? latest;
     private FlightSample? latestAircraftAdapter;
+    private readonly List<IAircraftTelemetryAdapter> aircraftAdapters = new();
+    private AircraftAdapterCoordinator? adapterCoordinator;
     private CancellationTokenSource? playback, listening;
     private int planRevision;
     private AtcLanguage Selected => Locale.SelectedIndex == 0 ? AtcLanguage.ChineseMandarin : AtcLanguage.InternationalEnglish;
@@ -51,7 +53,17 @@ public partial class FlightWindow : Window
         session?.Inputs.Publish(FlightSource.AircraftAdapter, sample, DateTimeOffset.UtcNow);
     }
 
-    private void StartFlight(object sender, RoutedEventArgs e)
+    /// <summary>Register a read-only aircraft/FMS adapter before starting a training flight.</summary>
+    public void RegisterAircraftAdapter(IAircraftTelemetryAdapter adapter)
+    {
+        ArgumentNullException.ThrowIfNull(adapter);
+        if (session is not null) throw new InvalidOperationException("Register aircraft adapters before starting the flight.");
+        if (aircraftAdapters.Any(x => string.Equals(x.Id, adapter.Id, StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException("Aircraft adapter ID is already registered.", nameof(adapter));
+        aircraftAdapters.Add(adapter);
+    }
+
+    private async void StartFlight(object sender, RoutedEventArgs e)
     {
         if (session is not null) return;
         var flight = new FlightIdentity(OriginCode.Text.Trim().ToUpperInvariant(), DestinationCode.Text.Trim().ToUpperInvariant(),
@@ -70,6 +82,19 @@ public partial class FlightWindow : Window
         }
         session = new(flight) { Levels = targets };
         dialogue = new(session);
+        if (aircraftAdapters.Count > 0)
+        {
+            try
+            {
+                adapterCoordinator = new AircraftAdapterCoordinator(session.Inputs, aircraftAdapters);
+                await adapterCoordinator.StartAsync();
+            }
+            catch (Exception ex)
+            {
+                adapterCoordinator = null;
+                Feedback.Text = $"机模适配器未启动，继续使用 SimConnect/机组报告：{ex.GetType().Name}";
+            }
+        }
         IdentityPanel.IsEnabled = Targets.IsEnabled = StartButton.IsEnabled = false;
         Feedback.Text = Pilot.Text = "";
         Transcript.Text = $"TRAINING  ·  {flight.Callsign}  /  {flight.Aircraft}  ·  {flight.Origin} → {flight.Destination}\n";
@@ -79,13 +104,23 @@ public partial class FlightWindow : Window
         Pulse();
     }
 
-    private void EndFlight(object? sender, RoutedEventArgs? e)
+    private async void EndFlight(object? sender, RoutedEventArgs? e) =>
+        await StopFlightAsync();
+
+    private async Task StopFlightAsync()
     {
         clock.Stop();
         playback?.Cancel();
         listening?.Cancel();
+        var coordinator = adapterCoordinator;
+        adapterCoordinator = null;
         session = null;
         dialogue = null;
+        if (coordinator is not null)
+        {
+            try { await coordinator.DisposeAsync(); }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); }
+        }
         IdentityPanel.IsEnabled = Targets.IsEnabled = StartButton.IsEnabled = true;
         Summary.Text = "会话已结束  /  SESSION ENDED";
     }
@@ -275,10 +310,10 @@ public partial class FlightWindow : Window
         finally { listening = null; Mic.Content = "单次收音 / Mic"; }
     }
 
-    protected override void OnClosed(EventArgs e)
+    protected override async void OnClosed(EventArgs e)
     {
         planRevision++;
-        EndFlight(null, null);
+        await StopFlightAsync();
         base.OnClosed(e);
     }
 }
