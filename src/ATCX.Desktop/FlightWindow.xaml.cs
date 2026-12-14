@@ -323,6 +323,8 @@ public partial class FlightWindow : Window
         Pulse();
     }
 
+    internal void InstructorPulse() => Pulse();
+
     private void Pulse()
     {
         if (session is null || driver is null) return;

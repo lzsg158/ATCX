@@ -38,6 +38,7 @@ public partial class FlightWindow
 
     private void StartVoice(DateTimeOffset now, bool resumed)
     {
+        (controller as InstructorSimulationController)?.Reset();
         voiceLog = new VoiceDiagnostics();
         transport = new VoiceTransport(voiceLog);
         var assignments = new ControllerVoiceAssignments();
@@ -59,6 +60,7 @@ public partial class FlightWindow
     {
         AbortListening();
         CancelClearanceSound();
+        (controller as InstructorSimulationController)?.Reset();
         radio?.Dispose();
         transport?.Dispose();
         transport = null;
