@@ -42,7 +42,11 @@ public sealed record FlightSample(DateTimeOffset At, bool OnGround, double Altit
 }
 
 public enum TrackingMode { Simulator, AircraftAdapter, PilotReports, Conflicting }
-public sealed record FlightObservation(TrackingMode Mode, FlightSample? Sample);
+public sealed record FlightObservation(TrackingMode Mode, FlightSample? Sample)
+{
+    // Distinguishes different model adapters even when TrackingMode is unchanged.
+    public long SourceRevision { get; init; }
+}
 
 /// <summary>Thread-safe latest-sample mailbox. Independent telemetry producers may publish concurrently.</summary>
 public sealed class FlightInputs
@@ -50,14 +54,36 @@ public sealed class FlightInputs
     private readonly object gate = new();
     private readonly Dictionary<FlightSource, FlightSample> recent = new();
 
+    private object? adapterStream;
+    private long adapterRevision;
+
+    // Each reconnect has its own monotonic timestamp stream.
+    internal void PublishAdapter(object? stream, FlightSample? value, DateTimeOffset now)
+    {
+        lock (gate) PublishCore(FlightSource.AircraftAdapter, value, now, stream);
+    }
+
     public void Publish(FlightSource source, FlightSample? value, DateTimeOffset now)
     {
-        lock (gate)
+        lock (gate) PublishCore(source, value, now, this);
+    }
+
+    private void PublishCore(FlightSource source, FlightSample? value, DateTimeOffset now, object? stream)
+    {
+        if (value is not null && !value.IsUsable(now)) return;
+        if (source == FlightSource.AircraftAdapter)
         {
-            if (value is null) { recent.Remove(source); return; }
-            if (value.IsUsable(now) && (!recent.TryGetValue(source, out var last) ||
-                last.At <= value.At || last.At > now)) recent[source] = value;
+            var next = value is null ? null : stream;
+            if (!ReferenceEquals(adapterStream, next))
+            {
+                adapterStream = next;
+                adapterRevision++;
+                recent.Remove(source);
+            }
         }
+        if (value is null) recent.Remove(source);
+        else if (!recent.TryGetValue(source, out var last) || last.At <= value.At || last.At > now)
+            recent[source] = value;
     }
 
     public FlightObservation Observe(DateTimeOffset now)
@@ -66,15 +92,15 @@ public sealed class FlightInputs
         {
             FlightSample? Latest(FlightSource source) =>
                 recent.TryGetValue(source, out var sample) && sample.IsUsable(now) ? sample : null;
-        var primary = Latest(FlightSource.Simulator);
-        var backup = Latest(FlightSource.AircraftAdapter);
-        if (primary is not null && backup is not null &&
-            (primary.OnGround != backup.OnGround || Math.Abs(primary.AltitudeFeet - backup.AltitudeFeet) > 500 ||
-             (Math.Sign(primary.VerticalSpeedFpm) != Math.Sign(backup.VerticalSpeedFpm) &&
-              Math.Min(Math.Abs(primary.VerticalSpeedFpm), Math.Abs(backup.VerticalSpeedFpm)) > 300)))
-            return new(TrackingMode.Conflicting, null);
+            var primary = Latest(FlightSource.Simulator);
+            var backup = Latest(FlightSource.AircraftAdapter);
+            if (primary is not null && backup is not null &&
+                (primary.OnGround != backup.OnGround || Math.Abs(primary.AltitudeFeet - backup.AltitudeFeet) > 500 ||
+                 (Math.Sign(primary.VerticalSpeedFpm) != Math.Sign(backup.VerticalSpeedFpm) &&
+                  Math.Min(Math.Abs(primary.VerticalSpeedFpm), Math.Abs(backup.VerticalSpeedFpm)) > 300)))
+                return new(TrackingMode.Conflicting, null);
             if (primary is not null) return new(TrackingMode.Simulator, primary);
-            if (backup is not null) return new(TrackingMode.AircraftAdapter, backup);
+            if (backup is not null) return new(TrackingMode.AircraftAdapter, backup) { SourceRevision = adapterRevision };
             return new(TrackingMode.PilotReports, null);
         }
     }
