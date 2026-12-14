@@ -25,13 +25,15 @@ public sealed class AccSectorDirectory
     public AccSector? FindById(string id) =>
         sectors.FirstOrDefault(x => string.Equals(x.Id, id, StringComparison.OrdinalIgnoreCase));
 
-    public AccSector? FindFor(GeoPoint point, double altitudeFeet)
-    {
-        return sectors
-            .Where(x => altitudeFeet >= x.FloorFeet && altitudeFeet < x.CeilingFeet && Contains(x.Boundary, point))
-            .OrderBy(x => x.CeilingFeet - x.FloorFeet)
-            .FirstOrDefault();
-    }
+    public AccSector? FindFor(GeoPoint point, double altitudeFeet) =>
+        FindCovering(point, altitudeFeet).FirstOrDefault();
+
+    // Keep the radar's stable first-match behavior. Authority transfers must
+    // additionally detect ties, including overlaps between training regions.
+    internal IEnumerable<AccSector> FindCovering(GeoPoint point, double altitudeFeet) =>
+        sectors.Where(x => altitudeFeet >= x.FloorFeet && altitudeFeet < x.CeilingFeet &&
+                Contains(x.Boundary, point))
+            .OrderBy(x => x.CeilingFeet - x.FloorFeet);
 
     private static bool Contains(IReadOnlyList<GeoPoint> polygon, GeoPoint point)
     {
