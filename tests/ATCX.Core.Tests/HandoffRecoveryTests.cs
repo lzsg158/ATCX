@@ -123,7 +123,8 @@ public sealed class HandoffRecoveryTests
         Assert.Contains("许可未结", host.Receive("到达等待点", Zh, Start).Message);
         Assert.True(host.Clearances.TryReadback(1, Flight.Callsign, hold, context, Start));
         var now = Start.AddSeconds(20);
-        Publish(now);
+        // No additional pilot call, but the source remains continuously observed.
+        for (var at = Start.AddSeconds(1); at <= now; at = at.AddSeconds(1)) Publish(at);
         host.Tick(now, Zh);
         Assert.True(host.Clearances.BlocksHandoff);
         Assert.False(host.Handoffs.IsPending);

@@ -36,6 +36,7 @@ public partial class FlightWindow
     {
         planRevision++;
         activeDraft = selected;
+        appliedRevision++;
         plan = selected.Plan.Navigation;
         if (session is null)
         {

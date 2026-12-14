@@ -32,7 +32,7 @@ public class PlanManagementTests
         using var http = new HttpClient(new Handler(request =>
         {
             Assert.Equal(HttpMethod.Get, request.Method);
-            Assert.Equal("https://www.simbrief.com/api/xml.fetcher.php?" + query, request.RequestUri!.AbsoluteUri);
+            Assert.Equal("https://www.simbrief.com/api/xml.fetcher.php?" + query + "&client=ATCX", request.RequestUri!.AbsoluteUri);
             Assert.Null(request.Headers.Authorization);
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Xml) });
         }));
@@ -91,7 +91,8 @@ public class PlanManagementTests
     [Fact]
     public void EditingRouteOrAirportInvalidatesNavlogAndCycle()
     {
-        var source = PlanDraft.Import(Xml);
+        var source = PlanDraft.Import(Xml.Replace("</OFP>",
+            "<atc><callsign>CCA1234</callsign></atc><aircraft><icao>A320</icao></aircraft></OFP>"));
         Assert.Same(source, source.Edit(Flight, " testa  dct TESTB "));
         foreach (var draft in new[] { source.Edit(Flight, "TESTB DCT TESTA"),
             source.Edit(Flight with { Destination = "TEST" }, source.Route) })

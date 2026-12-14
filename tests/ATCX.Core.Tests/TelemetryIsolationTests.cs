@@ -93,6 +93,7 @@ public class TelemetryIsolationTests
         var api = new FakeNativeApi();
         api.FailedDefinitionIds.Add(2); // AI traffic
         api.FailedDefinitionIds.Add(3); // COM radio
+        api.FailedDefinitionIds.Add(5); // GPS
         var client = new SimConnectNativeClient(api);
 
         await client.StartAsync();

@@ -31,6 +31,7 @@ public sealed record NavigationSnapshot(
 
     private static bool Valid(ProcedureEvidence[]? items) =>
         items is null || (items.Length <= 3 && items.All(p => p is not null &&
+            Enum.IsDefined(p.Kind) && (p.Detail is null || p.Detail.Legs is { Length: > 0 and <= 256 }) &&
             p.TransitionFixes is { Count: <= 256 } && !p.TransitionFixes.Any(string.IsNullOrWhiteSpace)));
 
     public bool Applies(FlightIdentity flight, DateTimeOffset now) =>
@@ -45,8 +46,12 @@ public sealed record NavigationSnapshot(
             && active.Cycle.Trim() != typed;
         var evidence = NavigationReview.Compare(flight, plan,
             string.IsNullOrEmpty(typed) ? active?.Cycle : typed, active?.AircraftFixes,
-            active?.PlannedProcedures, active?.AircraftProcedures);
-        if (!missingFix && !cycleConflict) return evidence;
-        return evidence with { HasConflict = true, Evidence = evidence.Evidence with { MissingFix = true } };
+            active?.PlannedProcedures, active?.AircraftProcedures, now, active?.CapturedUtc);
+        var typedOnly = string.IsNullOrWhiteSpace(active?.Cycle) &&
+            evidence.Procedures.Values.Any(x => x.Handoff is not null);
+        if (!missingFix && !cycleConflict && !typedOnly) return evidence;
+        var procedures = evidence.Procedures.ToDictionary();
+        NavigationReview.WithdrawHandoffs(procedures);
+        return evidence with { Procedures = procedures, HasConflict = true, Evidence = evidence.Evidence with { MissingFix = true } };
     }
 }

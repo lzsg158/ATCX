@@ -34,6 +34,24 @@ internal sealed class ControllerDriverSmoke : ISimulationController
             !log.Contains("重新申请", StringComparison.Ordinal) ||
             !log.Contains("request a new review", StringComparison.Ordinal))
             throw new Exception("Controller driver did not preserve a denied route request on the WPF clock.");
+        // No simulator: exercise the actual WPF navigation withdrawal on same-title reload.
+        var cycle = (TextBox)window.FindName("ModelCycle");
+        var at = DateTimeOffset.UtcNow.AddSeconds(-2);
+        FlightSample Sample(int offset, long generation) => new(at.AddMilliseconds(offset), true, 0, 0, 0)
+        {
+            Simulator = new(generation, "FENIX", "Fenix A320")
+        };
+        window.Publish(Sample(0, 1));
+        cycle.Text = "2001";
+        window.Publish(Sample(100, 1));
+        if (cycle.Text != "2001") throw new Exception("Continuous source lost its cycle.");
+        window.Publish(Sample(200, 2));
+        if (cycle.Text != "") throw new Exception("Reload retained an old cycle.");
+        cycle.Text = "2612";
+        window.Publish(Sample(300, 1));
+        if (cycle.Text != "2612") throw new Exception("Late callback changed the current cycle.");
+        window.Publish(Sample(200, 2) with { AltitudeFeet = 100 });
+        if (cycle.Text != "") throw new Exception("Same-time dispute retained a cycle.");
         Click("EndButton");
         window.Close();
     }
