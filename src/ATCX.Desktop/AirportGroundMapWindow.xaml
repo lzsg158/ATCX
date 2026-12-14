@@ -1,0 +1,33 @@
+<Window x:Class="ATCX.Desktop.AirportGroundMapWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="ATCX · Airport Ground Guidance Pro" Height="760" Width="1180"
+        MinHeight="520" MinWidth="820" Background="#101820" Foreground="#E5EDF5">
+    <Grid Margin="12">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="280"/>
+        </Grid.ColumnDefinitions>
+        <Border Grid.Column="0" Background="#17232D" CornerRadius="8" BorderBrush="#354653" BorderThickness="1" Margin="0,0,12,0">
+            <Canvas x:Name="MapCanvas" ClipToBounds="True" SizeChanged="MapCanvas_SizeChanged"/>
+        </Border>
+        <StackPanel Grid.Column="1">
+            <TextBlock Text="机场地面引导" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,12"/>
+            <TextBlock x:Name="AirportText" Text="未加载机场" FontSize="15" Foreground="#93C5FD"/>
+            <TextBlock x:Name="DatasetText" Text="等待机场数据" TextWrapping="Wrap" Margin="0,6,0,18"/>
+            <TextBlock Text="飞机状态" FontWeight="Bold"/>
+            <TextBlock x:Name="AircraftText" Text="等待 SimConnect 遥测" TextWrapping="Wrap" Margin="0,4,0,16"/>
+            <TextBlock Text="下一步滑行提示" FontWeight="Bold"/>
+            <TextBlock x:Name="InstructionText" Text="未生成路线" TextWrapping="Wrap" Margin="0,4,0,16" FontSize="16"/>
+            <TextBlock Text="路线进度" FontWeight="Bold"/>
+            <ProgressBar x:Name="ProgressBar" Height="12" Minimum="0" Maximum="100" Margin="0,7,0,16"/>
+            <TextBlock Text="安全告警" FontWeight="Bold"/>
+            <ItemsControl x:Name="AlertsList" />
+            <TextBlock Text="地图图例" FontWeight="Bold" Margin="0,18,0,6"/>
+            <TextBlock Text="━ 跑道   ━ 滑行道" Foreground="#CBD5E1"/>
+            <TextBlock Text="━ 动态路线   ▶ 本机机头方向" Foreground="#38BDF8"/>
+            <TextBlock Text="● 等待点   ▧ 限制区域" Foreground="#F87171"/>
+            <TextBlock Text="仅使用已加载数据绘图；无数据时不生成机场示意图。" Foreground="#FBBF24" TextWrapping="Wrap" Margin="0,18,0,0"/>
+        </StackPanel>
+    </Grid>
+</Window>
