@@ -7,7 +7,7 @@
 
 ## Executive status
 
-The independent ground-guidance foundation is implemented and its Windows CI has passed on the previous baseline (223/223 tests). This phase now also adds an explicit STOP / HOLD SHORT instruction when the aircraft reaches a route holding-point node. The latest CI for that final safety change is being checked.
+The independent ground-guidance foundation is implemented. The latest Windows CI for the explicit STOP / HOLD SHORT behavior and phase handoff report passed: Restore, Build and Test all succeeded, with 225/225 tests passing.
 
 This is **not yet a complete operational airport ground-navigation release**. The current code provides the core model, renderer, route planner, telemetry feed and an unverified GeoJSON ingestion API. It does not yet have a complete operator data-management workflow, verified airport datasets, or the Ground/Tower event contract needed to consume controller-assigned routes and live runway occupancy.
 
