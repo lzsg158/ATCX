@@ -4,7 +4,7 @@ using System.Xml.Linq;
 
 namespace ATCX.Core.Continuity;
 
-public enum FlightPlanFormat { JsonV2, JsonLegacy, Xml }
+public enum FlightPlanFormat { Unknown, JsonV2, JsonLegacy, Xml }
 
 /// <summary>
 /// Offline importer for SimBrief OFP JSON/XML and partial legacy plan documents.
@@ -26,6 +26,8 @@ public static class FlightPlanCompatibility
     {
         if (string.IsNullOrWhiteSpace(content))
             return Invalid("Flight plan is empty.");
+        if (content.Length > 8 * 1024 * 1024)
+            return Invalid("Flight plan exceeds the 8 MB import limit.");
 
         var trimmed = content.TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
         return trimmed.StartsWith("<", StringComparison.Ordinal)
@@ -125,7 +127,7 @@ public static class FlightPlanCompatibility
     }
 
     private static FlightPlanImportResult Invalid(string error) =>
-        new(false, FlightPlanFormat.JsonLegacy, new(), null, null, false, Array.Empty<string>(), error);
+        new(false, FlightPlanFormat.Unknown, new(), null, null, false, Array.Empty<string>(), error);
 
     private static JsonElement? Section(JsonElement root, string name)
     {
