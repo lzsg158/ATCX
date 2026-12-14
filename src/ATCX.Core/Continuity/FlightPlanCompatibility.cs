@@ -53,7 +53,7 @@ public static class FlightPlanCompatibility
             var navlog = Property(root, "navlog");
             var fixes = JsonFixes(navlog, out var hasNavlog);
 
-            var format = cycle is null && Property(root, "params") is null
+            var format = Property(root, "params") is null
                 ? FlightPlanFormat.JsonLegacy : FlightPlanFormat.JsonV2;
             return new(true, format,
                 new NavigationEvidence(origin, destination, cycle),
