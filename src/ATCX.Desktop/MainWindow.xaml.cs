@@ -1,3 +1,4 @@
+using ATCX.Speech.VoicePro;
 using System.Collections.ObjectModel;
 using System.IO;
 using ATCX.Speech;
@@ -35,7 +36,20 @@ public partial class MainWindow : Window
         if (flightWindow is not null) { flightWindow.Activate(); return; }
         flightWindow = new FlightWindow(rows) { Owner = this };
         flightWindow.Closed += (_, _) => flightWindow = null;
+        // An explicit instructor station is the only source of simulation actions.
+        // SimConnect, the pilot window, text, ASR and the AI cannot enable this mode.
+        InstructorSimulationController? instructor = null;
+        if (Environment.GetEnvironmentVariable("ATCX_SUPERVISED_TRAINING") == "1")
+        {
+            instructor = new InstructorSimulationController();
+            flightWindow.RegisterSimulationController(instructor);
+        }
         flightWindow.Show();
+        if (instructor is not null)
+        {
+            var station = new InstructorStation(instructor, flightWindow.InstructorPulse) { Owner = flightWindow };
+            station.Show();
+        }
     }
 
     private ATCX.Core.Acc.AccSectorDirectory? radarSectors;

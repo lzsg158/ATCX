@@ -55,7 +55,7 @@ public sealed class SimulationControllerDriverTests
         Replay(Reviewed with { PlanCycle = plan, AircraftCycle = aircraft }, expected, false);
     }
 
-    private static NavigationEvidence Import(string? cycle, string? onboard, long revision, DateTimeOffset now)
+    internal static NavigationEvidence Import(string? cycle, string? onboard, long revision, DateTimeOffset now)
     {
         var plan = FlightPlanCompatibility.Parse(cycle == "broken" ? "{" : cycle is null ? "" :
             System.Text.Json.JsonSerializer.Serialize(new

@@ -15,6 +15,8 @@ internal static class Program
         var radar = new RadarWindow();
         ConflictReviewSmoke.Check(radar);
         ControllerDriverSmoke.Check();
+        VoiceHostSmoke.Check();
+        InstructorStationSmoke.Check();
         var identity = new FlightIdentity("ZBAD", "ZSJN", "CCA1234", "A320");
         var manager = new PlanWindow(identity, PlanDraft.Manual(identity, "TRAINING"));
         if (((TextBox)manager.FindName("RouteBox")).Text != "TRAINING") throw new Exception("Editor binding");
