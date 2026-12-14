@@ -33,9 +33,17 @@ public sealed record NavigationEvidence(string? Origin = null, string? Destinati
 }
 
 public enum FlightSource { Simulator, AircraftAdapter }
+// Generation is assigned by the connection host on connect and aircraft/scenario reload.
+// Family and title are change detectors, never authority or a unique aircraft ID.
+public sealed record SimulatorSource(long Generation, string? Family, string? Title, bool LoadEventsAvailable = true)
+{
+    public bool CanCorrelate => Generation > 0 && LoadEventsAvailable && !string.IsNullOrWhiteSpace(Title);
+}
+
 public sealed record FlightSample(DateTimeOffset At, bool OnGround, double AltitudeFeet,
     double VerticalSpeedFpm, double GroundSpeedKnots)
 {
+    public SimulatorSource? Simulator { get; init; }
     public bool IsUsable(DateTimeOffset now) =>
         At <= now && (now - At).TotalSeconds <= 5 &&
         AltitudeFeet is >= -2000 and <= 100000 && Math.Abs(VerticalSpeedFpm) <= 20000 &&
@@ -62,6 +70,37 @@ public sealed class FlightInputs
     private object? adapterStream;
     private long adapterRevision, simulatorRevision;
     private DateTimeOffset? simulatorWithdrawal;
+    private long lastGeneration;
+
+    private void RotateSimulator()
+    {
+        simulatorRevision++;
+        binding = new();
+    }
+
+    private void ExpireSimulator(DateTimeOffset now)
+    {
+        if (recent.TryGetValue(FlightSource.Simulator, out var previous) &&
+            (now - previous.At).TotalSeconds > 5)
+        {
+            simulatorWithdrawal = previous.At.AddSeconds(5);
+            recent.Remove(FlightSource.Simulator);
+            disputed.Remove(FlightSource.Simulator);
+            RotateSimulator();
+        }
+    }
+
+    // A separate view keeps the host's navigation cache tied to primary telemetry
+    // even while a healthy backup is selected or the two sources disagree.
+    public (long Revision, FlightSample? Sample) SimulatorState(DateTimeOffset now)
+    {
+        lock (gate)
+        {
+            ExpireSimulator(now);
+            return (simulatorRevision, !disputed.Contains(FlightSource.Simulator) &&
+                recent.TryGetValue(FlightSource.Simulator, out var sample) && sample.IsUsable(now) ? sample : null);
+        }
+    }
 
     // Each reconnect has its own monotonic timestamp stream.
     internal void PublishAdapter(object? stream, FlightSample? value, DateTimeOffset now)
@@ -88,9 +127,22 @@ public sealed class FlightInputs
                 if (recent.TryGetValue(source, out var previous) && previous.At > now) return;
                 simulatorWithdrawal = now;
                 disputed.Remove(source);
-                if (recent.Remove(source)) { simulatorRevision++; binding = new(); }
+                recent.Remove(source);
+                RotateSimulator();
                 return;
             }
+            if (value.Simulator is { } identity && identity.Generation < lastGeneration) return;
+            if (recent.TryGetValue(source, out var prior) && value.At < prior.At) return;
+            ExpireSimulator(now);
+            if (value.At < simulatorWithdrawal) return;
+            if (value.Simulator is { } incoming) lastGeneration = incoming.Generation;
+            if (!recent.TryGetValue(source, out prior))
+                RotateSimulator();
+            else if (value.At > prior.At && (prior.Simulator != value.Simulator ||
+                     value.Simulator is { CanCorrelate: false } || disputed.Contains(source)))
+                RotateSimulator();
+            // Equal timestamps fall through to the original dispute check, including
+            // identical measurements carrying conflicting source metadata.
         }
         if (source == FlightSource.AircraftAdapter)
         {
@@ -123,6 +175,7 @@ public sealed class FlightInputs
     {
         lock (gate)
         {
+            ExpireSimulator(now);
             FlightSample? Latest(FlightSource source) =>
                 recent.TryGetValue(source, out var sample) && sample.IsUsable(now) ? sample : null;
             var primary = Latest(FlightSource.Simulator);

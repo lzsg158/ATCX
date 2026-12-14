@@ -26,6 +26,8 @@ public partial class FlightWindow : Window
     private ISimulationController? controller;
     private ISimulationRunwayProvider? runwayProvider;
     private SimulationControllerDriver? driver;
+    private FlightInputs standbyInputs = new();
+    private long observedRevision;
     private FlightSample? latest;
     private FlightSample? latestAircraftAdapter;
     private readonly List<IAircraftTelemetryAdapter> aircraftAdapters = new();
@@ -60,27 +62,44 @@ public partial class FlightWindow : Window
         runwayProvider = provider;
     }
 
-    public void Publish(FlightSample? sample) => Publish(sample, null, null);
+    public void Publish(FlightSample? sample) => Publish(sample, null, false);
 
-    internal void Publish(FlightSample? sample, string? family, string? title,
-        SimulatorNavigation? gps = null, bool phaseHint = false)
+    internal void Publish(FlightSample? sample, SimulatorNavigation? gps, bool phaseHint)
     {
         var now = DateTimeOffset.UtcNow;
-        if (sample is not null && (!sample.IsUsable(now) || sample.At < latest?.At)) return;
-        adapterCoordinator?.ObserveModel(family, title, sample?.At ?? now);
-        if (sample is null || latestTitle != null && latestTitle != title)
+        var inputs = session?.Inputs ?? standbyInputs;
+        inputs.Publish(FlightSource.Simulator, sample, now);
+        SyncSimulator(inputs, now);
+        if (sample is null || !ReferenceEquals(sample, latest)) return;
+        var source = sample.Simulator;
+        if (source?.CanCorrelate != true) return;
+        familySelected = source.Family != null;
+        latestGps = gps?.Fresh(now) == true ? gps : null;
+        latestPhaseHint = phaseHint && source.Family == "FBW_A32NX";
+    }
+
+    private void SyncSimulator(FlightInputs inputs, DateTimeOffset now)
+    {
+        var (revision, sample) = inputs.SimulatorState(now);
+        var changed = observedRevision != revision;
+        if (changed)
         {
+            observedRevision = revision;
+            reviewNotBefore = sample?.At ?? now;
             comparisonRequest++;
             comparison = null;
             comparedPlan = null;
             ModelCycle.Clear();
+            latestGps = null;
+            familySelected = latestPhaseHint = false;
         }
-        latestTitle = title;
-        familySelected = family != null;
-        latestGps = gps;
-        latestPhaseHint = phaseHint;
+        if (changed || !ReferenceEquals(sample, latest))
+        {
+            var source = sample?.Simulator;
+            adapterCoordinator?.ObserveModel(source?.CanCorrelate == true ? source.Family : null,
+                source?.Title, sample?.At ?? now, revision);
+        }
         latest = sample;
-        session?.Inputs.Publish(FlightSource.Simulator, sample, DateTimeOffset.UtcNow);
     }
 
     /// <summary>
@@ -122,12 +141,14 @@ public partial class FlightWindow : Window
         }
         var next = new FlightContinuityEngine(flight) { Levels = targets };
         var now = DateTimeOffset.UtcNow;
+        SyncSimulator(standbyInputs, now);
         next.Inputs.Publish(FlightSource.Simulator, latest, now);
         if (aircraftAdapters.Count == 0)
             next.Inputs.Publish(FlightSource.AircraftAdapter, latestAircraftAdapter, now);
         if (sender == ResumeButton && !next.TryResume(checkpoint, now, confirmed: true))
         { Feedback.Text = "无法恢复，请核对航班身份、时间与地空状态。"; return; }
         session = next;
+        observedRevision = next.Inputs.SimulatorState(now).Revision;
         checkpoint = null;
         ResumeButton.IsEnabled = false;
         driver = new SimulationControllerDriver(session, controller, runwayGate, resumedAt: sender == ResumeButton ? now : null);
@@ -137,6 +158,8 @@ public partial class FlightWindow : Window
             try
             {
                 adapterCoordinator = new AircraftAdapterCoordinator(session.Inputs, aircraftAdapters);
+                if (latest?.Simulator is { CanCorrelate: true } source)
+                    adapterCoordinator.ObserveModel(source.Family, source.Title, latest.At, observedRevision);
                 await adapterCoordinator.StartAsync();
             }
             catch (Exception ex)
@@ -180,6 +203,12 @@ public partial class FlightWindow : Window
         var coordinator = adapterCoordinator;
         adapterCoordinator = null;
         session = null;
+        standbyInputs = new();
+        observedRevision = 0;
+        latest = null;
+        latestGps = null;
+        familySelected = latestPhaseHint = false;
+        ModelCycle.Clear();
         driver = null;
         if (coordinator is not null)
         {

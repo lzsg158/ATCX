@@ -20,7 +20,8 @@ public sealed record NavigationCompatibility(CompatibilityStatus Status, CycleRe
     // Reference is optional and supplied by the host. No calendar, currency or clearance is inferred.
     public static NavigationCompatibility Assess(FlightIdentity flight, FlightPlanImportResult? plan,
         NavigationSnapshot? snapshot, string? enteredCycle, bool missingFix, DateTimeOffset now,
-        TrackingMode tracking, string? referenceCycle = null, long planRevision = 0, long snapshotRevision = 0)
+        TrackingMode tracking, string? referenceCycle = null, long planRevision = 0, long snapshotRevision = 0,
+        long simulatorRevision = 0)
     {
         var active = snapshot?.Applies(flight, now) == true ? snapshot : null;
         var review = NavigationSnapshot.Review(flight, plan, active, enteredCycle, missingFix, now);
@@ -28,7 +29,7 @@ public sealed record NavigationCompatibility(CompatibilityStatus Status, CycleRe
             !string.IsNullOrWhiteSpace(active?.Cycle) ? NavigationSource.ImportedSnapshot : NavigationSource.Unknown;
         var nav = review.Evidence with
         {
-            Revision = new(planRevision, active is null ? 0 : snapshotRevision, active?.CapturedUtc, origin)
+            Revision = new(planRevision, active is null ? 0 : snapshotRevision, active?.CapturedUtc, origin, simulatorRevision)
         };
         review = review with { Evidence = nav };
         var caps = NavigationCapabilities.PilotReports;
@@ -70,4 +71,5 @@ public sealed record NavigationCompatibility(CompatibilityStatus Status, CycleRe
 }
 
 // Session-local generations. Replacing either input invalidates a reviewed reference even at the same AIRAC.
-public sealed record NavigationRevision(long Plan, long Snapshot, DateTimeOffset? Captured, NavigationSource CycleSource);
+public sealed record NavigationRevision(long Plan, long Snapshot, DateTimeOffset? Captured, NavigationSource CycleSource,
+    long Simulator = 0);

@@ -53,17 +53,19 @@ public sealed class AircraftAdapterCoordinator : IAsyncDisposable
     private string? selectedId;
 
     private string? family, title;
+    private long modelRevision;
     private DateTimeOffset? boundAt, lastIdentity;
 
-    public void ObserveModel(string? selectedFamily, string? aircraftTitle, DateTimeOffset at)
+    public void ObserveModel(string? selectedFamily, string? aircraftTitle, DateTimeOffset at, long revision = 0)
     {
         lock (gate)
         {
-            if (disposed || at < lastIdentity || at > DateTimeOffset.UtcNow) return;
+            if (disposed || revision < modelRevision || at < lastIdentity || at > DateTimeOffset.UtcNow) return;
             if (string.IsNullOrWhiteSpace(aircraftTitle)) selectedFamily = null;
-            if (family != selectedFamily || title != aircraftTitle ||
+            if (revision != modelRevision || family != selectedFamily || title != aircraftTitle ||
                 lastIdentity.HasValue && at - lastIdentity.Value > freshness)
             {
+                modelRevision = revision;
                 family = selectedFamily;
                 title = aircraftTitle;
                 boundAt = at;

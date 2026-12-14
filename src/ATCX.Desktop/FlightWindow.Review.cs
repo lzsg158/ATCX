@@ -6,9 +6,9 @@ namespace ATCX.Desktop;
 
 public partial class FlightWindow
 {
-    private string? latestTitle;
     private bool familySelected;
     private long appliedRevision;
+    private DateTimeOffset? reviewNotBefore;
     private SimulatorNavigation? latestGps;
     private bool latestPhaseHint;
     private FlightCheckpoint? checkpoint;
@@ -49,7 +49,7 @@ public partial class FlightWindow
                 return NavigationSnapshot.Parse(await reader.ReadToEndAsync(token));
             }, token).WaitAsync(token);
             if (revision != comparisonRequest || session != current || !ReferenceEquals(selected, SelectedPlan)) return;
-            if (!loaded.Applies(current.Flight, DateTimeOffset.UtcNow))
+            if (loaded.CapturedUtc < reviewNotBefore || !loaded.Applies(current.Flight, DateTimeOffset.UtcNow))
                 throw new InvalidDataException();
             comparison = loaded;
             comparedPlan = selected;
@@ -93,12 +93,13 @@ public partial class FlightWindow
 
     private NavigationCompatibility AssessNavigation(DateTimeOffset now, FlightObservation observation)
     {
-        var flight = session!.Flight;
+        SyncSimulator(session!.Inputs, now);
+        var flight = session.Flight;
         if (!ReferenceEquals(SelectedPlan, comparedPlan) || comparison?.Applies(flight, now) != true)
             comparison = null;
         var decision = NavigationCompatibility.Assess(flight, SelectedPlan, comparison,
             ModelCycle.Text, MissingFix.IsChecked == true, now, observation.Mode,
-            planRevision: appliedRevision, snapshotRevision: comparisonRequest);
+            planRevision: appliedRevision, snapshotRevision: comparisonRequest, simulatorRevision: observedRevision);
         var caps = decision.Capabilities;
         if (observation.Mode == TrackingMode.Simulator && latest?.IsUsable(now) == true)
         {
