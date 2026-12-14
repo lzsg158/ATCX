@@ -26,6 +26,7 @@ public sealed class SimulationControllerDriverTests
         public Func<SimulationFrame, Input?>? Next;
         public SimulationFrame? Last;
         public bool FailReview;
+        public NavigationEvidence Verified = Reviewed;
         public Input? Poll(SimulationFrame frame)
         {
             Last = frame;
@@ -37,7 +38,7 @@ public sealed class SimulationControllerDriverTests
         public bool VerifyReference(FlightIdentity flight, NavigationEvidence navigation, ClearanceInstruction instruction)
         {
             if (FailReview) throw new InvalidOperationException();
-            return flight == Flight && navigation == Reviewed && (instruction == Route || instruction == Approach);
+            return flight == Flight && navigation == Verified && (instruction == Route || instruction == Approach);
         }
     }
 
@@ -51,7 +52,42 @@ public sealed class SimulationControllerDriverTests
     public void StandToStandThroughHostClockWithExplicitReviewAndReissue(string? plan, string? aircraft,
         NavigationMode expected)
     {
-        var initial = Reviewed with { PlanCycle = plan, AircraftCycle = aircraft };
+        Replay(Reviewed with { PlanCycle = plan, AircraftCycle = aircraft }, expected, false);
+    }
+
+    private static NavigationEvidence Import(string? cycle, string? onboard, long revision, DateTimeOffset now)
+    {
+        var plan = FlightPlanCompatibility.Parse(cycle == "broken" ? "{" : cycle is null ? "" :
+            System.Text.Json.JsonSerializer.Serialize(new
+            {
+                origin = new { icao = "ZBAD" }, destination = new { icao = "ZSJN" },
+                general = new { airac = cycle }, navlog = new[] { new { ident = "TEST", lat = 1, lon = 2 } }
+            }));
+        NavigationSnapshot? snapshot = null;
+        if (onboard == "broken")
+            Assert.Throws<System.Text.Json.JsonException>(() => NavigationSnapshot.Parse("{"));
+        else if (onboard != null)
+            snapshot = new(Flight, now, onboard, [new("TEST",1,2)], null, null);
+        var result = NavigationCompatibility.Assess(Flight, plan, snapshot, null, false, now,
+            TrackingMode.Simulator, "2612", revision, revision);
+        Assert.NotEmpty(result.NextAction);
+        return result.Review.Evidence;
+    }
+
+    [Theory]
+    [InlineData("2612","2612",NavigationMode.MatchingLabels)]
+    [InlineData("2001","2001",NavigationMode.MatchingLabels)]
+    [InlineData("2612","2001",NavigationMode.Mismatch)]
+    [InlineData("2001","2612",NavigationMode.Mismatch)]
+    [InlineData(null,null,NavigationMode.Unavailable)]
+    [InlineData("broken","2612",NavigationMode.Partial)]
+    [InlineData("2612","broken",NavigationMode.Partial)]
+    public void Cca1234NavigationRecoveryReplay(string? plan, string? aircraft, NavigationMode expected) =>
+        Replay(Import(plan, aircraft, 1, DateTimeOffset.UnixEpoch), expected, true);
+
+    private static void Replay(NavigationEvidence initial, NavigationMode expected, bool disruptions)
+    {
+        long revision = 1;
         var session = new FlightContinuityEngine(Flight) { Navigation = initial, Levels = new(18000, 6000) };
         var fixture = new Fixture();
         var driver = new SimulationControllerDriver(session, fixture);
@@ -111,10 +147,25 @@ public sealed class SimulationControllerDriverTests
                 Assert.Contains("Confirm progress", Step()!.Message);
                 Assert.Equal(value.Kind, fixture.Last!.AwaitingReview);
                 Assert.Contains("位置和意向", driver.Receive("收到", Language.ChineseMandarin, now).Message);
-                session.Navigation = Reviewed; // external data correction, not authority
+                session.Navigation = disruptions ? Import("2612","2612", ++revision, now) : Reviewed;
+                // Explicit synthetic review by the controller, independent of the matching labels.
+                fixture.Verified = session.Navigation;
                 Step();
                 Assert.NotEqual(id, control.Current?.Id);
                 Assert.Equal(before, session.Phase);
+                Step(f => new Input.Issue(f, ++id, value, context));
+            }
+            if (disruptions)
+            {
+                // Even if the external verifier approves a new revision at the same cycle,
+                // the pending readback cannot cross the plan replacement.
+                var previous = fixture.Last!;
+                session.Navigation = fixture.Verified = Import("2612","2612", ++revision, now);
+                Step();
+                Assert.Equal(ClearanceStatus.Interrupted, control.Current!.Status);
+                Assert.Contains("Input declined", Step(_ =>
+                    new Input.Readback(previous, id, Flight.Callsign, value, context))!.Message);
+                Assert.Equal(ClearanceStatus.Interrupted, control.Current.Status);
                 Step(f => new Input.Issue(f, ++id, value, context));
             }
             Assert.Equal(ClearanceStatus.AwaitingReadback, control.Current!.Status);
@@ -123,6 +174,30 @@ public sealed class SimulationControllerDriverTests
             Step(f => new Input.Finish(f, id, context));
             Assert.Equal(ClearanceStatus.Completed, control.Current.Status);
             Assert.Null(fixture.Last!.AwaitingReview);
+        }
+
+        void ExplicitLevel(long id, ClearanceKind kind, int feet)
+        {
+            session.Navigation = initial;
+            var instruction = new ClearanceInstruction(kind, AltitudeFeet: feet);
+            var old = fixture.Last!;
+            now = now.AddSeconds(7);
+            session.Inputs.Publish(FlightSource.Simulator, null, now);
+            var loss = driver.Tick(now, En)!;
+            Assert.Equal(TrackingMode.PilotReports, loss.Tracking);
+            Assert.NotEmpty(loss.Message);
+            session.Inputs.Publish(FlightSource.Simulator, new(now.AddSeconds(-1), false, altitude, rate, speed), now);
+            Assert.Equal(TrackingMode.PilotReports, session.Inputs.Observe(now).Mode);
+            Assert.NotEmpty(driver.Receive("收到", Language.ChineseMandarin, now).Message);
+            Assert.Contains("Input declined", Step(_ => new Input.Issue(old, id, instruction, Origin))!.Message);
+            Assert.NotEqual(id, control.Current?.Id);
+            var issued = Step(f => new Input.Issue(f, id, instruction, Origin));
+            Assert.Contains(feet.ToString(), issued!.Message);
+            Assert.Equal(ClearanceStatus.AwaitingReadback, control.Current!.Status);
+            Step(f => new Input.Readback(f, id, Flight.Callsign, instruction, Origin));
+            Assert.Equal(ClearanceStatus.Active, control.Current.Status);
+            Step(f => new Input.Finish(f, id, Origin));
+            Assert.Equal(ClearanceStatus.Completed, control.Current.Status);
         }
 
         ReviewedRequest(1, Route, Origin);
@@ -146,23 +221,43 @@ public sealed class SimulationControllerDriverTests
         Assert.Equal(FlightPhase.Climb, session.Phase);
         Assert.Equal(ClearanceStatus.Completed, control.Current.Status);
         Receiver(ControllerPosition.Departure);
+        if (disruptions) ExplicitLevel(10, ClearanceKind.Climb, 18000);
         (altitude, rate) = (18000, 0);
         for (int i = 0; i < 16; i++) Step();
         Receiver(ControllerPosition.Center);
+        if (disruptions) ExplicitLevel(11, ClearanceKind.Descend, 6000);
         (altitude, rate) = (17000, -1200);
         Step();
         Step();
         Step();
         Receiver(ControllerPosition.Approach);
-        ReviewedRequest(5, Approach, Destination);
+        ReviewedRequest(20, Approach, Destination);
         (altitude, rate) = (4000, -500);
         Move(FlightMilestoneKind.ApproachEstablished, 180);
         altitude = 1400;
         Move(FlightMilestoneKind.FinalEstablished, 150);
         Receiver(ControllerPosition.Tower);
+        if (disruptions)
+        {
+            Step(f => new Input.Publish(f, new(Destination, now, now, false)));
+            Step(f => new Input.IssueRunway(f, 30, ClearanceKind.Land, "19"));
+            Assert.Equal(ClearanceStatus.AwaitingReadback, control.Current!.Status);
+            rate = 800;
+            Move(FlightMilestoneKind.GoAround, 160);
+            Assert.True(session.InGoAround);
+            Assert.Equal(ClearanceStatus.Interrupted, control.Current.Status);
+            Assert.NotEmpty(driver.Receive("roger", En, now).Message);
+            rate = -400;
+            Move(FlightMilestoneKind.ApproachEstablished, 175);
+            Assert.False(session.InGoAround);
+            Receiver(ControllerPosition.Approach);
+            ReviewedRequest(31, Approach, Destination);
+            Move(FlightMilestoneKind.FinalEstablished, 150);
+            Receiver(ControllerPosition.Tower);
+        }
         Step(f => new Input.Publish(f, new(Destination, now, now, false)));
-        Step(f => new Input.IssueRunway(f, 7, ClearanceKind.Land, "19"));
-        Step(f => new Input.Readback(f, 7, Flight.Callsign, new(ClearanceKind.Land, Runway: "19"), Destination));
+        Step(f => new Input.IssueRunway(f, 40, ClearanceKind.Land, "19"));
+        Step(f => new Input.Readback(f, 40, Flight.Callsign, new(ClearanceKind.Land, Runway: "19"), Destination));
         Assert.Equal(ClearanceStatus.Active, control.Current.Status);
         (onGround, altitude, rate, speed) = (true, 0, 0, 90);
         Move(FlightMilestoneKind.Touchdown, 90, Destination);
