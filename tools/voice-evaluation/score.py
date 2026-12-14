@@ -65,8 +65,15 @@ def stats(rows):
 
     positives = [r for r in rows if valid(r)]
     negatives = [r for r in rows if not valid(r)]
+    # Keep the negative-only FAR denominator stable. Separately count every
+    # unsafe acceptance once across ALL trials, including positive scripts
+    # without a final or with any missing/misrecognized required parameter.
+    unsafe = sum(r["accepted"] == "1" and
+                 (not valid(r) or r["final"] != "1" or
+                  any(r[p] != "1" for p in parameters(r["item"]))) for r in rows)
     return {
         "trials": len(rows),
+        "unsafe_accept": rate(unsafe, len(rows)),
         "missing_final": sum(r["final"] == "0" for r in rows),
         "exact_parameters": rate(sum(all(r[p] == "1" for p in parameters(r["item"])) for r in rows), len(rows)),
         "parameters": {p: rate(sum(r[p] == "1" for r in rows), sum(r[p] != "" for r in rows))
@@ -129,3 +136,4 @@ if __name__ == "__main__":
                 print(json.dumps(score(list(reader)), indent=2))
             except ValueError as error:
                 cli.error(str(error))
+
