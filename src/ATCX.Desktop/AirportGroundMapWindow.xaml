@@ -11,8 +11,13 @@
         <Border Grid.Column="0" Background="#17232D" CornerRadius="8" BorderBrush="#354653" BorderThickness="1" Margin="0,0,12,0">
             <Canvas x:Name="MapCanvas" ClipToBounds="True" SizeChanged="MapCanvas_SizeChanged"/>
         </Border>
-        <StackPanel Grid.Column="1">
+        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto"><StackPanel>
             <TextBlock Text="机场地面引导" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,12"/>
+            <WrapPanel Margin="0,0,0,8">
+                <Button Content="核验并启用" Padding="8,4" Click="ActivateGround"/>
+                <Button Content="回滚并复核" Padding="8,4" Margin="6,0,0,0" Click="RollbackGround"/>
+            </WrapPanel>
+            <TextBlock x:Name="ReviewStatus" Text="仅接受已审核的模拟地面包" TextWrapping="Wrap" Foreground="#FBBF24"/>
             <TextBlock x:Name="AirportText" Text="未加载机场" FontSize="15" Foreground="#93C5FD"/>
             <TextBlock x:Name="DatasetText" Text="等待机场数据" TextWrapping="Wrap" Margin="0,6,0,18"/>
             <TextBlock Text="飞机状态" FontWeight="Bold"/>
@@ -28,6 +33,6 @@
             <TextBlock Text="━ 动态路线   ▶ 本机机头方向" Foreground="#38BDF8"/>
             <TextBlock Text="● 等待点   ▧ 限制区域" Foreground="#F87171"/>
             <TextBlock Text="仅使用已加载数据绘图；无数据时不生成机场示意图。" Foreground="#FBBF24" TextWrapping="Wrap" Margin="0,18,0,0"/>
-        </StackPanel>
+        </StackPanel></ScrollViewer>
     </Grid>
 </Window>

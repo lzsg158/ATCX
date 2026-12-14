@@ -21,6 +21,8 @@ public partial class AirportGroundMapWindow : Window
     public void UpdateScene(AirportGroundDataset? airportDataset, GroundRoute? activeRoute,
         AircraftGroundSnapshot? aircraftSnapshot, GroundGuidanceResult? result)
     {
+        if (aircraftSnapshot is null || dataset?.Provenance != airportDataset?.Provenance) liveTrail.Clear();
+        var moved = aircraft?.ObservedAtUtc != aircraftSnapshot?.ObservedAtUtc;
         dataset = airportDataset;
         route = activeRoute;
         aircraft = aircraftSnapshot;
@@ -38,7 +40,7 @@ public partial class AirportGroundMapWindow : Window
         ProgressBar.Value = result?.RouteProgressPercent ?? 0;
         AlertsList.ItemsSource = result?.Alerts.Select(a => $"{a.Severity}: {a.MessageZh}\n{a.MessageEn}").ToArray()
             ?? Array.Empty<string>();
-        if (aircraftSnapshot is not null && aircraftSnapshot.OnGround)
+        if (moved && aircraftSnapshot is not null && aircraftSnapshot.OnGround)
         {
             liveTrail.Add(aircraftSnapshot.Position);
             if (liveTrail.Count > 180) liveTrail.RemoveAt(0);
@@ -53,7 +55,7 @@ public partial class AirportGroundMapWindow : Window
     }
 
     public void UpdateAircraftSnapshot(AircraftGroundSnapshot? snapshot) =>
-        UpdateScene(dataset, route, snapshot, guidance);
+        UpdateScene(dataset, null, snapshot, null);
 
     public void ConfigureAirportScene(AirportGroundDataset? airportDataset, GroundRoute? activeRoute,
         GroundGuidanceResult? result) =>

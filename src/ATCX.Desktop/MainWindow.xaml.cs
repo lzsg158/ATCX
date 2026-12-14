@@ -43,14 +43,16 @@ public partial class MainWindow : Window
 
         airportGroundMapWindow = new AirportGroundMapWindow { Owner = this };
         airportGroundMapWindow.Closed += (_, _) => airportGroundMapWindow = null;
-        airportGroundMapWindow.UpdateAircraftSnapshot(latestGroundSnapshot);
+        airportGroundMapWindow.BindGround(approvedGround, PaintGround);
+        PaintGround();
         airportGroundMapWindow.Show();
     }
 
     private void ResetGroundScene()
     {
         latestGroundSnapshot = null;
-        airportGroundMapWindow?.UpdateAircraftSnapshot(null);
+        latestGroundSample = null;
+        airportGroundMapWindow?.UpdateScene(null, null, null, null);
     }
 
     private void OpenFlight(object sender, RoutedEventArgs e)
@@ -273,7 +275,8 @@ public partial class MainWindow : Window
                         {
                             latestGroundSnapshot = new(new(telemetry.LatitudeDegrees, telemetry.LongitudeDegrees),
                                 telemetry.TrueHeadingDegrees, speed, ground, telemetry.ReceivedAtUtc);
-                            airportGroundMapWindow?.UpdateAircraftSnapshot(latestGroundSnapshot);
+                            latestGroundSample = sample;
+                            PaintGround();
                         }
                         else ResetGroundScene();
                     }
