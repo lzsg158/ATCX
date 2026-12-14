@@ -13,6 +13,7 @@ internal static class Program
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var flight = new FlightWindow(Array.Empty<SeatRow>());
         var radar = new RadarWindow();
+        ConflictReviewSmoke.Check(radar);
         var identity = new FlightIdentity("ZBAD", "ZSJN", "CCA1234", "A320");
         var manager = new PlanWindow(identity, PlanDraft.Manual(identity, "TRAINING"));
         if (((TextBox)manager.FindName("RouteBox")).Text != "TRAINING") throw new Exception("Editor binding");

@@ -9,25 +9,40 @@ public sealed class AccRadarAutomationMonitor
     private readonly AccConflictLifecycleTracker conflictLifecycle = new();
     private readonly AccHandoffCoordinator handoffCoordinator = new();
     private readonly AccControlAdvisor controlAdvisor = new();
+    private readonly AccConflictResolution resolution;
+
+    public AccResolutionReview? Resolution => resolution.Latest;
+
+    /// <summary>Validates currency for display/review only. Never authorizes a clearance.</summary>
+    public bool IsCurrentForReview(AccResolutionReview? review, DateTimeOffset nowUtc) =>
+        resolution.IsCurrentForReview(review, nowUtc);
 
     public AccRadarAutomationMonitor(AccSectorDirectory sectors, AccConflictDetector? conflictDetector = null)
     {
+        conflictDetector ??= new AccConflictDetector();
+        resolution = new AccConflictResolution(conflictDetector);
         engine = new AccAutomationEngine(sectors ?? throw new ArgumentNullException(nameof(sectors)), conflictDetector);
     }
 
-    public AccAutomationSnapshot Evaluate(IReadOnlyList<AccRadarTrack> radarTracks)
+    public AccAutomationSnapshot Evaluate(IReadOnlyList<AccRadarTrack> radarTracks) =>
+        Evaluate(radarTracks, DateTimeOffset.UtcNow);
+
+    /// <summary>Explicit evaluation clock for deterministic replay and observed-data expiry.</summary>
+    public AccAutomationSnapshot Evaluate(IReadOnlyList<AccRadarTrack>? radarTracks, DateTimeOffset nowUtc)
     {
-        ArgumentNullException.ThrowIfNull(radarTracks);
-        var eligibleTracks = radarTracks
-            .Where(x => x.Source is AccTrafficSource.OwnAircraft or AccTrafficSource.AiAircraft or AccTrafficSource.MultiplayerAircraft or AccTrafficSource.TrainingTarget or AccTrafficSource.UnclassifiedAircraft)
-            .ToArray();
+        radarTracks ??= [];
+        // Do not silently drop malformed entries and endorse a candidate against the remainder.
+        var invalid = radarTracks.Any(t => t is null || t.Position is null || !Enum.IsDefined(t.Source) ||
+            string.IsNullOrWhiteSpace(t.TrackId) || string.IsNullOrWhiteSpace(t.Callsign));
+        var eligibleTracks = invalid ? Array.Empty<AccRadarTrack>() : radarTracks.ToArray();
         var tracks = eligibleTracks
             .Select(x => new AccAircraftTrack(
                 x.Callsign, x.Position, x.AltitudeFeet,
                 x.GroundSpeedKnots ?? x.IndicatedAirspeedKnots,
                 NormalizeHeading(x.TrackDegrees),
                 null, CurrentSectorFor(x.TrackId), x.VerticalSpeedFpm,
-                turnRateEstimator.Update(x.TrackId, NormalizeHeading(x.TrackDegrees), x.UpdatedAtUtc)) { TrackId = x.TrackId })
+                x.UpdatedAtUtc <= nowUtc && double.IsFinite(x.TrackDegrees)
+                    ? turnRateEstimator.Update(x.TrackId, NormalizeHeading(x.TrackDegrees), x.UpdatedAtUtc) : 0) { TrackId = x.TrackId })
             .ToArray();
 
         var snapshot = engine.Evaluate(tracks);
@@ -39,21 +54,25 @@ public sealed class AccRadarAutomationMonitor
             else currentSectors[track.TrackId] = assignment.SectorId;
         }
 
-        var activeIds = radarTracks.Select(x => x.TrackId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var activeIds = eligibleTracks.Select(x => x.TrackId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var staleId in currentSectors.Keys.Where(x => !activeIds.Contains(x)).ToArray())
             currentSectors.Remove(staleId);
         turnRateEstimator.RemoveMissing(activeIds);
 
-        var nowUtc = eligibleTracks.Length == 0 ? DateTimeOffset.UtcNow : eligibleTracks.Max(x => x.UpdatedAtUtc).ToUniversalTime();
-        var conflictEvents = conflictLifecycle.Update(snapshot.Conflicts, nowUtc);
-        var activeConflicts = conflictLifecycle.GetActive(nowUtc);
+        resolution.Update(eligibleTracks, tracks, nowUtc);
+        var eventUtc = eligibleTracks.Length == 0 ? nowUtc : eligibleTracks.Max(x => x.UpdatedAtUtc).ToUniversalTime();
+        var conflictEvents = conflictLifecycle.Update(snapshot.Conflicts, eventUtc);
+        // Keep lifecycle hysteresis, but never reuse a vanished pair as a current review prompt.
+        var currentPairs = conflictEvents.Where(x => x.Phase != AccConflictPhase.Cleared)
+            .Select(x => x.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var visible = conflictLifecycle.GetActive(eventUtc).Where(x => currentPairs.Contains(x.Id)).ToArray();
         handoffCoordinator.Reconcile(eligibleTracks, currentSectors);
-        var handoffWorkflows = handoffCoordinator.UpdateRecommendations(snapshot.Handoffs, nowUtc);
+        var handoffWorkflows = handoffCoordinator.UpdateRecommendations(snapshot.Handoffs, eventUtc);
         return snapshot with
         {
             ConflictEvents = conflictEvents,
             HandoffWorkflows = handoffWorkflows,
-            ControlAdvisories = controlAdvisor.Build(activeConflicts)
+            ControlAdvisories = resolution.HasCurrentPicture ? controlAdvisor.Build(visible) : []
         };
     }
 

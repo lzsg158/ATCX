@@ -145,7 +145,14 @@ public partial class RadarWindow : Window
             UpdateTrafficEvidence(attribution.Where(x => TrafficAttribution.Fresh(x.ObservedAt, now)).ToArray());
             return;
         }
-        if (stale.Length == 0) return;
+        if (stale.Length == 0)
+        {
+            // Stationary training markers may stay drawn, but a review must expire.
+            if (automationMonitor?.Resolution is { Status: AccResolutionStatus.CandidateForReview } review &&
+                !automationMonitor.IsCurrentForReview(review, now))
+                EvaluateAutomation();
+            return;
+        }
         foreach (var track in stale) tracks.Remove(track.TrackId);
         RefreshTraffic();
     }
@@ -193,11 +200,13 @@ public partial class RadarWindow : Window
         {
             conflictAlerts = [];
             AutomationText.Text = "尚未加载模拟扇区数据";
+            ControlAdvisoryText.Text = "冲突建议暂停：未配置模拟扇区。";
             return;
         }
 
         var orderedTracks = tracks.Values.ToArray();
-        var snapshot = automationMonitor.Evaluate(orderedTracks);
+        var now = DateTimeOffset.UtcNow;
+        var snapshot = automationMonitor.Evaluate(orderedTracks, now);
         for (var i = 0; i < snapshot.Assignments.Count && i < orderedTracks.Length; i++)
         {
             var assignment = snapshot.Assignments[i];
@@ -222,9 +231,13 @@ public partial class RadarWindow : Window
             "待移交：" + string.Join("；", handoffs.Where(x => x.Status == AccHandoffStatus.Pending)
                 .Select(x => $"{x.Callsign} #{x.TrackId} → {x.ToSectorId} ({x.Frequency})").Take(3));
         EvaluateRouteTracking();
-        var advisories = snapshot.ControlAdvisories ?? [];
-        ControlAdvisoryText.Text = advisories.Count == 0 ? "管制建议：无" :
-            "人工复核：" + string.Join("；", advisories.Take(2).Select(x => $"{x.CallsignA}/{x.CallsignB}：复核速度/航向/高度方案"));
+        var review = automationMonitor.Resolution;
+        ControlAdvisoryText.Text = review is null ||
+            (review.Status == AccResolutionStatus.CandidateForReview && !automationMonitor.IsCurrentForReview(review, DateTimeOffset.UtcNow))
+            ? "冲突建议暂停：等待新的交通快照。" : review.Prompt;
+        if (snapshot.ControlAdvisories is { Count: > 0 } advisories)
+            ControlAdvisoryText.Text += " 区域人工复核：" +
+                string.Join("；", advisories.Take(2).Select(x => $"{x.CallsignA}/{x.CallsignB}"));
     }
 
     private void RadarCanvasSizeChanged(object sender, SizeChangedEventArgs e) => DrawRadar();
