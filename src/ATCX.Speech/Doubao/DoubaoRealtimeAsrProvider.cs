@@ -98,7 +98,7 @@ public sealed class DoubaoRealtimeAsrProvider : IAsrProvider
         }
 
         using var sessionCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        Task? receiveTask = null;
+        Task<string?>? receiveTask = null;
         var sendTask = SendAudioAndCloseAsync(socket, audio, sessionCancellation.Token);
 
         try
