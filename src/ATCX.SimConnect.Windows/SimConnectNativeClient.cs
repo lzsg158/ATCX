@@ -73,6 +73,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
 
     public bool IsConnected => connected;
     public string State => state;
+    public Task Completion => worker ?? Task.CompletedTask;
     public event EventHandler<string>? StatusChanged;
     public event EventHandler<SimConnectMessageHeader>? MessageReceived;
     public event EventHandler<SimConnectTelemetrySnapshot>? TelemetryUpdated;
@@ -354,12 +355,15 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         stop.Cancel();
-        if (worker is not null)
+        try
         {
-            try { await worker.ConfigureAwait(false); }
-            catch (OperationCanceledException) { }
+            if (worker is not null)
+            {
+                try { await worker.ConfigureAwait(false); }
+                catch (OperationCanceledException) { }
+            }
         }
-        stop.Dispose();
+        finally { stop.Dispose(); }
     }
 
     public sealed record SimConnectTrafficSnapshot(
