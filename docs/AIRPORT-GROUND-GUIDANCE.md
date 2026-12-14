@@ -10,7 +10,8 @@ Independent simulator-ground-guidance subsystem. It does not implement ATC Groun
 - Dataset provenance: version, source name/URI, publication/import timestamps, expiry, trust level.
 - Fail-closed checks for airport mismatch, dataset-version mismatch, expired data, invalid geometry, invalid/stale aircraft telemetry.
 - Stepwise turn instruction with target, distance, bearing, left/right/continue action, bilingual text, route progress.
-- Hold-short proximity and route-end hold-short advisories; restricted polygon occupancy alert.
+- Hold-short proximity and route-end hold-short advisories; when the aircraft reaches the route's hold-short node (within 25 m), the next instruction changes to an explicit bilingual STOP / HOLD SHORT instruction. If stationary on-ground at that point, movement state becomes Holding. This is a simulator advisory only and never a runway clearance.
+- Restricted polygon occupancy alert.
 - Explicit unverified-data warning. Synthetic or imported-but-unverified data is never represented as official airport geometry.
 
 ## Data trust policy
@@ -36,4 +37,4 @@ The WPF map does not yet expose an operator import workflow, and the importer ha
 
 ## Validation
 
-Unit tests cover route guidance, expiry, version mismatch, stale telemetry, trust warnings (including missing expiry), hold-short advisories, restricted-area detection, shortest-path planning/rejection cases, and GeoJSON geometry/provenance validation. Windows CI builds the full solution and runs the test suite. MSFS live visual validation and official AIP ground-data validation remain outstanding.
+Unit tests cover route guidance, expiry, version mismatch, stale telemetry, trust warnings (including missing expiry), hold-short approach/stop behavior, restricted-area detection, shortest-path planning/rejection cases, and GeoJSON geometry/provenance validation. Windows CI builds the full solution and runs the test suite. MSFS live visual validation and official AIP ground-data validation remain outstanding.
