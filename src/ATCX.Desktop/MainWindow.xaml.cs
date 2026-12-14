@@ -202,15 +202,15 @@ public partial class MainWindow : Window
                 await ReleaseSimulatorAsync();
                 client = new SimConnectNativeClient("ATCX");
                 simConnectClient = client;
-                client.StatusChanged += (_, message) => Dispatcher.Invoke(() =>
+                client.StatusChanged += (_, message) => Dispatcher.BeginInvoke(new Action(() =>
                 {
                     if (!ReferenceEquals(simConnectClient, client)) return;
                     if (message == "Disconnected") flightWindow?.Publish(null);
                     Status.Text = message;
                     SimulatorBadge.Text = message.StartsWith("Connected;", StringComparison.Ordinal)
                         ? "●  SimConnect 已连接" : "●  " + message;
-                });
-                client.TrafficUpdated += (_, traffic) => Dispatcher.Invoke(() =>
+                }));
+                client.TrafficUpdated += (_, traffic) => Dispatcher.BeginInvoke(new Action(() =>
                 {
                     if (!ReferenceEquals(simConnectClient, client)) return;
                     var tracks = traffic.Select(item => ATCX.Core.Acc.SimConnectAccTrackAdapter.FromAiAircraft(
@@ -219,8 +219,8 @@ public partial class MainWindow : Window
                         item.ReceivedAtUtc, item.VerticalSpeedFpm)).ToArray();
                     radarWindow?.UpdateTrafficTracks(tracks);
                     Status.Text = $"已接收模拟器 AI 飞机目标：{tracks.Length} 架";
-                });
-                client.TelemetryUpdated += (_, telemetry) => Dispatcher.Invoke(() =>
+                }));
+                client.TelemetryUpdated += (_, telemetry) => Dispatcher.BeginInvoke(new Action(() =>
                 {
                     if (!ReferenceEquals(simConnectClient, client)) return;
                     if (telemetry.OnGround is bool ground && telemetry.GroundSpeedKnots is double speed)
@@ -239,7 +239,7 @@ public partial class MainWindow : Window
                     {
                         Status.Text = "收到无效飞机位置，暂不绘制雷达目标。";
                     }
-                });
+                }));
 
                 Status.Text = "正在启动 SimConnect 连接……请先启动 MSFS 2024 并载入飞机。";
                 await client.StartAsync(cancellationToken);
