@@ -51,7 +51,7 @@ public class FlightPlanCompatibilityTests
             """);
 
         Assert.True(result.IsValid);
-        Assert.Equal(FlightPlanFormat.JsonV2, result.Format);
+        Assert.Equal(FlightPlanFormat.JsonLegacy, result.Format);
         Assert.Equal("2001", result.Navigation.PlanCycle);
         Assert.Equal(NavigationMode.MatchingLabels,
             (result.Navigation with { AircraftCycle = "2001" }).Compare(Case));
