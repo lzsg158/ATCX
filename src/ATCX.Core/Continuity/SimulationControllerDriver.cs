@@ -1,0 +1,209 @@
+using ATCX.Core.Acc;
+using ATCX.Core.Control;
+using ATCX.Core.Domain;
+using ATCX.Core.Engine;
+
+namespace ATCX.Core.Continuity;
+
+/// <summary>Immutable pre-dispatch view, not a second clearance authority. A new
+/// object is created for each poll (including after a confirmed resume).</summary>
+public sealed record SimulationFrame(FlightCheckpoint State, NavigationEvidence Navigation,
+    FlightObservation Observation, ControllerPosition Owner, ControllerPosition? Target,
+    long HandoffId, AccHandoffStatus? HandoffStatus, ClearanceRecord? Current,
+    bool Connected, ClearanceKind? AwaitingReview);
+
+/// <summary>Trusted, local simulation adapter only. Both methods must be nonblocking.
+/// Poll may return one explicit input for exactly this frame, or null when idle.
+/// Never re-stamp queued inputs, infer receiver acceptance/readback from time or
+/// movement, or treat matching AIRAC labels as a reviewed route reference.</summary>
+public interface ISimulationController
+{
+    SimulationInput? Poll(SimulationFrame frame);
+    bool VerifyReference(FlightIdentity flight, NavigationEvidence navigation, ClearanceInstruction instruction);
+}
+
+public abstract record SimulationInput(SimulationFrame Frame)
+{
+    public sealed record Issue(SimulationFrame Frame, long Id, ClearanceInstruction Instruction,
+        OperationalContext? Context) : SimulationInput(Frame);
+    public sealed record IssueRunway(SimulationFrame Frame, long Id, ClearanceKind Kind,
+        string Runway) : SimulationInput(Frame);
+    public sealed record Readback(SimulationFrame Frame, long Id, string Callsign,
+        ClearanceInstruction Echo, OperationalContext? Context) : SimulationInput(Frame);
+    public sealed record Finish(SimulationFrame Frame, long Id, OperationalContext? Context) : SimulationInput(Frame);
+    public sealed record Cancel(SimulationFrame Frame, long Id) : SimulationInput(Frame);
+    public sealed record Offer(SimulationFrame Frame, ControllerPosition To) : SimulationInput(Frame);
+    public sealed record Respond(SimulationFrame Frame, long Id, ControllerPosition By,
+        AccHandoffStatus Response) : SimulationInput(Frame);
+    public sealed record Link(SimulationFrame Frame, bool Connected) : SimulationInput(Frame);
+    public sealed record Publish(SimulationFrame Frame, RunwayEvidence Evidence) : SimulationInput(Frame);
+    public sealed record Withdraw(SimulationFrame Frame, string Airport, string Runway) : SimulationInput(Frame);
+    public sealed record Movement(SimulationFrame Frame, FlightMilestone Milestone) : SimulationInput(Frame);
+}
+
+/// <summary>Single-threaded simulation host. All authority/evidence checks remain in
+/// FlightAutomation, its ClearanceSession and shared runway gate. There is no default
+/// controller, generated procedure, plan-to-clearance conversion or scripted reply.</summary>
+public sealed class SimulationControllerDriver
+{
+    private readonly ISimulationController? source;
+    private ClearanceKind? awaitingReview;
+    private bool verificationFailed;
+
+    public FlightAutomation Automation { get; }
+
+    public SimulationControllerDriver(FlightContinuityEngine session, ISimulationController? source = null,
+        RunwaySafetyGate? runway = null, DateTimeOffset? resumedAt = null)
+    {
+        this.source = source;
+        bool Verify(ClearanceInstruction instruction)
+        {
+            try { return source?.VerifyReference(session.Flight, session.Navigation, instruction) == true; }
+            catch (Exception) { verificationFailed = true; return false; }
+        }
+        Automation = new(session, Verify, runway, resumedAt);
+    }
+
+    public FlightContact Receive(string text, Language language, DateTimeOffset now)
+    {
+        var previous = Automation.Clearances.Current;
+        var call = Automation.Receive(text, language, now);
+        TrackReview(previous);
+        return Explain(call);
+    }
+
+    public FlightContact? Tick(DateTimeOffset now, Language language)
+    {
+        var session = Automation.Session;
+        if (session.IsLate(now) || session.Phase == FlightPhase.Parked) return null;
+        var control = Automation.Clearances;
+        var seats = Automation.Handoffs;
+        var frame = new SimulationFrame(session.Capture(now), session.Navigation, session.Inputs.Observe(now),
+            seats.Owner, seats.Target, seats.Id, seats.Pending?.Status, control.Current,
+            control.Connected, awaitingReview);
+        SimulationInput? input = null;
+        verificationFailed = false;
+        try { input = source?.Poll(frame); }
+        catch (Exception)
+        {
+            // Fail closed; recovery requires an explicit link-up and fresh inputs.
+            Automation.SetConnected(false, now);
+        }
+
+        FlightContact? movement = null;
+        var accepted = true;
+        if (input is not null)
+        {
+            if (!ReferenceEquals(input.Frame, frame)) accepted = false;
+            else if (input is SimulationInput.Movement observation)
+            {
+                movement = Automation.Observe(observation.Milestone, now, language);
+                accepted = movement is not null;
+            }
+            else accepted = Dispatch(input, now);
+        }
+
+        // Always run the heartbeat, including on provider faults and invalid input.
+        var heartbeat = Automation.Tick(now, language);
+        var call = movement ?? heartbeat;
+        if (movement is not null && heartbeat is not null && movement.Message != heartbeat.Message)
+            call = movement with { Message = movement.Message + " " + heartbeat.Message };
+
+        if (input is SimulationInput.Issue { Instruction.Kind: ClearanceKind.Route or ClearanceKind.Approach } issue &&
+            ReferenceEquals(issue.Frame, frame) && !accepted && control.Current?.Status is not
+                (ClearanceStatus.AwaitingReadback or ClearanceStatus.Active or ClearanceStatus.Executing))
+            awaitingReview = issue.Instruction.Kind;
+        TrackReview(frame.Current);
+
+        var zh = language == Language.ChineseMandarin;
+        string? notice = null;
+        if (verificationFailed)
+            notice = zh ? "核验服务不可用，请报告位置并重新核验。" :
+                "Verification unavailable. Report position and request a fresh review.";
+        else if (!accepted)
+            notice = input switch
+            {
+                SimulationInput.IssueRunway => zh ? "跑道许可未签发，请核实跑道和交通后重新申请。" :
+                    "Runway clearance withheld. Verify runway and traffic before a new request.",
+                SimulationInput.Offer or SimulationInput.Respond => zh ? "移交未生效，请核对当前席位并重新协调。" :
+                    "Handoff action declined. Check ownership and coordinate again.",
+                _ => zh ? "输入未生效，请核对当前状态后重新提交。" :
+                    "Input declined. Check current state and submit fresh input."
+            };
+        else if (input is SimulationInput.Offer or SimulationInput.Respond)
+            notice = zh ? $"当前管制席位：{seats.Owner}。请核对移交状态。" :
+                $"Current owner: {seats.Owner}. Check handoff status.";
+        if (notice is not null)
+        {
+            call ??= session.Contact(now, language);
+            call = call with { Message = call.Message + " " + notice };
+        }
+        return call is null ? null : Explain(call);
+    }
+
+    // Track only the kind to re-request, never a rejected reference. A new
+    // review and explicit re-issue are required even after navigation recovers.
+    private void TrackReview(ClearanceRecord? previous)
+    {
+        var phase = Automation.Session.Phase;
+        if (Automation.Clearances.Current is { Instruction.Kind: ClearanceKind.Route or ClearanceKind.Approach } item)
+        {
+            if (item.Status == ClearanceStatus.Interrupted && item != previous)
+                awaitingReview = item.Instruction.Kind;
+            if (item.Status is ClearanceStatus.AwaitingReadback or ClearanceStatus.Active)
+                awaitingReview = null;
+        }
+        if (awaitingReview == ClearanceKind.Route && phase != FlightPhase.AtStand ||
+            awaitingReview == ClearanceKind.Approach && phase is not (FlightPhase.Approach or FlightPhase.Descent))
+            awaitingReview = null;
+    }
+
+    private FlightContact Explain(FlightContact call)
+    {
+        if (call.Phase == FlightPhase.Parked) return call;
+        var zh = call.Language == Language.ChineseMandarin;
+        string? note = null;
+        if (source is null)
+            note = zh ? "未接入模拟管制器，仅按机组报告跟进；请报告位置和意向。" :
+                "No simulation controller. Report position and intentions; advisory only.";
+        else if (awaitingReview is not null || call.Navigation != NavigationMode.MatchingLabels &&
+            call.Phase is FlightPhase.AtStand or FlightPhase.Descent or FlightPhase.Approach)
+        {
+            var route = call.Phase == FlightPhase.AtStand;
+            note = zh ? (route ? "航路许可暂缓。" : "进近许可暂缓。") + "请报告位置和意向，核对资料后重新申请。" :
+                (route ? "Route" : "Approach") + " clearance withheld. Report position and intentions, verify data and request a new review.";
+        }
+        return note is null ? call : call with { Message = call.Message + " " + note };
+    }
+
+    private bool Dispatch(SimulationInput input, DateTimeOffset now)
+    {
+        var control = Automation.Clearances;
+        switch (input)
+        {
+            case SimulationInput.Issue x: return control.TryIssue(x.Id, x.Instruction, x.Context, now);
+            case SimulationInput.IssueRunway x:
+                return control.TryIssueRunway(x.Id, x.Kind, x.Runway, Automation.Runway, now);
+            case SimulationInput.Readback x: return control.TryReadback(x.Id, x.Callsign, x.Echo, x.Context, now);
+            case SimulationInput.Finish x: return control.TryComplete(x.Id, x.Context, now);
+            case SimulationInput.Cancel x: return control.TryCancel(x.Id, now);
+            case SimulationInput.Offer x: return Automation.Offer(x.To, now);
+            case SimulationInput.Respond x:
+                return x.Response switch
+                {
+                    AccHandoffStatus.Accepted => Automation.Accept(x.Id, x.By, now),
+                    AccHandoffStatus.Completed => Automation.Complete(x.Id, x.By, now),
+                    AccHandoffStatus.Rejected => Automation.Reject(x.Id, x.By, now),
+                    _ => false
+                };
+            case SimulationInput.Link x:
+                Automation.SetConnected(x.Connected, now);
+                return control.Connected == x.Connected;
+            case SimulationInput.Publish x: return Automation.Runway.Publish(x.Evidence, now);
+            case SimulationInput.Withdraw x:
+                Automation.Runway.Withdraw(x.Airport, x.Runway, now);
+                return true;
+            default: return false;
+        }
+    }
+}

@@ -23,7 +23,8 @@ public partial class FlightWindow : Window
     private FlightContinuityEngine? session;
     // A single gate per host. Without a trusted provider, no runway evidence is published.
     private static readonly RunwaySafetyGate runwayGate = new();
-    private FlightAutomation? automation;
+    private ISimulationController? controller;
+    private SimulationControllerDriver? driver;
     private FlightSample? latest;
     private FlightSample? latestAircraftAdapter;
     private readonly List<IAircraftTelemetryAdapter> aircraftAdapters = new();
@@ -38,6 +39,15 @@ public partial class FlightWindow : Window
         InitializeComponent();
         Pilot.ItemsSource = FlightDialogue.Vocabulary(Selected);
         clock.Tick += (_, _) => Pulse();
+    }
+
+    /// <summary>Attach a trusted, nonblocking training adapter before Start/Resume.
+    /// Without one, the same clock and pilot reports continue in advisory mode.</summary>
+    public void RegisterSimulationController(ISimulationController source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (session is not null) throw new InvalidOperationException("Register the controller before starting a flight.");
+        controller = source;
     }
 
     public void Publish(FlightSample? sample)
@@ -93,8 +103,7 @@ public partial class FlightWindow : Window
         session = next;
         checkpoint = null;
         ResumeButton.IsEnabled = false;
-        // Desktop reports remain training-only; a verified clearance provider is not configured here.
-        automation = new FlightAutomation(session, runway: runwayGate, resumedAt: sender == ResumeButton ? now : null);
+        driver = new SimulationControllerDriver(session, controller, runwayGate, resumedAt: sender == ResumeButton ? now : null);
         if (aircraftAdapters.Count > 0)
         {
             try
@@ -125,8 +134,8 @@ public partial class FlightWindow : Window
         playback?.Cancel();
         listening?.Cancel();
         var now = DateTimeOffset.UtcNow;
-        // Ending a session withdraws any pending simulation instruction and releases its lease.
-        automation?.SetConnected(false, now);
+        // Ending a session withdraws authority; unconfirmed runway motion remains protected.
+        driver?.Automation.SetConnected(false, now);
         if (session is { Phase: not FlightPhase.Parked })
         {
             try { checkpoint = session.Capture(now); }
@@ -139,7 +148,7 @@ public partial class FlightWindow : Window
         var coordinator = adapterCoordinator;
         adapterCoordinator = null;
         session = null;
-        automation = null;
+        driver = null;
         if (coordinator is not null)
         {
             try { await coordinator.DisposeAsync(); }
@@ -199,9 +208,9 @@ public partial class FlightWindow : Window
 
     private void Pulse()
     {
-        if (session is null || automation is null) return;
+        if (session is null || driver is null) return;
         session.Navigation = CurrentPlan();
-        if (automation.Tick(DateTimeOffset.UtcNow, Selected) is { } call) Display(call);
+        if (driver.Tick(DateTimeOffset.UtcNow, Selected) is { } call) Display(call);
     }
 
     private void PilotKey(object sender, KeyEventArgs e)
@@ -213,7 +222,7 @@ public partial class FlightWindow : Window
 
     private void Send(object sender, RoutedEventArgs e)
     {
-        if (session is null || automation is null) { Feedback.Text = "请先开始航班。"; return; }
+        if (session is null || driver is null) { Feedback.Text = "请先开始航班。"; return; }
         if (string.IsNullOrWhiteSpace(Pilot.Text)) return;
         listening?.Cancel();
         var input = Pilot.Text.Trim();
@@ -222,7 +231,7 @@ public partial class FlightWindow : Window
         Feedback.Text = "";
         Write("PILOT", input);
         session.Navigation = CurrentPlan();
-        Display(automation.Receive(input, Selected, DateTimeOffset.UtcNow));
+        Display(driver.Receive(input, Selected, DateTimeOffset.UtcNow));
     }
 
     private void Write(string source, string text)
@@ -245,7 +254,7 @@ public partial class FlightWindow : Window
         Summary.Text = $"{situation} {contact.Phase}   /   {contact.Seat}     ·     {contact.Tracking}     ·     NAV  {contact.Navigation}";
         Write(contact.Seat.ToString(), contact.Message);
         playback?.Cancel();
-        if (automation?.Clearances.Connected == false)
+        if (driver?.Automation.Clearances.Connected == false)
         {
             AudioInfo.Text = "通信中断，仅文字跟进";
             return;
