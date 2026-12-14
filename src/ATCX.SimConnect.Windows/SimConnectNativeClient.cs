@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace ATCX.SimConnect.Windows;
 
+[UnmanagedFunctionPointer(CallingConvention.StdCall)]
 internal delegate void SimConnectDispatchProc(IntPtr data, uint size, IntPtr context);
 
 internal interface ISimConnectNativeApi
