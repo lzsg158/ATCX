@@ -64,6 +64,9 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     private readonly string clientName;
     private readonly ISimConnectNativeApi native;
     private readonly CancellationTokenSource stop = new();
+    private readonly object lifecycleGate = new();
+    private bool disposed;
+    private Task? disposeTask;
     private readonly Dictionary<uint, SimConnectTrafficSnapshot> trafficSnapshot = new();
     private DateTimeOffset nextTrafficRequestUtc = DateTimeOffset.MinValue;
     private Task? worker;
@@ -109,8 +112,12 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     /// </summary>
     public Task StartAsync(CancellationToken cancellationToken = default)
     {
-        if (worker is not null) throw new InvalidOperationException("SimConnect client has already been started.");
-        worker = Task.Run(() => RunAsync(cancellationToken), CancellationToken.None);
+        lock (lifecycleGate)
+        {
+            if (disposed) throw new ObjectDisposedException(nameof(SimConnectNativeClient));
+            if (worker is not null) throw new InvalidOperationException("SimConnect client has already been started.");
+            worker = Task.Run(() => RunAsync(cancellationToken), CancellationToken.None);
+        }
         return connectionStarted.Task.WaitAsync(cancellationToken);
     }
 
@@ -353,14 +360,27 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         return IntPtr.Zero;
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        stop.Cancel();
+        lock (lifecycleGate)
+        {
+            if (disposeTask is null)
+            {
+                disposed = true;
+                stop.Cancel();
+                disposeTask = DisposeCoreAsync(worker);
+            }
+            return new ValueTask(disposeTask);
+        }
+    }
+
+    private async Task DisposeCoreAsync(Task? runningWorker)
+    {
         try
         {
-            if (worker is not null)
+            if (runningWorker is not null)
             {
-                try { await worker.ConfigureAwait(false); }
+                try { await runningWorker.ConfigureAwait(false); }
                 catch (OperationCanceledException) { }
             }
         }
