@@ -225,6 +225,8 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 
 ## Verified repository snapshot — 2026-12-15 (UTC+8)
 
+- Current module sections 1–9 contain **131 tracked checklist items: 68 with code/CI evidence and 63 still open**. This is an implementation-evidence ratio, not a released-feature percentage; real MSFS/device/online-provider acceptance remains separately unchecked.
+
 - PR #10: `a12c50d2` → integration/core-vertical-navigation; Draft; CI 868/868.
 - PR #13: `1450d027` → parallel/i-integration; Draft; CI 359/359, traffic 54/54, Windows WPF passed; still needs sync. Fixed-base joint branch `485c121d` CI 863/863.
 - PR #20: `53201cca` → parallel/i-integration; Draft; canonical integration candidate.
