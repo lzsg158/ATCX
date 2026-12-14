@@ -311,3 +311,12 @@
 - 将原生状态事件的 UI 更新改为异步 Dispatcher 投递，避免关闭窗口时 UI 线程等待 worker、worker 又同步等待 UI 的死锁。
 - CI run 49182456505（提交 20e8774）：Release 构建成功，0 warnings、0 errors；156/156 tests passed。
 - 这些自动化测试证明托管生命周期与错误路径可控；不证明真实 SimConnect.dll 版本、MSFS 2024 进程退出行为、断线后实际重连成功或机模兼容。以上仍需 Windows 实机验证。
+
+### 阶段 9 · SimConnect 生命周期收尾与并发释放（2026-12-14）
+- 将 StartAsync 与 DisposeAsync 生命周期操作置于同一锁保护；DisposeAsync 共享单一释放任务，重复及并发调用不会重复关闭句柄或重复 Dispose CancellationTokenSource。
+- 禁止释放后再次启动客户端；允许未启动客户端安全释放。
+- RunAsync 在调用 SimConnect_Open 前检查取消令牌，避免已取消的启动请求仍打开原生句柄。
+- 新增预取消启动、外部取消运行中 Dispatch、释放前启动保护，以及并发 Dispose 测试。
+- CI run 49192978342（提交 7640a17）：159/159 tests passed，0 warnings、0 errors。
+- CI run 49193101717（提交 89c5807）：159/159 tests passed，0 warnings、0 errors。
+- 仍未进行 Windows/MSFS 实机故障注入；原生 API 是否会在异常关机时阻塞、驱动实际重连、真实 SDK ABI/数据布局，必须在实机验证。
