@@ -61,7 +61,7 @@ public class TelemetryIsolationTests
     }
 
     [Fact]
-    public async Task MissingNativeDllOrOpenFailureIsReportedWithoutLeakingHandle()
+    public async Task NativeOpenFailureIsReportedWithoutLeakingHandle()
     {
         var api = new FakeNativeApi { OpenResult = unchecked((int)0x80004005) };
         var client = new SimConnectNativeClient(api);
