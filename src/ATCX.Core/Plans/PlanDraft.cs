@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
@@ -7,9 +8,17 @@ using ATCX.Core.Continuity;
 
 namespace ATCX.Core.Plans;
 
+public sealed record ImportedIdentity(FlightPlanFormat Format, string? Origin, string? Destination,
+    string? Callsign, string? Aircraft);
+
 /// <summary>The route string may contain airways and DCT. Never treat its tokens as verified fixes.</summary>
 public sealed record PlanDraft(FlightPlanImportResult Plan, string Route, bool IsManual)
 {
+    // Unedited OFPs keep the original fields in Plan. A derived manual draft preserves
+    // only their provenance, separately from the pilot's selection. Omit null for v1 cache hashes.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImportedIdentity? DerivedFrom { get; init; }
+
     internal const int MaxBytes = 8 * 1024 * 1024;
     public bool HasEndpoints => Plan.Navigation is { } nav && Airport(nav.Origin) && Airport(nav.Destination);
     private static bool Airport(string? value) => value != null && Regex.IsMatch(value, @"\A[A-Za-z]{4}\z");
@@ -49,11 +58,17 @@ public sealed record PlanDraft(FlightPlanImportResult Plan, string Route, bool I
     public PlanDraft Edit(FlightIdentity flight, string text)
     {
         var route = Normalize(text);
-        if (flight.Origin.Equals(Plan.Navigation.Origin, StringComparison.OrdinalIgnoreCase) &&
-            flight.Destination.Equals(Plan.Navigation.Destination, StringComparison.OrdinalIgnoreCase) &&
-            route == Route)
+        static bool Same(string? declared, string? selected) =>
+            !string.IsNullOrWhiteSpace(declared) &&
+            string.Equals(declared.Trim(), selected?.Trim(), StringComparison.OrdinalIgnoreCase);
+
+        if (Same(Plan.Navigation.Origin, flight.Origin) && Same(Plan.Navigation.Destination, flight.Destination) &&
+            Same(Plan.Callsign, flight.Callsign) && Same(Plan.Aircraft, flight.Aircraft) && route == Route)
             return this;
-        return Manual(flight, route);
+
+        var source = IsManual ? DerivedFrom : new ImportedIdentity(Plan.Format,
+            Plan.Navigation.Origin, Plan.Navigation.Destination, Plan.Callsign, Plan.Aircraft);
+        return Manual(flight, route) with { DerivedFrom = source };
     }
 
     public static PlanDraft Manual(FlightIdentity flight, string text)

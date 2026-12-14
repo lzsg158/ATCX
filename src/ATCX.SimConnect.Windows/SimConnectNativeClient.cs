@@ -1,3 +1,4 @@
+using ATCX.Core.Continuity;
 using System.Runtime.InteropServices;
 
 namespace ATCX.SimConnect.Windows;
@@ -16,6 +17,8 @@ internal interface ISimConnectNativeApi
         uint objectId, uint period, uint flags, uint origin, uint interval, uint limit);
     int SimConnect_RequestDataOnSimObjectType(IntPtr handle, uint requestId, uint definitionId,
         uint radiusMeters, uint objectType);
+    int SimConnect_SubscribeToSystemEvent(IntPtr handle, uint eventId, string name) =>
+        throw new NotSupportedException();
     int SimConnect_Close(IntPtr handle);
 }
 
@@ -49,6 +52,22 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     // MSFS 2024 SDK SIMCONNECT_DATATYPE. Zero is INVALID.
     private const uint Float64 = 4, String32 = 6;
     private const uint Radio = 3;
+    private const uint ReceiveFileEvent = 6, AircraftLoaded = 101, FlightLoaded = 102;
+    private static long serial;
+    private long generation = Interlocked.Increment(ref serial);
+    private uint requestOffset;
+    private bool renewing, loadEvents, radioRequested;
+    private DateTimeOffset? lastPrimary;
+    public long Generation => Interlocked.Read(ref generation);
+    public event EventHandler? SourceChanged;
+
+    private const uint Title = 6, String128 = 8;
+    private bool titleRequested;
+    private string? title;
+    private DateTimeOffset titleAt;
+    private const uint Gps = 5;
+    private bool gpsRequested;
+    private SimulatorNavigation? gps;
     private const uint FbwPhase = 4;
     private bool phaseRequested;
     private FbwFlightPhase? phaseHint;
@@ -63,6 +82,31 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             "FENIX" => AircraftFamily.Fenix,
             "PMDG" => AircraftFamily.Pmdg,
             _ => AircraftFamily.Unknown
+        };
+
+    // TITLE is an inference, never an SDK handshake. Ambiguous titles cannot bind an adapter.
+    internal static AircraftFamily DetectFamily(string? title)
+    {
+        var words = System.Text.RegularExpressions.Regex.Split(title?.ToUpperInvariant() ?? "", "[^A-Z0-9]+");
+        var fbw = words.Contains("A32NX") || words.Contains("FLYBYWIRE") && words.Contains("A320NEO");
+        var fenix = words.Contains("FENIX") && words.Contains("A320");
+        var pmdg = words.Contains("PMDG");
+        return (fbw, fenix, pmdg) switch
+        {
+            (true, false, false) => AircraftFamily.FbwA32Nx,
+            (false, true, false) => AircraftFamily.Fenix,
+            (false, false, true) => AircraftFamily.Pmdg,
+            _ => AircraftFamily.Unknown
+        };
+    }
+
+    internal static string? SelectFamily(AircraftFamily configured, AircraftFamily detected) =>
+        configured != detected ? null : detected switch
+        {
+            AircraftFamily.FbwA32Nx => "FBW_A32NX",
+            AircraftFamily.Fenix => "FENIX",
+            AircraftFamily.Pmdg => "PMDG",
+            _ => null
         };
 
     // FlyByWire A32NX developer API. A missing global LVar can read as 0,
@@ -159,10 +203,16 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             if (hr < HResultOk || handle == IntPtr.Zero)
                 Marshal.ThrowExceptionForHR(hr < HResultOk ? hr : unchecked((int)0x80004005));
 
+            var aircraftEvents = TryOptional(() => Subscribe(handle, AircraftLoaded, "AircraftLoaded"), "AircraftLoaded");
+            var flightEvents = TryOptional(() => Subscribe(handle, FlightLoaded, "FlightLoaded"), "FlightLoaded");
+            loadEvents = aircraftEvents && flightEvents;
             RegisterTelemetry(handle, DefinitionTelemetry, TelemetryVariables);
             if (Family == AircraftFamily.FbwA32Nx)
                 phaseRequested = TryOptional(() => RegisterTelemetry(handle, FbwPhase, ["L:A32NX_FMGC_FLIGHT_PHASE"]), "FBW FMGC");
-            var com = TryOptional(() => RegisterTelemetry(handle, Radio, RadioVariables), "COM");
+            titleRequested = TryOptional(() => RegisterOptionalFields(handle, Title,
+                [("TITLE", "NULL", String128)]), "TITLE");
+            gpsRequested = TryOptional(() => RegisterGps(handle), "GPS");
+            var com = radioRequested = TryOptional(() => RegisterTelemetry(handle, Radio, RadioVariables), "COM");
             var traffic = TryOptional(() => RegisterTrafficDefinition(handle), "AI");
             if (traffic) TryOptional(() => RequestTrafficSnapshot(handle), "AI");
             nextTrafficRequestUtc = DateTimeOffset.UtcNow.AddMilliseconds(TrafficRefreshMilliseconds);
@@ -172,6 +222,8 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
 
             while (!linked.IsCancellationRequested)
             {
+                ExpireSource(DateTimeOffset.UtcNow);
+                if (renewing) RenewRequests(handle);
                 var dispatchHr = native.SimConnect_CallDispatch(handle, DispatchCallback, IntPtr.Zero);
                 if (dispatchHr < HResultOk)
                     Marshal.ThrowExceptionForHR(dispatchHr);
@@ -215,6 +267,54 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         }
     }
 
+    private void Subscribe(IntPtr handle, uint id, string name)
+    {
+        var hr = native.SimConnect_SubscribeToSystemEvent(handle, id, name);
+        if (hr < 0) Marshal.ThrowExceptionForHR(hr);
+    }
+
+    private void ExpireSource(DateTimeOffset now)
+    {
+        if (lastPrimary is { } at && (now - at).TotalSeconds is < 0 or > 5 ||
+            title != null && (now - titleAt).TotalSeconds is < 0 or > 5)
+            InvalidateSource();
+    }
+
+    private void InvalidateSource()
+    {
+        title = null;
+        gps = null;
+        phaseHint = null;
+        radioValues = null;
+        lastPrimary = null;
+        if (renewing) return;
+        renewing = true;
+        Interlocked.Exchange(ref generation, Interlocked.Increment(ref serial));
+        SourceChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    // Change request IDs as well as clearing values. Frames queued before the load
+    // must not be stamped with the new aircraft generation. Leave AI traffic alone.
+    private void RenewRequests(IntPtr handle)
+    {
+        var previous = requestOffset;
+        requestOffset = checked(previous + 16);
+        void Renew(uint definition)
+        {
+            native.SimConnect_RequestDataOnSimObject(handle, previous + definition, definition,
+                UserObjectId, 0, 0, 0, 0, 0);
+            int hr = native.SimConnect_RequestDataOnSimObject(handle, requestOffset + definition,
+                definition, UserObjectId, SimConnectPeriodSecond, 0, 0, 0, 0);
+            if (hr < 0) Marshal.ThrowExceptionForHR(hr);
+        }
+        if (titleRequested) titleRequested = TryOptional(() => Renew(Title), "TITLE");
+        Renew(DefinitionTelemetry);
+        if (gpsRequested) gpsRequested = TryOptional(() => Renew(Gps), "GPS");
+        if (phaseRequested) phaseRequested = TryOptional(() => Renew(FbwPhase), "FBW FMGC");
+        if (radioRequested) radioRequested = TryOptional(() => Renew(Radio), "COM");
+        renewing = false;
+    }
+
     private bool TryOptional(Action action, string name)
     {
         try { action(); return true; }
@@ -239,6 +339,12 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         if (header.MessageId == 3) stop.Cancel(); // SIMCONNECT_RECV_ID_QUIT
         if (header.MessageId == 1) SetState("SimConnect reported a request exception");
         MessageReceived?.Invoke(this, header);
+        if (header.MessageId == ReceiveFileEvent && size >= 24 &&
+            (uint)Marshal.ReadInt32(data, 16) is AircraftLoaded or FlightLoaded)
+        {
+            InvalidateSource();
+            return;
+        }
         if (header.MessageId != ReceiveSimObjectData && header.MessageId != ReceiveSimObjectDataByType) return;
         if (size < SimObjectDataOffset) return;
         var requestId = unchecked((uint)Marshal.ReadInt32(data, 12));
@@ -248,16 +354,48 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             return;
         }
         if (header.MessageId != ReceiveSimObjectData) return;
-        if (requestId == FbwPhase && phaseRequested)
+        ExpireSource(DateTimeOffset.UtcNow);
+        if (renewing || requestId < requestOffset) return;
+        requestId -= requestOffset;
+        if (Marshal.ReadInt32(data, 20) != requestId) return;
+        if (requestId == Title && titleRequested)
         {
-            phaseHint = size < SimObjectDataOffset + sizeof(double)
+            var next = size >= SimObjectDataOffset + 128 && Marshal.ReadInt32(data, 20) == Title &&
+                Marshal.ReadInt32(data, 36) == 1 ? ReadString(data, SimObjectDataOffset, 128) : null;
+            if (string.IsNullOrWhiteSpace(next)) next = null;
+            if (next != title && title != null)
+            {
+                InvalidateSource();
+                return;
+            }
+            if (next != title) { phaseHint = null; gps = null; }
+            title = next;
+            titleAt = DateTimeOffset.UtcNow;
+            return;
+        }
+        if (requestId == Gps && gpsRequested && title != null)
+        {
+            gps = null;
+            const int bytes = 4 * sizeof(double) + 32;
+            if (size < SimObjectDataOffset + bytes || Marshal.ReadInt32(data, 20) != Gps ||
+                Marshal.ReadInt32(data, 36) != 5) return;
+            var valuesGps = new double[4];
+            Marshal.Copy(IntPtr.Add(data, SimObjectDataOffset), valuesGps, 0, 4);
+            var ident = ReadString(data, SimObjectDataOffset + 4 * sizeof(double), 32);
+            gps = SimulatorNavigation.Decode(DateTimeOffset.UtcNow, valuesGps[0], valuesGps[1],
+                valuesGps[2], valuesGps[3], ident);
+            return;
+        }
+        if (requestId == FbwPhase && phaseRequested && DetectFamily(title) == AircraftFamily.FbwA32Nx)
+        {
+            phaseHint = size < SimObjectDataOffset + sizeof(double) || Marshal.ReadInt32(data, 36) != 1
                 ? null : DecodeFbwPhase(Marshal.PtrToStructure<double>(IntPtr.Add(data, SimObjectDataOffset)));
             phaseAt = DateTimeOffset.UtcNow;
             return;
         }
         if (requestId != RequestTelemetry && requestId != Radio) return;
         var count = requestId == Radio ? RadioVariables.Length : TelemetryVariables.Length;
-        if (size < SimObjectDataOffset + count * sizeof(double)) return;
+        if (size < SimObjectDataOffset + count * sizeof(double) || Marshal.ReadInt32(data, 36) != count) return;
         var values = new double[count];
         Marshal.Copy(IntPtr.Add(data, SimObjectDataOffset), values, 0, count);
         var now = DateTimeOffset.UtcNow;
@@ -269,8 +407,15 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         }
         var snapshot = Decode(values, radioValues, radioAt, now);
         if (snapshot is null) return;
-        if (phaseHint is not null && (now - phaseAt).TotalSeconds is >= 0 and <= 5)
+        lastPrimary = now;
+        var currentTitle = (now - titleAt).TotalSeconds is >= 0 and <= 5 ? title : null;
+        var detected = DetectFamily(currentTitle);
+        snapshot = snapshot with { Generation = Generation, LoadEventsAvailable = loadEvents, DetectedFamily = detected,
+            SelectedFamilyId = loadEvents ? SelectFamily(Family, detected) : null, AircraftTitle = currentTitle };
+        if (loadEvents && detected == AircraftFamily.FbwA32Nx &&
+            phaseHint is not null && (now - phaseAt).TotalSeconds is >= 0 and <= 5)
             snapshot = snapshot with { FbwPhaseHint = phaseHint };
+        if (loadEvents && currentTitle != null && gps?.Fresh(now) == true) snapshot = snapshot with { Gps = gps };
         TelemetryUpdated?.Invoke(this, snapshot);
     }
 
@@ -288,6 +433,32 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             radio?[0], radio?[1], radio?[2], radio?[3],
             (int)(radio?[4] ?? 0), (int)(radio?[5] ?? 0), radio?[6] > 0, radio?[7] > 0, now,
             values[6] != 0, values[7]);
+    }
+
+    private static string? ReadString(IntPtr data, int offset, int length)
+    {
+        var bytes = new byte[length];
+        Marshal.Copy(IntPtr.Add(data, offset), bytes, 0, length);
+        int end = Array.IndexOf(bytes, (byte)0);
+        return end <= 0 ? null : System.Text.Encoding.ASCII.GetString(bytes, 0, end);
+    }
+
+    private void RegisterGps(IntPtr handle) => RegisterOptionalFields(handle, Gps,
+        [("GPS IS ACTIVE FLIGHT PLAN", "Bool", Float64), ("GPS FLIGHT PLAN WP COUNT", "number", Float64),
+         ("GPS WP NEXT LAT", "degrees", Float64), ("GPS WP NEXT LON", "degrees", Float64),
+         ("GPS WP NEXT ID", "NULL", String32)]);
+
+    private void RegisterOptionalFields(IntPtr handle, uint id, (string Name, string Units, uint Type)[] fields)
+    {
+        for (uint i = 0; i < fields.Length; i++)
+        {
+            var f = fields[i];
+            var hr = native.SimConnect_AddToDataDefinition(handle, id, f.Name, f.Units, f.Type, 0, i);
+            if (hr < HResultOk) Marshal.ThrowExceptionForHR(hr);
+        }
+        var result = native.SimConnect_RequestDataOnSimObject(handle, id, id, UserObjectId,
+            SimConnectPeriodSecond, 0, 0, 0, 0);
+        if (result < HResultOk) Marshal.ThrowExceptionForHR(result);
     }
 
     private void RegisterTrafficDefinition(IntPtr handle)
@@ -440,6 +611,12 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         int Com1SpacingMode, int Com2SpacingMode, bool Com1Available, bool Com2Available,
         DateTimeOffset ReceivedAtUtc, bool? OnGround = null, double? GroundSpeedKnots = null)
     {
+        public long Generation { get; init; }
+        public bool LoadEventsAvailable { get; init; }
+        public string? AircraftTitle { get; init; }
+        public AircraftFamily DetectedFamily { get; init; } = AircraftFamily.Unknown;
+        public string? SelectedFamilyId { get; init; }
+        public SimulatorNavigation? Gps { get; init; }
         public FbwFlightPhase? FbwPhaseHint { get; init; }
     }
 
@@ -476,6 +653,9 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             NativeMethodsPInvoke.SimConnect_RequestDataOnSimObjectType(handle, requestId, definitionId,
                 radiusMeters, objectType);
 
+        public int SimConnect_SubscribeToSystemEvent(IntPtr handle, uint eventId, string name) =>
+            NativeMethodsPInvoke.SimConnect_SubscribeToSystemEvent(handle, eventId, name);
+
         public int SimConnect_Close(IntPtr handle) => NativeMethodsPInvoke.SimConnect_Close(handle);
     }
 
@@ -504,6 +684,10 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             CallingConvention = CallingConvention.StdCall)]
         internal static extern int SimConnect_RequestDataOnSimObjectType(IntPtr handle, uint requestId,
             uint definitionId, uint radiusMeters, uint objectType);
+
+        [DllImport("SimConnect.dll", EntryPoint = "SimConnect_SubscribeToSystemEvent", CharSet = CharSet.Ansi,
+            CallingConvention = CallingConvention.StdCall)]
+        internal static extern int SimConnect_SubscribeToSystemEvent(IntPtr handle, uint eventId, string name);
 
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_Close",
             CallingConvention = CallingConvention.StdCall)]

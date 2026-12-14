@@ -39,6 +39,8 @@ public sealed class ClearanceRecoveryTests
         Assert.Contains("AIR CHINA", first);
         Assert.Contains("7000 feet", first);
         Assert.Null(session.Tick(T, En));
+        // Keep simulator frames continuous while waiting for readback.
+        for (int i = 1; i < 14; i++) Frame(i);
         Assert.Null(session.Tick(Frame(14), En));
         Assert.Contains("完整复诵", session.Tick(Frame(15), Zh));
         Assert.False(session.TryReadback(10, Callsign, Instruction with { AltitudeFeet = 9000 }, Context, Frame(16)));
@@ -51,6 +53,7 @@ public sealed class ClearanceRecoveryTests
         Assert.False(session.TryRequestRepeat(10, Callsign, Frame(17)));
         Assert.Contains("7000 feet", session.Tick(Frame(17), En));
         Assert.Equal(expiry, session.Current.ExpiresAt);
+        for (int i = 18; i < 44; i++) Frame(i);
         Assert.True(session.TryReadback(10, Callsign, Instruction, Context, Frame(44)));
         Assert.Contains("Correct readback", session.Tick(Frame(44), En));
         Assert.Null(session.Tick(Frame(44), En));

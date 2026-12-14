@@ -16,7 +16,7 @@ public class ModelReadOnlyTests
     [InlineData("A320", AircraftFamily.Unknown)]
     public async Task OnlyExplicitFbwRequestsOptionalPhase(string setting, AircraftFamily expected)
     {
-        var api = new Recorder();
+        var api = new Recorder { Title = "FlyByWire A32NX" };
         var family = SimConnectNativeClient.ConfiguredFamily(setting);
         Assert.Equal(expected, family);
         await using var client = new SimConnectNativeClient(api) { Family = family };
@@ -56,14 +56,86 @@ public class ModelReadOnlyTests
         Assert.Null(SimConnectNativeClient.DecodeFbwPhase(8));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NativeTitleAndGpsAreOptionalAndSeparateFromFmc(bool truncated)
+    {
+        var api = new Recorder { Title = "Fenix A320", TruncateGps = truncated };
+        await using var client = new SimConnectNativeClient(api) { Family = AircraftFamily.Fenix };
+        var frame = new TaskCompletionSource<SimConnectNativeClient.SimConnectTelemetrySnapshot>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        client.TelemetryUpdated += (_, data) => frame.TrySetResult(data);
+        await client.StartAsync();
+        var result = await frame.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("FENIX", result.SelectedFamilyId);
+        Assert.Contains(("TITLE", "NULL", 8u), api.Definitions);
+        Assert.Contains(("GPS WP NEXT ID", "NULL", 6u), api.Definitions);
+        Assert.Equal(9000, result.AltitudeFeet);
+        Assert.Null(result.FbwPhaseHint);
+        if (truncated) Assert.Null(result.Gps);
+        else
+        {
+            Assert.Equal("TEST", result.Gps!.Next.Ident);
+            Assert.Equal(2, result.Gps.Next.Longitude);
+            Assert.Equal(3, result.Gps.WaypointCount);
+        }
+    }
+
+    [Theory]
+    [InlineData(101)]
+    [InlineData(102)]
+    public async Task ReloadWithSameTitleRejectsQueuedPrimaryTitleGpsAndPhase(int loadEvent)
+    {
+        var api = new Recorder { Title = "FlyByWire A32NX", Reload = loadEvent };
+        await using var client = new SimConnectNativeClient(api) { Family = AircraftFamily.FbwA32Nx };
+        var frames = Channel.CreateUnbounded<SimConnectNativeClient.SimConnectTelemetrySnapshot>();
+        client.TelemetryUpdated += (_, frame) => frames.Writer.TryWrite(frame);
+        await client.StartAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var before = await frames.Reader.ReadAsync(timeout.Token);
+        var after = await frames.Reader.ReadAsync(timeout.Token);
+        Assert.NotNull(before.Gps);
+        Assert.NotNull(before.FbwPhaseHint);
+        Assert.True(after.Generation > before.Generation);
+        Assert.Equal(9100, after.AltitudeFeet);
+        Assert.Equal(before.AircraftTitle, after.AircraftTitle);
+        Assert.Null(after.Gps);
+        Assert.Null(after.FbwPhaseHint);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("FlyByWire A32NX", true)]
+    public async Task UnknownSourceKeepsBasicTelemetryOnly(string? title, bool rejectEvents)
+    {
+        var api = new Recorder { Title = title, RejectEvents = rejectEvents };
+        await using var client = new SimConnectNativeClient(api) { Family = AircraftFamily.FbwA32Nx };
+        var result = new TaskCompletionSource<SimConnectNativeClient.SimConnectTelemetrySnapshot>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        client.TelemetryUpdated += (_, frame) => result.TrySetResult(frame);
+        await client.StartAsync();
+        var sample = await result.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(9000, sample.AltitudeFeet);
+        Assert.Null(sample.SelectedFamilyId);
+        Assert.Null(sample.Gps);
+        Assert.Null(sample.FbwPhaseHint);
+    }
+
     private sealed class Recorder : ISimConnectNativeApi
     {
+        public string? Title { get; init; }
+        public bool TruncateGps { get; init; }
         public bool RejectPhase { get; init; }
         public List<(string Name, string Units, uint Type)> Definitions { get; } = new();
-        private bool sent;
+        public int Reload { get; init; }
+        public bool RejectEvents { get; init; }
+        private int dispatch;
+        private int offset;
 
         public int SimConnect_Open(out IntPtr handle, string name, IntPtr window, uint msg, IntPtr evt, uint index)
         { handle = new IntPtr(7); return 0; }
+        public int SimConnect_SubscribeToSystemEvent(IntPtr handle, uint eventId, string name) => RejectEvents ? -1 : 0;
         public int SimConnect_Close(IntPtr handle) => 0;
         public int SimConnect_AddToDataDefinition(IntPtr handle, uint id, string name,
             string units, uint type, float epsilon, uint datum)
@@ -72,26 +144,63 @@ public class ModelReadOnlyTests
             return RejectPhase && id == 4 ? unchecked((int)0x80004005) : 0;
         }
         public int SimConnect_RequestDataOnSimObject(IntPtr handle, uint request, uint definition,
-            uint obj, uint period, uint flags, uint origin, uint interval, uint limit) => 0;
+            uint obj, uint period, uint flags, uint origin, uint interval, uint limit)
+        {
+            if (definition == 1 && period != 0) offset = (int)request - 1;
+            return 0;
+        }
         public int SimConnect_RequestDataOnSimObjectType(IntPtr handle, uint request, uint definition,
             uint radius, uint type) => 0;
         public int SimConnect_CallDispatch(IntPtr handle, SimConnectDispatchProc callback, IntPtr context)
         {
-            if (sent) return 0;
-            sent = true;
+            dispatch++;
+            if (dispatch == 2 && Reload != 0)
+            {
+                var bytes = new byte[32];
+                BitConverter.GetBytes(6).CopyTo(bytes, 8);
+                BitConverter.GetBytes(Reload).CopyTo(bytes, 16);
+                Deliver(bytes);
+                return 0;
+            }
+            if (dispatch == 3 && Reload != 0)
+            {
+                Send(6, [], Title, 128, offset);
+                Send(6, [], "OLD", 128);
+                Send(5, [1, 3, 1, 2], "LATE", 32);
+                Send(4, [2]);
+                Send(1, [1, 2, 8000, 220, 70, 500, 0, 225]);
+                Send(1, [1, 2, 9100, 220, 70, 500, 0, 225], delta: offset);
+                return 0;
+            }
+            if (dispatch != 1) return 0;
             // Deliberately inject the FBW frame even for unselected families to check isolation.
+            if (Title != null)
+            {
+                Send(6, [], Title, 128);
+                Send(5, [1, 3, 1, 2], "TEST", TruncateGps ? 8 : 32);
+            }
             if (!RejectPhase) Send(4, [6]);
             Send(1, [1, 2, 9000, 220, 70, 500, 0, 225]);
             return 0;
 
-            void Send(int request, double[] fields)
+            void Send(int request, double[] fields, string? text = null, int capacity = 0, int delta = 0)
             {
-                int size = 40 + fields.Length * sizeof(double);
+                int size = 40 + fields.Length * sizeof(double) + capacity;
                 var bytes = new byte[size];
                 Buffer.BlockCopy(BitConverter.GetBytes(size), 0, bytes, 0, 4);
                 Buffer.BlockCopy(BitConverter.GetBytes(8), 0, bytes, 8, 4);
-                Buffer.BlockCopy(BitConverter.GetBytes(request), 0, bytes, 12, 4);
-                Buffer.BlockCopy(fields, 0, bytes, 40, size - 40);
+                Buffer.BlockCopy(BitConverter.GetBytes(request + delta), 0, bytes, 12, 4);
+                Buffer.BlockCopy(BitConverter.GetBytes(request), 0, bytes, 20, 4);
+                var count = fields.Length + (text == null ? 0 : 1);
+                Buffer.BlockCopy(BitConverter.GetBytes(count), 0, bytes, 36, 4);
+                Buffer.BlockCopy(fields, 0, bytes, 40, fields.Length * sizeof(double));
+                if (text != null) System.Text.Encoding.ASCII.GetBytes(text).CopyTo(bytes, size - capacity);
+                Deliver(bytes);
+            }
+
+            void Deliver(byte[] bytes)
+            {
+                int size = bytes.Length;
                 var ptr = Marshal.AllocHGlobal(size);
                 try { Marshal.Copy(bytes, 0, ptr, size); callback(ptr, (uint)size, context); }
                 finally { Marshal.FreeHGlobal(ptr); }

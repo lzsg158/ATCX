@@ -49,11 +49,12 @@
     <TextBlock Text="机载周期"/><TextBox x:Name="ModelCycle" Width="58" MaxLength="4"/>
     <CheckBox x:Name="MissingFix" Content="缺航路点"/>
    </StackPanel>
-   <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+   <DockPanel Margin="0,6,0,0">
     <Button Content="核对机载快照" Click="LoadReview" ToolTip="导入 ATCX 核对 JSON，需与当前航班匹配且不超过 15 分钟。非机模直连。"/>
     <Button Content="撤销快照" Click="ResetReview"/>
-    <TextBlock x:Name="ReviewStatus" Text="无有效机载快照"/>
-   </StackPanel>
+    <Button Content="导出诊断" Click="ExportDiagnostic" ToolTip="仅保存当前模拟状态和核对结果，不含账号和航路文本。"/>
+    <TextBlock x:Name="ReviewStatus" TextWrapping="Wrap" Text="无有效机载快照"/>
+   </DockPanel>
    <TextBlock TextTrimming="CharacterEllipsis" x:Name="PlanInfo" Margin="0,6" Text="未加载计划，可直接按机组报告训练。"/>
    <WrapPanel Margin="0,4">
     <Button Content="开始航班" x:Name="StartButton" Click="StartFlight"/>
