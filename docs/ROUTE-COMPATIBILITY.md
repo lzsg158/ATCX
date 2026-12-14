@@ -24,3 +24,11 @@ Identifier equality is not proof of geographic identity: identical identifiers c
 ## Tests
 
 `RouteCompatibilityTests` covers normalized exact matches, missing and unexpected fixes, order differences, no shared fixes, unavailable evidence and duplicate preservation. CI result is recorded in `DEVELOPMENT_STATUS.md` after the run completes.
+
+## Structured coordinate evidence (phase 13 continuation)
+
+The SimBrief importer now additionally exposes optional `FixEvidence` records from JSON/XML navlog entries. It recognizes `pos_lat` / `pos_long` and common `lat` / `lon` aliases, plus optional `region`, `country_code`, `type`, and `facility_type`. Coordinates are parsed invariant-culture; invalid or absent values remain null and are never coerced to zero. Existing `FixIdents` and importer behavior remain available for legacy consumers.
+
+`RouteIdentityCompatibility.Compare(importedPlan, aircraftFixes)` compares ordered structured fix snapshots using identifier and coordinate distance, with optional region/facility-type conflict checks. A full match is only reported when both lists have equal length and every corresponding pair is verified within the configured coordinate tolerance. Missing coordinates yield Unavailable/ambiguous evidence, and differing coordinates yield a non-match. The comparison is diagnostic only.
+
+The aircraft-side `RouteFixEvidence` must come from a real, documented adapter or a trusted navigation database. The current generic adapter framework does not itself provide PMDG/Fenix/FBW coordinates. No live FMS or AIRAC dataset has been connected by this change.
