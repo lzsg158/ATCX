@@ -118,7 +118,13 @@ public sealed partial class ClearanceSession
             OnMismatch();
             return Deny(ClearanceFailure.WrongReadback);
         }
-        var active = Current with { Status = ClearanceStatus.Active, UpdatedAt = now, ExpiresAt = Deadline(now, 120) };
+        // All instructions have a readback deadline. After readback an altitude
+        // constraint is observation-bound, not a generic 120-second action.
+        var active = Current with
+        {
+            Status = ClearanceStatus.Active, UpdatedAt = now,
+            ExpiresAt = IsAltitude(echo) ? DateTimeOffset.MaxValue : Deadline(now, 120)
+        };
         if (IsAltitude(echo) && !MirrorReadback(active))
         {
             Failure = ClearanceFailure.InsufficientEvidence;
@@ -146,6 +152,8 @@ public sealed partial class ClearanceSession
             return Deny(ClearanceFailure.InsufficientEvidence);
         }
         if (!Recheck(context, now)) return false;
+        if (IsAltitude(Current.Instruction) && !ReachedAltitude(Current))
+            return Deny(ClearanceFailure.InsufficientEvidence);
         Finish(ClearanceStatus.Completed, now);
         return true;
     }
@@ -201,7 +209,8 @@ public sealed partial class ClearanceSession
             return;
         }
         if (owner() != Current.Owner || ownerRevision() != Current.OwnerRevision || handoffPending() ||
-            (Current.Status != ClearanceStatus.Executing && flight.Phase != Current.Phase) ||
+            (Current.Status != ClearanceStatus.Executing && flight.Phase != Current.Phase &&
+                !AltitudeTransitionAllowed(Current)) ||
             flight.Unable || flight.IsHolding || !VerticalAuthorityValid(Current.Instruction, now))
             Failure = ClearanceFailure.WrongOwnerOrPhase;
         else if (Current.Status == ClearanceStatus.Executing)
@@ -213,6 +222,8 @@ public sealed partial class ClearanceSession
             (issuedNavigation is not null && flight.Navigation != issuedNavigation))
             Failure = ClearanceFailure.InsufficientEvidence;
         if (Failure != ClearanceFailure.None) Finish(ClearanceStatus.Interrupted, now);
+        else if (IsAltitude(Current.Instruction) && flight.Phase != Current.Phase)
+            Current = Current with { Phase = flight.Phase }; // Preserve the id, readback time and mirror.
     }
 
     private void Finish(ClearanceStatus status, DateTimeOffset now, long? replacedBy = null)
@@ -304,6 +315,7 @@ public sealed partial class ClearanceSession
     private bool MatchesAirport(string? airport, ControllerPosition seat)
     {
         if (airport is not { Length: 4 } || !airport.All(char.IsAsciiLetterUpper)) return false;
+        if (flight.Phase == FlightPhase.Climb && flight.LastGoAroundAt.HasValue) return airport == Flight.Destination;
         if (seat == ControllerPosition.Center) return airport == Flight.Origin || airport == Flight.Destination;
         return airport == (flight.Phase is FlightPhase.Descent or FlightPhase.Approach or FlightPhase.Final or
             FlightPhase.TaxiIn ? Flight.Destination : Flight.Origin);
@@ -323,7 +335,11 @@ public sealed partial class ClearanceSession
         if (value.Route is not null && routeVerified?.Invoke(value) != true) return false;
         // Keep an acknowledged boundary visible to the compliance monitor at/after crossing.
         // Fresh issue, amendment and readback still require the correct direction.
-        if (tracking && IsAltitude(value)) return true;
+        if (IsAltitude(value))
+        {
+            if (!ObserveAltitude(observation, sample)) return false;
+            if (tracking) return true;
+        }
         return value.Kind switch
         {
             ClearanceKind.Climb => value.AltitudeFeet > sample.AltitudeFeet,

@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using ATCX.Core.Continuity;
 using ATCX.Core.Domain;
 using ATCX.Core.Vertical;
 
@@ -27,6 +28,9 @@ public sealed partial class ClearanceSession
     private readonly Guid altitudeSession = Guid.NewGuid();
     private AltitudeClearance? mirrored;
     private DateTimeOffset? issuedAfterMissedApproach;
+    private FlightObservation? altitudeObservation;
+    private double readbackFeet;
+    internal DateTimeOffset? VerticalReconnectedAt { get; private set; }
     internal Func<DateTimeOffset, bool>? VerticalOwnerValid { get; set; }
     internal Func<ClearanceKind, DateTimeOffset, bool>? VerticalReentryValid { get; set; }
 
@@ -101,11 +105,76 @@ public sealed partial class ClearanceSession
         return Publish(newId, instruction, seat, now, expectedId);
     }
 
+    // Only an already acknowledged instruction may follow compatible motion.
+    // This never promotes a pending readback, changes seat or authorizes a new target.
+    private bool AltitudeTransitionAllowed(ClearanceRecord item) =>
+        item.Status == ClearanceStatus.Active && IsAltitude(item.Instruction) &&
+        Permitted(item.Instruction.Kind, item.Owner, flight.Phase) &&
+        (item.Phase, flight.Phase, item.Instruction.Kind) is
+            (FlightPhase.Climb, FlightPhase.Cruise, ClearanceKind.Climb or ClearanceKind.Maintain) or
+            (FlightPhase.Cruise, FlightPhase.Descent, ClearanceKind.Descend) or
+            (FlightPhase.Descent, FlightPhase.Approach, ClearanceKind.Descend or ClearanceKind.Maintain);
+
+    // MaxValue denotes no scheduled expiry, not unbounded evidence. The event
+    // loop must continue to validate this very stream within FlightSample's
+    // freshness window. Polls and repeat requests cannot move its sample clock.
+    private bool ObserveAltitude(FlightObservation observation, FlightSample sample)
+    {
+        if (sample.At <= VerticalReconnectedAt || observation.Binding is null) return false;
+        // Check the sample actually captured here, not just the one seen by
+        // the owner/reentry callback before a concurrent mailbox update.
+        if (flight.LastGoAroundAt is { } missed &&
+            (sample.At <= missed || flight.PredatesPhase(sample))) return false;
+        if (Open)
+        {
+            if (altitudeObservation?.Sample is not { } previous ||
+                !ReferenceEquals(observation.Binding, altitudeObservation.Binding)) return false;
+            if (Current!.Status == ClearanceStatus.Active)
+            {
+                if (!previous.IsUsable(sample.At)) return false;
+                if (flight.Phase != Current.Phase &&
+                    (sample.At <= Current.UpdatedAt || !TransitionConfirmed(Current, sample))) return false;
+            }
+        }
+        altitudeObservation = observation;
+        return true;
+    }
+
+    private bool TransitionConfirmed(ClearanceRecord item, FlightSample sample) => flight.Phase switch
+    {
+        FlightPhase.Cruise => Math.Abs(sample.VerticalSpeedFpm) <= 100 &&
+            Math.Abs(sample.AltitudeFeet - item.Instruction.AltitudeFeet!.Value) <= 100,
+        FlightPhase.Descent => sample.VerticalSpeedFpm < -300,
+        FlightPhase.Approach => sample.VerticalSpeedFpm <= 100,
+        _ => false
+    };
+
+    // An explicit Finish still needs an observation newer than the readback,
+    // positive progress and a settled level on the permitted side of the limit.
+    // Maintain is a restriction: the controller must cancel or supersede it.
+    private bool ReachedAltitude(ClearanceRecord item)
+    {
+        if (altitudeObservation?.Sample is not { } sample || sample.At <= item.UpdatedAt ||
+            Math.Abs(sample.VerticalSpeedFpm) >= 100) return false;
+        var target = item.Instruction.AltitudeFeet!.Value;
+        return item.Instruction.Kind switch
+        {
+            ClearanceKind.Climb => sample.AltitudeFeet > readbackFeet && sample.VerticalSpeedFpm >= 0 &&
+                target - sample.AltitudeFeet is >= 0 and <= 100,
+            ClearanceKind.Descend => sample.AltitudeFeet < readbackFeet &&
+                sample.AltitudeFeet - target is >= 0 and <= 100 &&
+                (sample.AltitudeFeet > target || sample.VerticalSpeedFpm >= 0),
+            _ => false
+        };
+    }
+
     private bool MirrorReadback(ClearanceRecord active)
     {
+        if (altitudeObservation?.Sample is not { } sample) return false;
         var result = altitudeMirror.Issue(Flight.Callsign, active.Owner.ToString(),
             active.Instruction.AltitudeFeet!.Value, active.UpdatedAt.ToUniversalTime(), active.ExpiresAt.ToUniversalTime());
         if (!result.Succeeded) return false;
+        readbackFeet = sample.AltitudeFeet;
         mirrored = result.Clearance;
         return true;
     }
@@ -128,6 +197,7 @@ public sealed partial class ClearanceSession
         };
         Journal(action, item.Id, item.Instruction, now, replacedBy, Failure);
         mirrored = null;
+        if (!replacedBy.HasValue) altitudeObservation = null;
     }
 
     private bool TrackAltitude(AltitudeAction action, long id, ClearanceInstruction? instruction,

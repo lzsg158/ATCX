@@ -41,13 +41,15 @@ public sealed class VerticalFlightReplayTests
         {
             var cycle = frame.Navigation.PlanCycle;
             var at = frame.EvaluatedAt;
-            var crossing = frame.Phase is FlightPhase.Descent or FlightPhase.Approach
-                ? SyntheticProcedureConstraints.Evaluate(frame.Flight, at, cycle, frame.Navigation.AircraftCycle,
-                    frame.Phase == FlightPhase.Descent ? ProcedureKind.Star : ProcedureKind.Approach,
-                    "MIN:2000FT", "MAX:210KT")
-                : null;
-            return new(frame, at, reviewed, true, true, 0, Distance, 190, crossing, Profile,
-                reviewed ? new("A320", "synthetic-1", "ZSJN", cycle!, 65000, 0, 0) : null);
+            (ProcedureConstraintResult? Result, ProcedureCrossingObservation? Observation) crossing =
+                frame.Phase is FlightPhase.Descent or FlightPhase.Approach
+                    ? SyntheticProcedureConstraints.Evaluate(frame,
+                        frame.Phase == FlightPhase.Descent ? ProcedureKind.Star : ProcedureKind.Approach,
+                        "MIN:2000FT", "MAX:210KT")
+                    : default;
+            return new(frame, at, reviewed, true, true, 0, Distance, 190, crossing.Result, Profile,
+                reviewed ? new("A320", "synthetic-1", "ZSJN", cycle!, 65000, 0, 0) : null,
+                Crossing: crossing.Observation);
         }
     }
 
@@ -122,7 +124,9 @@ public sealed class VerticalFlightReplayTests
         Assert.Equal(reviewed, upward.Compliance.Plan.EstimatedMinutesToTargetAltitude.HasValue);
 
         (altitude, rate) = (18000, 0);
-        for (var i = 0; i < 16; i++) Step();
+        Step(f => new Input.Finish(f, 1, Origin, f.VerticalOwner));
+        Assert.Equal(ClearanceStatus.Completed, c.Current!.Status);
+        for (var i = 1; i < 16; i++) Step();
         Assert.Equal(FlightPhase.Cruise, session.Phase);
         HandOff(ControllerPosition.Center);
         Step(f => new Input.Issue(f, 2, maintain, Destination, f.VerticalOwner));
@@ -158,12 +162,25 @@ public sealed class VerticalFlightReplayTests
         Acknowledge(4, amended, Destination);
         Step(f => new Input.Cancel(f, 4, f.VerticalOwner));
         Assert.Null(c.GetVerifiedAltitude(now));
-        rate = -1000;
-        var unapproved = Step();
-        Assert.True(unapproved.Compliance.Alerts.HasFlag(VerticalComplianceAlert.UnauthorizedDescent));
-        Assert.Null(unapproved.Compliance.Plan.EstimatedDescentRateFpm);
-        // Same descent observation, incomplete traffic. A crossing remains visible;
-        // neither the advisory nor the pilot call can replace the revoked clearance.
+        Assert.False(driver.Receive("request descent", En, now).IsOperationalClearance);
+        Assert.Null(c.GetVerifiedAltitude(now));
+
+        // Remain level until the new Center instruction is read back in Cruise.
+        Step(f => new Input.Issue(f, 5, descend, Destination, f.VerticalOwner));
+        var descent = Acknowledge(5, descend, Destination);
+        Assert.Equal(FlightPhase.Cruise, session.Phase);
+        rate = -1200;
+        for (int i = 0; i < 3; i++)
+        {
+            altitude -= 20;
+            descent = Step();
+            Assert.False(descent.Compliance.Alerts.HasFlag(VerticalComplianceAlert.UnauthorizedDescent));
+            Assert.Equal(5, c.GetVerifiedAltitude(now)!.Id);
+        }
+        Assert.Equal(FlightPhase.Descent, session.Phase);
+        Assert.Equal(!reviewed, descent.Compliance.Alerts.HasFlag(VerticalComplianceAlert.ConstraintsUnavailable));
+
+        // Incomplete traffic: a crossing remains visible but cannot replace the clearance.
         var sample = session.Inputs.Observe(now).Sample!;
         var own = SimConnectAccTrackAdapter.FromOwnAircraft(0, 0, sample.AltitudeFeet, 190, 90,
             sample.At, Flight.Callsign, verticalSpeedFpm: sample.VerticalSpeedFpm)
@@ -175,25 +192,22 @@ public sealed class VerticalFlightReplayTests
         Assert.NotNull(Assert.Single(view.Conflicts).VerticalOverlap);
         Assert.Empty(view.ControlAdvisories!);
         Assert.Equal(AccResolutionStatus.Unavailable, radar.Resolution!.Status);
-        Assert.False(driver.Receive("request descent", En, now).IsOperationalClearance);
-        Assert.Null(c.GetVerifiedAltitude(now));
-        Step();
-        Step();
-        Assert.Equal(FlightPhase.Descent, session.Phase);
-        Step(f => new Input.Issue(f, 5, descend, Destination, f.VerticalOwner));
-        var descent = Acknowledge(5, descend, Destination);
-        Assert.Equal(!reviewed, descent.Compliance.Alerts.HasFlag(VerticalComplianceAlert.ConstraintsUnavailable));
-        Assert.False(descent.Compliance.Alerts.HasFlag(VerticalComplianceAlert.UnauthorizedDescent));
-        Step(f => new Input.Cancel(f, 5, f.VerticalOwner));
+        Assert.Equal(5, c.GetVerifiedAltitude(now)!.Id);
+        Step(f => new Input.Finish(f, 5, Destination, f.VerticalOwner));
+        Assert.Equal(5, c.GetVerifiedAltitude(now)!.Id); // still above target
+        (altitude, rate, speed) = (6000, 0, 180);
+        Step(f => new Input.Finish(f, 5, Destination, f.VerticalOwner));
+        Assert.Equal(ClearanceStatus.Completed, c.Current.Status);
         HandOff(ControllerPosition.Approach);
 
-        (altitude, rate, speed) = (4500, -500, 180);
         Move(FlightMilestoneKind.ApproachEstablished);
         Assert.Equal(FlightPhase.Approach, session.Phase);
         var lower = descend with { AltitudeFeet = 2500 };
         Step(f => new Input.Issue(f, 6, lower, Destination, f.VerticalOwner));
         var approach = Acknowledge(6, lower, Destination);
         Assert.Equal(!reviewed, approach.Compliance.Alerts.HasFlag(VerticalComplianceAlert.ConstraintsUnavailable));
+        (altitude, rate) = (4500, -500);
+        Assert.False(Step().Compliance.Alerts.HasFlag(VerticalComplianceAlert.UnauthorizedDescent));
         rate = 800;
         var missed = Move(FlightMilestoneKind.GoAround);
         Assert.True(missed.AwaitingReentry);
@@ -201,15 +215,24 @@ public sealed class VerticalFlightReplayTests
         Assert.Null(missed.Compliance.Plan.EstimatedDescentRateFpm);
         Assert.Null(c.GetVerifiedAltitude(now));
         HandOff(ControllerPosition.Departure);
-        rate = 0;
+        Assert.Equal(FlightPhase.Climb, session.Phase);
+        var missedClimb = climb with { AltitudeFeet = 5500 };
+        Step(f => new Input.Issue(f, 7, missedClimb, Destination, f.VerticalOwner));
+        Assert.True(Acknowledge(7, missedClimb, Destination).AwaitingReentry);
+        (altitude, rate) = (5500, 0);
+        var level = maintain with { AltitudeFeet = 5500 };
+        Step(f => new Input.AmendAltitude(f, 7, 8, level, Destination, f.VerticalOwner!));
+        Assert.True(Acknowledge(8, level, Destination).AwaitingReentry);
+        Step(f => new Input.Cancel(f, 8, f.VerticalOwner));
+        Assert.Null(c.GetVerifiedAltitude(now));
         Move(FlightMilestoneKind.ApproachEstablished);
         HandOff(ControllerPosition.Approach);
         Assert.True(Step().AwaitingReentry);
         var reentry = Step(f => new Input.ReviewVertical(f, f.VerticalOwner!));
         Assert.False(reentry.AwaitingReentry);
         Assert.Null(c.GetVerifiedAltitude(now));
-        Step(f => new Input.Issue(f, 7, lower, Destination, f.VerticalOwner));
-        Acknowledge(7, lower, Destination);
+        Step(f => new Input.Issue(f, 9, lower, Destination, f.VerticalOwner));
+        Acknowledge(9, lower, Destination);
         (altitude, rate, speed) = (2500, 0, 150);
         Move(FlightMilestoneKind.FinalEstablished);
         Assert.Equal(FlightPhase.Final, session.Phase);
@@ -217,8 +240,8 @@ public sealed class VerticalFlightReplayTests
         HandOff(ControllerPosition.Tower);
 
         Step(f => new Input.Publish(f, new(Destination, now, now, false)));
-        Step(f => new Input.IssueRunway(f, 8, ClearanceKind.Land, "09"));
-        Step(f => new Input.Readback(f, 8, "CCA1234", new(ClearanceKind.Land, Runway: "09"), Destination));
+        Step(f => new Input.IssueRunway(f, 10, ClearanceKind.Land, "09"));
+        Step(f => new Input.Readback(f, 10, "CCA1234", new(ClearanceKind.Land, Runway: "09"), Destination));
         Assert.Equal(ClearanceStatus.Active, c.Current!.Status);
         (ground, altitude, speed) = (true, 0, 90);
         Move(FlightMilestoneKind.Touchdown);

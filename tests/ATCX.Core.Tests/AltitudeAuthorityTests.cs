@@ -113,7 +113,7 @@ public sealed class AltitudeAuthorityTests
     }
 
     [Theory]
-    [InlineData("expiry")]
+    [InlineData("telemetry-gap")]
     [InlineData("pending")]
     [InlineData("revision")]
     [InlineData("disconnect")]
@@ -122,7 +122,7 @@ public sealed class AltitudeAuthorityTests
     public void TerminalEventsNeverReplayAnActiveMirror(string cause)
     {
         Activate();
-        var time = Frame(flight, cause == "expiry" ? 120 : 1);
+        var time = Frame(flight, cause == "telemetry-gap" ? 120 : 1);
         switch (cause)
         {
             case "pending": pending = true; break;
@@ -132,13 +132,13 @@ public sealed class AltitudeAuthorityTests
             case "phase": flight.Report(FlightPhase.Descent, time, En); break;
         }
         Assert.Null(control.GetVerifiedAltitude(time));
-        Assert.Equal(cause == "expiry" ? AltitudeAction.Expire : AltitudeAction.Interrupt,
-            control.AltitudeAudit[^1].Action);
+        Assert.Equal(AltitudeAction.Interrupt, control.AltitudeAudit[^1].Action);
         Assert.Equal(control.AltitudeAudit[1].MirrorId, control.AltitudeAudit[^1].MirrorId);
         Assert.NotNull(control.Tick(time, En));
         pending = false;
         var later = Frame(flight, 121);
         control.SetConnected(true, later);
+        if (cause == "disconnect") later = Frame(flight, 122);
         Assert.Null(control.GetVerifiedAltitude(later));
         Assert.False(control.TryIssue(4, Lower, Context, later));
         Assert.True(control.TryIssue(5, Lower, Context, later));
@@ -150,6 +150,8 @@ public sealed class AltitudeAuthorityTests
         Activate();
         var later = Frame(flight, 1, 6900);
         Assert.Equal(7000, control.GetVerifiedAltitude(later)!.Instruction.AltitudeFeet);
+        Assert.False(control.TryComplete(4, Context, later)); // crossing below is not capture
+        later = Frame(flight, 2, 7000);
         Assert.True(control.TryComplete(4, Context, later));
         Assert.Equal(AltitudeAction.Complete, control.AltitudeAudit[^1].Action);
         Assert.Null(control.GetVerifiedAltitude(later));

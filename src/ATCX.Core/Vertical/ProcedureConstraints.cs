@@ -4,7 +4,8 @@ using ATCX.Core.Continuity;
 namespace ATCX.Core.Vertical;
 
 /// <summary>One selection at the current crossing. Index is zero-based; fix names can repeat.</summary>
-public sealed record ActiveProcedureLeg(ProcedureEvidence Planned, ProcedureEvidence Aircraft, int FixIndex);
+public sealed record ActiveProcedureLeg(ProcedureEvidence Planned, ProcedureEvidence Aircraft, int FixIndex,
+    int? RouteStart = null, string? Transition = null);
 
 /// <summary>
 /// Normalized ATCX adapter fields, not ARINC, free text or chart interpretation.
@@ -16,11 +17,12 @@ public sealed record PublishedProcedureLimit(ProcedureEvidence Procedure, int Fi
 
 public sealed record VerifiedProcedureCrossing(FlightIdentity Flight, string Source, string Revision,
     DateTimeOffset VerifiedAt, DateTimeOffset ExpiresAt, bool IsSynthetic,
-    IReadOnlyList<PublishedProcedureLimit> Rows);
+    IReadOnlyList<PublishedProcedureLimit> Rows, ProcedureCrossingObservation? Observation = null);
 
 /// <summary>
 /// Trusted host boundary. Independently verify authorization, cycle currency, version, geometry,
-/// and all restrictions co-applicable at this crossing. Return null if any check is unavailable.
+/// and all restrictions co-applicable at this crossing. For live use, attest the actual crossing
+/// on this frame in Observation. Return null if any check is unavailable.
 /// Never construct this authority from an OFP, pilot report or matching labels. No default source.
 /// </summary>
 public interface IProcedureConstraintSource
@@ -33,8 +35,7 @@ public enum ProcedureConstraintStatus { Unavailable, Unverified, AiracMismatch, 
 /// <summary>Read-only crossing limits for observation. Not a clearance, target or command.</summary>
 public sealed class ProcedureConstraintResult
 {
-    private readonly FlightIdentity? flight;
-    private readonly DateTimeOffset evaluatedAt;
+    private readonly ProcedureCrossingObservation? observation;
 
     public ProcedureConstraintStatus Status { get; }
     public bool IsVerified => Status == ProcedureConstraintStatus.Verified;
@@ -57,11 +58,10 @@ public sealed class ProcedureConstraintResult
         Message = reason + "；不推定限制或许可，请报告位置、高度和空速并协调核对。";
     }
 
-    internal ProcedureConstraintResult(VerifiedProcedureCrossing crossing, DateTimeOffset now,
+    internal ProcedureConstraintResult(VerifiedProcedureCrossing crossing, ProcedureCrossingObservation? observation,
         string cycle, string fix, int? minFeet, int? maxFeet, int? minKnots, int? maxKnots)
     {
-        flight = crossing.Flight;
-        evaluatedAt = now;
+        this.observation = observation;
         Status = ProcedureConstraintStatus.Verified;
         Cycle = cycle;
         Source = crossing.Source;
@@ -75,13 +75,9 @@ public sealed class ProcedureConstraintResult
         (MinSpeedKnots, MaxSpeedKnots) = (minKnots, maxKnots);
     }
 
-    // Hosts must re-evaluate on any leg, source, procedure or route change.
-    public bool Applies(FlightIdentity flight, DateTimeOffset now) =>
-        IsVerified && this.flight == flight && now >= evaluatedAt && now < ExpiresAt;
-
-    public bool Applies(FlightIdentity flight, NavigationEvidence? navigation, DateTimeOffset now) =>
-        Applies(flight, now) && navigation?.Compare(flight) == NavigationMode.MatchingLabels &&
-        navigation.PlanCycle == Cycle;
+    // A numeric intersection without live evidence is useful for inspection only.
+    public bool Applies(ProcedureCrossingObservation? current) =>
+        IsVerified && observation is not null && observation.Matches(current);
 
     public bool AllowsAltitude(double feet) => IsVerified && feet is >= -2000 and <= 60000 &&
         !(feet < MinAltitudeFeet || feet > MaxAltitudeFeet);
@@ -92,9 +88,25 @@ public sealed class ProcedureConstraintResult
 
 public static class ProcedureConstraints
 {
+    /// <summary>Verify a single observed crossing. The host must resolve again on each frame.</summary>
+    public static ProcedureConstraintResult Evaluate(ProcedureCrossingObservation? observation,
+        IProcedureConstraintSource? source)
+    {
+        if (observation?.Snapshot() is not { } current)
+            return new(ProcedureConstraintStatus.Unverified, "缺少当前过点、航段或航路版本证据");
+        return EvaluateCore(current.Frame.Flight, current.Frame.Navigation, current.Fix,
+            current.Legs, source, current.Frame.EvaluatedAt, current);
+    }
+
+    /// <summary>Check numerical bounds only. This unbound result never applies to live telemetry.</summary>
     public static ProcedureConstraintResult Evaluate(FlightIdentity flight, NavigationEvidence? navigation,
         RouteFixEvidence? fix, IReadOnlyList<ActiveProcedureLeg>? legs,
-        IProcedureConstraintSource? source, DateTimeOffset now)
+        IProcedureConstraintSource? source, DateTimeOffset now) =>
+        EvaluateCore(flight, navigation, fix, legs, source, now, null);
+
+    private static ProcedureConstraintResult EvaluateCore(FlightIdentity flight, NavigationEvidence? navigation,
+        RouteFixEvidence? fix, IReadOnlyList<ActiveProcedureLeg>? legs, IProcedureConstraintSource? source,
+        DateTimeOffset now, ProcedureCrossingObservation? observation)
     {
         if (flight is null || string.IsNullOrWhiteSpace(flight.Callsign) ||
             string.IsNullOrWhiteSpace(flight.Aircraft) || navigation is null || fix is null ||
@@ -134,6 +146,10 @@ public static class ProcedureConstraints
             crossing.Rows is not { Count: > 0 and <= 64 })
             return new(ProcedureConstraintStatus.Unverified, "没有适用、有效且可追溯的程序核验记录");
 
+        if (observation is not null && (observation.Source != crossing.Source ||
+            observation.Revision != crossing.Revision || !observation.Matches(crossing.Observation)))
+            return new(ProcedureConstraintStatus.Unverified, "过点、来源、航段或航路版本与核验记录不符");
+
         var covered = new HashSet<ProcedureKind>();
         var altitude = new Bounds();
         var speed = new Bounds();
@@ -153,10 +169,10 @@ public static class ProcedureConstraints
         }
         if (covered.Count != selected.Count)
             return new(ProcedureConstraintStatus.Unverified, "当前过点的程序限制核验不完整");
-        return new(crossing, now, navigation.PlanCycle!, fix.Ident, altitude.Min, altitude.Max, speed.Min, speed.Max);
+        return new(crossing, observation, navigation.PlanCycle!, fix.Ident, altitude.Min, altitude.Max, speed.Min, speed.Max);
     }
 
-    private static bool Matches(ProcedureEvidence plan, ProcedureEvidence? other) =>
+    internal static bool Matches(ProcedureEvidence plan, ProcedureEvidence? other) =>
         other?.TransitionFixes is { Count: > 0 and <= 256 } &&
         ProcedureCompatibility.Compare(plan, other).Status == ProcedureComparisonStatus.MatchingLabelsOnly;
 

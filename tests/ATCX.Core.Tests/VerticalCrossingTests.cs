@@ -9,14 +9,21 @@ namespace ATCX.Core.Tests;
 
 public sealed class VerticalCrossingTests
 {
-    private static ProcedureConstraintResult Crossing(ComplianceFlight f, string? altitude = "BETWEEN:9000FT:10000FT",
-        string? speed = "BETWEEN:190KT:210KT", string? cycle = "2601") =>
-        SyntheticProcedureConstraints.Evaluate(f.Flight.Flight, Start, "2601", cycle,
-            ProcedureKind.Star, altitude, speed);
+    private static (ProcedureConstraintResult Result, ProcedureCrossingObservation Observation) Crossing(
+        ComplianceFlight f, string? altitude = "BETWEEN:9000FT:10000FT",
+        string? speed = "BETWEEN:190KT:210KT", string? cycle = "2601", int second = 1)
+    {
+        var at = Start.AddSeconds(second);
+        var nav = f.Flight.Navigation;
+        if (nav.AircraftCycle != cycle) nav = nav with { AircraftCycle = cycle };
+        var frame = new VerticalSimulationFrame(f.Flight.Flight, f.Flight.Phase, nav, f.Flight.Inputs.Observe(at), at);
+        return SyntheticProcedureConstraints.Evaluate(frame, ProcedureKind.Star, altitude, speed);
+    }
 
-    private static VerticalComplianceReport Observe(ComplianceFlight f, ProcedureConstraintResult? limits,
+    private static VerticalComplianceReport Observe(ComplianceFlight f,
+        (ProcedureConstraintResult Result, ProcedureCrossingObservation Observation)? limits,
         double? ias = 200, int second = 1) =>
-        f.Monitor.Evaluate(f.Session, Start.AddSeconds(second), f.Plan, limits, ias);
+        f.Monitor.Evaluate(f.Session, Start.AddSeconds(second), f.Plan, limits?.Result, ias, limits?.Observation);
 
     [Theory]
     [InlineData(8999, 210d, AltitudeViolation)]
@@ -142,14 +149,26 @@ public sealed class VerticalCrossingTests
         var bad = Observe(f, Crossing(f, cycle: "2513"), 220);
         Assert.Equal(ConstraintsUnavailable, bad.Alerts);
         Assert.Null(bad.Plan.EstimatedDescentRateFpm);
+        f.Flight.Navigation = f.Flight.Navigation with { }; // same cycle labels on a replacement snapshot
+        Assert.Equal(ConstraintsUnavailable, Observe(f, limits, 220).Alerts);
         f.Flight.Navigation = new("ZBAD", "ZSJN", "2602", "2602");
         Assert.Equal(ConstraintsUnavailable, Observe(f, limits, 220).Alerts);
         f.Flight.Navigation = new("ZBAD", "ZSJN", "2601", "2601");
         Assert.Equal(AltitudeViolation | SpeedViolation, Observe(f, Crossing(f), 220).Alerts);
         f.Frame(2, 9800, -700);
-        Assert.Equal(None, Observe(f, Crossing(f), 200, 2).Alerts);
-        f.Frame(60, 9800, -700);
-        Assert.Equal(ConstraintsUnavailable, Observe(f, limits, 200, 60).Alerts);
+        Assert.Equal(None, Observe(f, Crossing(f, second: 2), 200, 2).Alerts);
+        Assert.Equal(ConstraintsUnavailable, Observe(f, limits, 200, 2).Alerts);
+
+        // Keep the read-back clearance continuously observed until the original proof expires.
+        for (var second = 3; second < 61; second++)
+        {
+            f.Frame(second, 9800 - 10 * (second - 2), -600);
+            Assert.Equal(None, f.At(second).Alerts);
+        }
+        f.Frame(61, 9210, -600);
+        Assert.Equal(Start.AddSeconds(61), limits.Result.ExpiresAt);
+        Assert.Equal(ConstraintsUnavailable, Observe(f, limits, 200, 61).Alerts);
+        Assert.Equal(None, Observe(f, Crossing(f, second: 61), 200, 61).Alerts);
     }
 
     [Fact]
@@ -160,9 +179,9 @@ public sealed class VerticalCrossingTests
         f.Frame(1, 9500, -700);
         Assert.Equal(None, Observe(f, Crossing(f, speed: null), null).Alerts);
         var missing = Observe(f, Crossing(f), 300, 7);
-        Assert.Equal(TelemetryUnavailable | NoClearance, missing.Alerts);
+        Assert.Equal(TelemetryUnavailable | NoClearance | ConstraintsUnavailable, missing.Alerts);
         f.Frame(8, 9500, -700);
-        Assert.Equal(NoClearance | UnauthorizedDescent, Observe(f, Crossing(f), 200, 8).Alerts);
+        Assert.Equal(NoClearance | UnauthorizedDescent, Observe(f, Crossing(f, second: 8), 200, 8).Alerts);
     }
 
     [Fact]
@@ -175,5 +194,57 @@ public sealed class VerticalCrossingTests
         Assert.True(report.Alerts.HasFlag(ConstraintsUnavailable));
         Assert.Null(report.Plan.EstimatedDescentRateFpm);
         Assert.Contains("核对", report.Message);
+    }
+
+    [Theory]
+    [InlineData(1)] // Second callback for the very same sample and timestamp.
+    [InlineData(2)] // Next sample, still inside the original source's validity window.
+    public void FreshObservationCannotRevalidateCachedResult(int second)
+    {
+        var f = new ComplianceFlight(FlightPhase.Descent);
+        f.Activate(ClearanceKind.Descend, 7000);
+        f.Frame(1, 11000, -700);
+        var old = Crossing(f);
+        Assert.Equal(AltitudeViolation | SpeedViolation, Observe(f, old, 220).Alerts);
+        if (second != 1) f.Frame(second, 11000, -700);
+        var current = Crossing(f, altitude: "MIN:9000FT", speed: "MAX:240KT", second: second);
+        var stale = Observe(f, (old.Result, current.Observation), 220, second);
+        Assert.Equal(ConstraintsUnavailable, stale.Alerts);
+        Assert.Null(stale.Plan.EstimatedDescentRateFpm);
+        Assert.False(stale.IsClearance);
+        Assert.Equal(None, Observe(f, current, 220, second).Alerts);
+    }
+
+    [Fact]
+    public void BoundResultWithoutObservationCannotTriggerViolationOrAllowAdvice()
+    {
+        var f = new ComplianceFlight(FlightPhase.Descent);
+        f.Activate(ClearanceKind.Descend, 7000);
+        f.Frame(1, 11000, -700);
+        var bound = Crossing(f);
+        var report = f.Monitor.Evaluate(f.Session, Start.AddSeconds(1), f.Plan, bound.Result, 220);
+        Assert.Equal(ConstraintsUnavailable, report.Alerts);
+        Assert.Null(report.Plan.EstimatedDescentRateFpm);
+        Assert.Equal(7000, f.Session.Current!.Instruction.AltitudeFeet);
+    }
+
+    [Fact]
+    public void ReconnectingWithIdenticalSampleCannotResurrectPriorCrossing()
+    {
+        var f = new ComplianceFlight(FlightPhase.Descent);
+        f.Frame(1, 11000);
+        var at = Start.AddSeconds(1);
+        var old = Crossing(f);
+        var before = old.Observation.Frame.Observation;
+        Assert.Equal(NoClearance | AltitudeViolation | SpeedViolation, Observe(f, old, 220).Alerts);
+
+        f.Flight.Inputs.Publish(FlightSource.Simulator, null, at);
+        f.Flight.Inputs.Publish(FlightSource.Simulator, before.Sample, at);
+        var after = f.Flight.Inputs.Observe(at);
+        Assert.Same(before.Sample, after.Sample);
+        Assert.NotEqual(before.SourceRevision, after.SourceRevision);
+        Assert.Equal(NoClearance | ConstraintsUnavailable, Observe(f, old, 220).Alerts);
+        Assert.Equal(NoClearance | AltitudeViolation | SpeedViolation, Observe(f, Crossing(f), 220).Alerts);
+        Assert.Null(f.Session.Current);
     }
 }

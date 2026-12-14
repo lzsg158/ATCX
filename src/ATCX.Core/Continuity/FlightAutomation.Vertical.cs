@@ -29,7 +29,7 @@ public sealed partial class FlightAutomation
                 if (supplied is not null && ReferenceEquals(supplied.Frame, frame) &&
                     ReferenceEquals(latest.Sample, sample) && ReferenceEquals(latest.Binding, observation.Binding) &&
                     latest.Mode == observation.Mode && latest.SourceRevision == observation.SourceRevision &&
-                    Session.Phase == phase && Session.Navigation == navigation && !Session.IsLate(now) &&
+                    Session.Phase == phase && ReferenceEquals(Session.Navigation, navigation) && !Session.IsLate(now) &&
                     supplied.ObservedAt >= sample.At && supplied.ObservedAt <= now &&
                     now - supplied.ObservedAt <= TimeSpan.FromSeconds(5) &&
                     (lastVerticalEvidence is null || supplied.ObservedAt >= lastVerticalEvidence))
@@ -47,6 +47,10 @@ public sealed partial class FlightAutomation
         var routeVerified = evidence?.NavigationRouteVerified == true &&
             navigation.Compare(Session.Flight) == NavigationMode.MatchingLabels && !awaiting;
         var crossing = awaiting ? null : evidence?.Constraints;
+        var current = awaiting ? null : evidence?.Crossing;
+        if (current is not null && (!ReferenceEquals(current.Frame, frame) ||
+            evidence?.TodRoute is { } routeData && routeData.RouteRevision != current.RouteRevision))
+            crossing = null; // Keep the observation so the monitor flags the incomplete pair.
         var planning = new VerticalPlanInput(Session.Flight.Callsign,
             awaiting ? VerticalFlightPhase.GoAround : phase switch
             {
@@ -63,13 +67,15 @@ public sealed partial class FlightAutomation
             routeVerified, evidence?.TrafficPictureFresh == true, evidence?.WeatherCurrent == true,
             HasControllerClearance: false);
 
-        var compliance = verticalMonitor.Evaluate(Clearances, now, planning, crossing, evidence?.IndicatedSpeedKnots);
-        var tod = routeVerified && evidence?.TodRoute is { } route &&
+        var compliance = verticalMonitor.Evaluate(Clearances, now, planning, crossing,
+            evidence?.IndicatedSpeedKnots, current);
+        var unresolved = compliance.Alerts.HasFlag(VerticalComplianceAlert.ConstraintsUnavailable);
+        var tod = routeVerified && !unresolved && evidence?.TodRoute is { } route &&
             string.Equals(route.NavigationVersion, navigation.PlanCycle, StringComparison.Ordinal) &&
             string.Equals(route.AircraftType, Session.Flight.Aircraft, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(route.Destination, Session.Flight.Destination, StringComparison.OrdinalIgnoreCase)
             ? verticalTod.Recalculate(evidence.Profile, planning, route)
             : null;
-        return new(compliance, tod, awaiting, evidence is not null);
+        return new(compliance, tod, awaiting, evidence is not null && !unresolved);
     }
 }

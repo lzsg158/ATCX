@@ -294,11 +294,12 @@ public partial class FlightWindow : Window
         var zh = Selected == AtcLanguage.ChineseMandarin;
         var label = zh ? "垂直监控（仅供模拟参考，非许可）：" : "Vertical advisory (simulation only, not a clearance): ";
         var state = vertical.AwaitingReentry
-            ? (zh ? "复飞后等待重新协调。" : "Awaiting coordination after go-around.")
+            ? (zh ? "复飞后进近下降待重新协调；新爬升或保持以当前席位核验为准。"
+                  : "After go-around, descent awaits approach review; any new climb or hold requires verification by the current controller.")
             : vertical.Compliance.Plan.Status switch
             {
                 VerticalAdvisoryStatus.Ready => zh ? "已核对当前数据。" : "Current inputs reviewed.",
-                VerticalAdvisoryStatus.HoldCurrentClearance => zh ? "没有适用许可；继续报告与协调。" : "No applicable clearance; continue reporting and coordination.",
+                VerticalAdvisoryStatus.HoldCurrentClearance => zh ? "不据此改变高度；核对当前限制并继续报告。" : "Do not change altitude based on this advisory; verify current restrictions and keep reporting.",
                 VerticalAdvisoryStatus.NotApplicable => zh ? "当前阶段不适用。" : "Not applicable at this phase.",
                 _ => zh ? "数据未核验；继续报告与协调。" : "Unverified data; continue reporting and coordination."
             };

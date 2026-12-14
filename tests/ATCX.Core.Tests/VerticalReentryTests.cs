@@ -1,6 +1,7 @@
 using ATCX.Core.Continuity;
 using ATCX.Core.Control;
 using ATCX.Core.Domain;
+using ATCX.Core.Vertical;
 using Xunit;
 using static ATCX.Core.Domain.ControllerPosition;
 
@@ -13,6 +14,8 @@ public sealed class VerticalReentryTests
     private static readonly OperationalContext Context = new("ZSJN", null, true, false, true, true, true,
         AuthorityMode.AuthorizedSimulation);
     private static readonly ClearanceInstruction Descent = new(ClearanceKind.Descend, AltitudeFeet: 3000);
+    private static readonly ClearanceInstruction Climb = new(ClearanceKind.Climb, AltitudeFeet: 8000);
+    private static readonly OperationalContext Origin = Context with { AirportIcao = "ZBAD" };
 
     private static FlightObservation Frame(FlightAutomation a, DateTimeOffset now)
     {
@@ -104,5 +107,179 @@ public sealed class VerticalReentryTests
         Assert.DoesNotContain("6000", call.Message);
         Assert.True(a.AwaitingVerticalReentry);
         Assert.False(call.IsOperationalClearance);
+    }
+
+    private static void Transfer(FlightAutomation a, ControllerPosition to, DateTimeOffset now)
+    {
+        Assert.Equal(to, a.Handoffs.Target);
+        Assert.True(a.Accept(a.Handoffs.Id, to, now));
+        Assert.True(a.Complete(a.Handoffs.Id, to, now));
+        Assert.Equal(to, a.Handoffs.Owner);
+    }
+
+    [Theory]
+    [InlineData(ClearanceKind.Climb, 8000)]
+    [InlineData(ClearanceKind.Maintain, 7000)]
+    public void MissedDepartureRequiresTransferDestinationAndNewReadback(ClearanceKind kind, int feet)
+    {
+        var a = Missed();
+        var c = a.Clearances;
+        var now = T.AddSeconds(3);
+        var instruction = new ClearanceInstruction(kind, AltitudeFeet: feet);
+        Frame(a, now);
+        Assert.True(a.Accept(a.Handoffs.Id, Departure, now));
+        Assert.Equal(Approach, a.Handoffs.Owner);
+        Assert.False(c.TryIssue(2, instruction, Context, now));
+        Assert.True(a.Complete(a.Handoffs.Id, Departure, now));
+        Assert.False(c.TryIssue(2, instruction, Origin, now));
+        Assert.False(c.TryIssue(2, instruction, Context with { TrafficPictureFresh = false }, now));
+        Assert.False(c.TryIssue(2, Descent, Context, now));
+        Assert.Null(c.GetVerifiedAltitude(now));
+
+        Assert.True(c.TryIssue(2, instruction, Context, now));
+        Assert.False(c.TryReadback(2, "CCA1234", instruction, Origin, now));
+        Assert.Equal(ClearanceStatus.Interrupted, c.Current!.Status);
+        Assert.True(c.TryIssue(3, instruction, Context, now));
+        Assert.False(c.TryReadback(1, "CCA1234", Descent, Context, now));
+        Assert.False(c.TryReadback(3, "CCA4321", instruction, Context, now));
+        Assert.False(c.TryReadback(3, "CCA1234", Descent, Context, now));
+        Assert.Null(c.GetVerifiedAltitude(now));
+        Assert.True(c.TryReadback(3, "CCA1234", instruction, Context, now));
+        var active = c.GetVerifiedAltitude(now)!;
+        Assert.Equal(Departure, active.Owner);
+        Assert.Equal(a.Handoffs.Id, active.OwnerRevision);
+        Assert.Equal(instruction, active.Instruction);
+        Assert.True(a.AwaitingVerticalReentry);
+        Assert.False(c.TryAmendAltitude(3, 4, Descent, Context, now));
+        Assert.Equal(active, c.GetVerifiedAltitude(now));
+    }
+
+    [Theory]
+    [InlineData(ClearanceKind.Climb, 8000, 8400, VerticalComplianceAlert.AboveClearedAltitude)]
+    [InlineData(ClearanceKind.Maintain, 7000, 7301, VerticalComplianceAlert.AboveClearedAltitude)]
+    [InlineData(ClearanceKind.Maintain, 7000, 6699, VerticalComplianceAlert.BelowClearedAltitude)]
+    public void MissedRestrictionsMonitorNewBoundariesWithoutPlanningTheOldDescent(
+        ClearanceKind kind, int feet, int observed, VerticalComplianceAlert deviation)
+    {
+        var a = Missed();
+        var c = a.Clearances;
+        var now = T.AddSeconds(3);
+        Transfer(a, Departure, now);
+        Frame(a, now);
+        var instruction = new ClearanceInstruction(kind, AltitudeFeet: feet);
+        Assert.True(c.TryIssue(2, instruction, Context, now));
+        Assert.True(c.TryReadback(2, "CCA1234", instruction, Context, now));
+        now = now.AddSeconds(1);
+        a.Session.Inputs.Publish(FlightSource.Simulator, new(now, false, observed, -300, 190), now);
+        var report = a.EvaluateVertical(now);
+        Assert.True(report.AwaitingReentry);
+        Assert.Null(report.Tod);
+        Assert.Null(report.Compliance.Plan.EstimatedDescentRateFpm);
+        Assert.True(report.Compliance.Alerts.HasFlag(VerticalComplianceAlert.ReentryRequired));
+        Assert.Null(report.Compliance.Cruise);
+        Assert.True(report.Compliance.Alerts.HasFlag(deviation));
+        Assert.True(report.Compliance.Alerts.HasFlag(VerticalComplianceAlert.UnauthorizedDescent));
+        Assert.False(report.Compliance.Alerts.HasFlag(VerticalComplianceAlert.NoClearance));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MissedClimbCannotSurviveLinkOrTelemetryReconnection(bool radioLoss)
+    {
+        var a = Missed();
+        var c = a.Clearances;
+        var now = T.AddSeconds(3);
+        Transfer(a, Departure, now);
+        Frame(a, now);
+        Assert.True(c.TryIssue(2, Climb, Context, now));
+        Assert.True(c.TryReadback(2, "CCA1234", Climb, Context, now));
+        now = now.AddSeconds(1);
+        if (radioLoss) a.SetConnected(false, now);
+        else a.Session.Inputs.Publish(FlightSource.Simulator, null, now);
+        // Even if the gap falls entirely between two authority checks.
+        now = now.AddSeconds(1);
+        if (radioLoss)
+        {
+            a.SetConnected(true, now);
+            Assert.False(c.TryIssue(3, Climb, Context, now)); // still only a pre-reconnect sample
+            now = now.AddSeconds(1);
+        }
+        Frame(a, now);
+        Assert.True(c.Connected);
+        Assert.Null(c.GetVerifiedAltitude(now));
+        Assert.Equal(ClearanceStatus.Interrupted, c.Current!.Status);
+        Assert.False(c.TryReadback(2, "CCA1234", Climb, Context, now));
+        Assert.False(c.TryIssue(2, Climb, Context, now));
+        Assert.True(c.TryIssue(3, Climb, Context, now));
+        Assert.Null(c.GetVerifiedAltitude(now));
+        Assert.True(c.TryReadback(3, "CCA1234", Climb, Context, now));
+        Assert.Equal(3, c.GetVerifiedAltitude(now)!.Id);
+        Assert.True(a.AwaitingVerticalReentry);
+    }
+
+    [Fact]
+    public void SecondMissedApproachInvalidatesFirstReviewAndRequiresNewEvidence()
+    {
+        var a = Missed();
+        var c = a.Clearances;
+        var now = T.AddSeconds(3);
+        Transfer(a, Departure, now);
+        Frame(a, now);
+        Assert.True(c.TryIssue(2, Climb, Context, now));
+        Assert.True(c.TryReadback(2, "CCA1234", Climb, Context, now));
+        Assert.True(c.TryCancel(2, now));
+        a.Receive("on approach", En, now);
+        Transfer(a, Approach, now);
+        now = now.AddSeconds(1);
+        var first = Frame(a, now);
+        Assert.False(c.TryIssue(3, Descent, Context, now));
+        Assert.True(a.TryReenterVertical(Approach, a.Handoffs.Id, first, now));
+        Assert.True(c.TryIssue(3, Descent, Context, now));
+        Assert.True(c.TryReadback(3, "CCA1234", Descent, Context, now));
+
+        now = now.AddSeconds(1);
+        a.Receive("going around", En, now);
+        Assert.Equal(now, a.Session.LastGoAroundAt);
+        Assert.Equal(ClearanceStatus.Interrupted, c.Current!.Status);
+        Transfer(a, Departure, now);
+        Assert.False(c.TryIssue(4, Climb, Context, now)); // sample still within TTL, but before second miss
+        now = now.AddSeconds(1);
+        Frame(a, now);
+        Assert.True(c.TryIssue(4, Climb, Context, now));
+        Assert.False(c.TryReadback(2, "CCA1234", Climb, Context, now));
+        Assert.Null(c.GetVerifiedAltitude(now));
+        Assert.True(c.TryReadback(4, "CCA1234", Climb, Context, now));
+        Assert.True(c.TryCancel(4, now));
+        a.Receive("on approach", En, now);
+        Transfer(a, Approach, now);
+        now = now.AddSeconds(1);
+        var second = Frame(a, now);
+        Assert.False(c.TryIssue(5, Descent, Context, now));
+        Assert.False(a.TryReenterVertical(Approach, a.Handoffs.Id, first, now));
+        Assert.True(a.TryReenterVertical(Approach, a.Handoffs.Id, second, now));
+        Assert.False(c.TryReadback(3, "CCA1234", Descent, Context, now));
+        Assert.Null(c.GetVerifiedAltitude(now));
+        Assert.True(c.TryIssue(5, Descent, Context, now));
+        Assert.True(c.TryReadback(5, "CCA1234", Descent, Context, now));
+        Assert.Equal(5, c.GetVerifiedAltitude(now)!.Id);
+    }
+
+    [Fact]
+    public void ReconnectingThroughTheClearanceSessionAlsoInvalidatesApproachReview()
+    {
+        var a = Missed();
+        a.Receive("on approach", En, T.AddSeconds(3));
+        var now = T.AddSeconds(4);
+        Assert.True(a.TryReenterVertical(Approach, a.Handoffs.Id, Frame(a, now), now));
+        a.Clearances.SetConnected(false, now);
+        a.Clearances.SetConnected(true, now.AddSeconds(1));
+        now = now.AddSeconds(2);
+        var fresh = Frame(a, now);
+        Assert.True(a.Clearances.Connected);
+        Assert.True(a.AwaitingVerticalReentry);
+        Assert.False(a.Clearances.TryIssue(2, Descent, Context, now));
+        Assert.True(a.TryReenterVertical(Approach, a.Handoffs.Id, fresh, now));
+        Assert.Null(a.Clearances.GetVerifiedAltitude(now));
     }
 }

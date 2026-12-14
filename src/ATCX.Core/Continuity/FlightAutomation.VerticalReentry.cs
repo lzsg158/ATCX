@@ -10,16 +10,27 @@ public sealed partial class FlightAutomation
         long Revision, object Binding, NavigationEvidence Navigation);
     private VerticalReview? reentry;
 
+    // This flag gates return to the approach profile, not independently issued
+    // Departure restrictions during the missed approach.
     public bool AwaitingVerticalReentry => Session.Phase < FlightPhase.Final &&
         Session.LastGoAroundAt is { } missed &&
-        (reentry is null || reentry.At <= missed || !ReentryConditions);
+        (reentry is null || !CurrentCycle(reentry.At, missed) || !ReentryConditions);
 
     internal bool AwaitingVerticalReentryAt(DateTimeOffset now) =>
         Session.LastGoAroundAt.HasValue && !VerticalReentryValid(ClearanceKind.Descend, now);
 
     private bool ReentryConditions => Session.Phase == FlightPhase.Approach && !Session.InGoAround &&
-        !Session.Unable && !Session.IsHolding && Handoffs.Owner == ControllerPosition.Approach &&
+        ReadyForVertical(ControllerPosition.Approach);
+
+    private bool ReadyForVertical(ControllerPosition seat) =>
+        !Session.Unable && !Session.IsHolding && Handoffs.Owner == seat &&
         !Handoffs.IsPending && !SectorTransferPending && Clearances.Connected;
+
+    private bool CurrentCycle(DateTimeOffset at, DateTimeOffset missed) =>
+        at > missed && (Clearances.VerticalReconnectedAt is not { } restored || at > restored);
+
+    private bool PostMissedSample(FlightSample sample, DateTimeOffset missed) =>
+        CurrentCycle(sample.At, missed) && !Session.PredatesPhase(sample);
 
     /// <summary>
     /// Trusted simulation Approach review only. Reporting a new phase, receiving
@@ -32,7 +43,7 @@ public sealed partial class FlightAutomation
         if (by != ControllerPosition.Approach || handoff != Handoffs.Id ||
             Session.LastGoAroundAt is not { } missed || !ReentryConditions || Clearances.BlocksHandoff ||
             observation is not { Sample: { OnGround: false } sample, Binding: not null } ||
-            sample.At <= missed || Session.PredatesPhase(sample) || !InOrder(now)) return false;
+            !PostMissedSample(sample, missed) || !InOrder(now)) return false;
 
         var live = Session.Inputs.Observe(now);
         if (!ReferenceEquals(live.Sample, sample) || !ReferenceEquals(live.Binding, observation.Binding) ||
@@ -42,12 +53,23 @@ public sealed partial class FlightAutomation
         return true;
     }
 
-    private bool VerticalReentryValid(ClearanceKind _, DateTimeOffset now)
+    private bool VerticalReentryValid(ClearanceKind kind, DateTimeOffset now)
     {
         if (Session.LastGoAroundAt is not { } missed || Session.Phase >= FlightPhase.Final) return true;
-        if (reentry is not { } review || now < review.At || now < lastEvent || Session.IsLate(now)) return false;
+        if (now < lastEvent || Session.IsLate(now)) return false;
+
+        // Do not set reentry here. This path can only authorize a new, explicitly
+        // issued restriction in the current missed-approach cycle. ClearanceSession
+        // also pins the cycle, issuer, source and requires a matching readback.
+        if (Session.Phase == FlightPhase.Climb && Session.InGoAround)
+            return kind is ClearanceKind.Climb or ClearanceKind.Maintain &&
+                ReadyForVertical(ControllerPosition.Departure) &&
+                Session.Inputs.Observe(now) is { Sample: { OnGround: false } sample, Binding: not null } &&
+                PostMissedSample(sample, missed);
+
+        if (reentry is not { } review || now < review.At) return false;
         var live = Session.Inputs.Observe(now);
-        if (ReentryConditions && missed < review.At && review.Handoff == Handoffs.Id &&
+        if (ReentryConditions && CurrentCycle(review.At, missed) && review.Handoff == Handoffs.Id &&
             review.Navigation == Session.Navigation && live.Sample is { OnGround: false } &&
             live.Mode == review.Mode && live.SourceRevision == review.Revision &&
             ReferenceEquals(live.Binding, review.Binding)) return true;

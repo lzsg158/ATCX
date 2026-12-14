@@ -71,11 +71,27 @@ public sealed class ClearanceSessionTests
         Assert.Equal(ClearanceStatus.Active, session.Current.Status);
         Assert.False(session.TryReadback(1, "CCA1234", instruction, context, Start));
         Assert.True(session.BlocksHandoff);
-        Assert.True(session.TryComplete(1, context, Start));
+        var at = Start;
+        if (altitude is { } target)
+        {
+            Assert.False(session.TryComplete(1, context, at));
+            at = at.AddSeconds(1);
+            scenario.Engine.Inputs.Publish(FlightSource.Simulator, new(at, false, target, 0, 250), at);
+        }
+        if (kind == ClearanceKind.Maintain)
+        {
+            Assert.False(session.TryComplete(1, context, at));
+            Assert.True(session.TryCancel(1, at));
+            Assert.Equal(ClearanceStatus.Cancelled, session.Current.Status);
+        }
+        else
+        {
+            Assert.True(session.TryComplete(1, context, at));
+            Assert.Equal(ClearanceStatus.Completed, session.Current.Status);
+        }
         Assert.False(session.BlocksHandoff);
-        Assert.Equal(ClearanceStatus.Completed, session.Current.Status);
-        Assert.False(session.TryComplete(1, context, Start));
-        Assert.False(session.TryIssue(1, instruction, context, Start));
+        Assert.False(session.TryComplete(1, context, at));
+        Assert.False(session.TryIssue(1, instruction, context, at));
         Assert.Equal(phase, scenario.Engine.Phase);
     }
 

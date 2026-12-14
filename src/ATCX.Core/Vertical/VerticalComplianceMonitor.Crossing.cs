@@ -10,14 +10,27 @@ public sealed partial class VerticalComplianceMonitor
     /// A crossing is not a new target, nor a permanent floor for the rest of the descent.
     /// </summary>
     public VerticalComplianceReport Evaluate(ClearanceSession session, DateTimeOffset now,
-        VerticalPlanInput input, ProcedureConstraintResult? crossing, double? indicatedSpeedKnots = null)
+        VerticalPlanInput input, ProcedureConstraintResult? crossing, double? indicatedSpeedKnots = null,
+        ProcedureCrossingObservation? observation = null)
     {
         var frame = Read(session, now, input);
-        if (crossing is null) return Assess(frame, VerticalComplianceAlert.None, null);
-        if (!frame.Plan.NavigationRouteVerified ||
-            !crossing.Applies(session.Flight, session.ObservedFlight.Navigation, now))
+        if (crossing is null && observation is null) return Assess(frame, VerticalComplianceAlert.None, null);
+
+        // Compare against the live session again, not just the provider's view. The same
+        // timestamp and sample object may reappear after a disconnect with a new binding.
+        var flight = session.ObservedFlight;
+        var latest = flight.Inputs.Observe(now);
+        if (!frame.Plan.NavigationRouteVerified || frame.Sample is null || crossing is null ||
+            observation is null || !crossing.Applies(observation) ||
+            observation.Frame.EvaluatedAt != now || observation.Frame.Flight != flight.Flight ||
+            observation.Frame.Phase != flight.Phase || !ReferenceEquals(observation.Frame.Navigation, flight.Navigation) ||
+            !ReferenceEquals(observation.Frame.Observation.Sample, frame.Sample) ||
+            !ReferenceEquals(latest.Sample, frame.Sample) ||
+            !ReferenceEquals(observation.Frame.Observation.Binding, latest.Binding) ||
+            observation.Frame.Observation.SourceRevision != latest.SourceRevision ||
+            observation.Frame.Observation.Mode != latest.Mode)
             return Assess(frame, VerticalComplianceAlert.ConstraintsUnavailable,
-                crossing.IsVerified ? "过点限制已过期或与当前航班、航路或 AIRAC 不符。" : crossing.Message);
+                crossing is { IsVerified: false } ? crossing.Message : "当前过点、航段或航路版本未核验。");
 
         var alerts = VerticalComplianceAlert.None;
         var message = crossing.Message;

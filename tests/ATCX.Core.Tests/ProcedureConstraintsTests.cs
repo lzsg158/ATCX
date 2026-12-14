@@ -15,8 +15,8 @@ public sealed class ProcedureConstraintsTests
         ["POINT", "TURN", "POINT"]);
     private static readonly ProcedureEvidence Approach = new(ProcedureKind.Approach, "SYN2", "RWY09",
         "2601", ["POINT", "NEXT"]);
-    private static readonly ActiveProcedureLeg Arrival = new(Star, Star with { Runway = "RWY09" }, 2);
-    private static readonly ActiveProcedureLeg Final = new(Approach, Approach, 0);
+    private static readonly ActiveProcedureLeg Arrival = new(Star, Star with { Runway = "RWY09" }, 2, 0, "SYN");
+    private static readonly ActiveProcedureLeg Final = new(Approach, Approach, 0, 2, "FINAL");
     private static readonly PublishedProcedureLimit Row = new(Star, 2, Fix, "MIN:5000FT", "MAX:210KT");
     private static readonly PublishedProcedureLimit Other = new(Approach, 0, Fix,
         "BETWEEN:4500FT:5400FT", "BETWEEN:170KT:230KT");
@@ -28,10 +28,23 @@ public sealed class ProcedureConstraintsTests
         ProcedureConstraints.Evaluate(Flight, nav ?? Nav, Fix, legs ?? [Arrival],
             new SyntheticProcedureConstraints(proof), Now);
 
+    private static ProcedureCrossingObservation Current(DateTimeOffset at, params ActiveProcedureLeg[] legs)
+    {
+        var inputs = new FlightInputs();
+        inputs.Publish(FlightSource.Simulator, new(at, false, 5100, -600, 220), at);
+        var frame = new VerticalSimulationFrame(Flight, FlightPhase.Descent, Nav, inputs.Observe(at), at);
+        return new(frame, at, "route-1", Proof.Source, Proof.Revision, Fix, legs);
+    }
+
+    private static ProcedureConstraintResult Bound(ProcedureCrossingObservation observation,
+        VerifiedProcedureCrossing? proof = null) =>
+        ProcedureConstraints.Evaluate(observation,
+            new SyntheticProcedureConstraints((proof ?? Proof) with { Observation = observation }));
+
     private static void AssertDeferred(ProcedureConstraintResult result)
     {
         Assert.False(result.IsVerified);
-        Assert.False(result.Applies(Flight, Nav, Now));
+        Assert.False(result.Applies(Current(Now, Arrival)));
         Assert.False(result.AllowsAltitude(5000));
         Assert.False(result.AllowsSpeed(210));
         Assert.Null(result.MinAltitudeFeet);
@@ -45,8 +58,10 @@ public sealed class ProcedureConstraintsTests
     [Fact]
     public void SameCrossingIntersectsAllBoundsInclusivelyAndRetainsProvenance()
     {
-        var result = Evaluate(Proof with { Rows = [Other, Row, Row] }, [Arrival, Final]);
-        Assert.True(result.Applies(Flight, Nav, Now));
+        var current = Current(Now, Arrival, Final);
+        var result = Bound(current, Proof with { Rows = [Other, Row, Row] });
+        Assert.True(result.Applies(current));
+        Assert.False(result.Applies(current with { Legs = [Arrival] }));
         Assert.True(result.IsSynthetic);
         Assert.Contains("合成", result.Message);
         Assert.Equal(Proof.Source, result.Source);
@@ -180,14 +195,96 @@ public sealed class ProcedureConstraintsTests
     [Fact]
     public void RecheckRejectsClockRollbackExpiryDifferentFlightAndChangedMatchingPair()
     {
-        var result = Evaluate(Proof);
-        Assert.False(result.Applies(Flight, Now.AddTicks(-1)));
-        Assert.False(result.Applies(Flight, Proof.ExpiresAt));
-        Assert.False(result.Applies(Flight with { Callsign = "TEST2" }, Now));
-        Assert.False(result.Applies(Flight, Nav with { MissingFix = true }, Now));
-        Assert.False(result.Applies(Flight, Nav with { PlanCycle = "2602", AircraftCycle = "2602" }, Now));
-        Assert.False(result.Applies(Flight, null, Now));
-        Assert.True(result.Applies(Flight, Nav, Proof.ExpiresAt.AddTicks(-1)));
+        var current = Current(Now, Arrival);
+        var result = Bound(current);
+        Assert.True(result.Applies(current));
+        Assert.False(result.Applies(null));
+        Assert.False(result.Applies(Current(Now.AddTicks(-1), Arrival)));
+        AssertDeferred(Bound(Current(Proof.ExpiresAt, Arrival)));
+        var last = Current(Proof.ExpiresAt.AddTicks(-1), Arrival);
+        Assert.True(Bound(last).Applies(last));
+        var frame = current.Frame;
+        AssertDeferred(Bound(current with { Frame = frame with { Flight = Flight with { Callsign = "TEST2" } } }));
+        AssertDeferred(Bound(current with { Frame = frame with { Navigation = Nav with { MissingFix = true } } }));
+        var changed = Nav with { PlanCycle = "2602", AircraftCycle = "2602" };
+        AssertDeferred(Bound(current with { Frame = frame with { Navigation = changed } }));
+    }
+
+    [Theory]
+    [InlineData("route-version")]
+    [InlineData("provider")]
+    [InlineData("dataset-revision")]
+    [InlineData("runway")]
+    [InlineData("procedure")]
+    [InlineData("transition")]
+    [InlineData("occurrence")]
+    [InlineData("route-offset")]
+    [InlineData("sequence")]
+    [InlineData("aircraft")]
+    [InlineData("geometry")]
+    [InlineData("time")]
+    [InlineData("frame")]
+    public void SameCycleAndFixIdentCannotReuseOtherCrossing(string change)
+    {
+        var current = Current(Now, Arrival);
+        var original = Bound(current);
+        Assert.True(original.Applies(current));
+
+        ProcedureCrossingObservation WithLeg(ActiveProcedureLeg leg) => current with { Legs = [leg] };
+        ProcedureCrossingObservation WithProcedure(ProcedureEvidence procedure) =>
+            WithLeg(Arrival with { Planned = procedure, Aircraft = procedure });
+        var changed = change switch
+        {
+            "route-version" => current with { RouteRevision = "route-2" },
+            "provider" => current with { Source = "other" },
+            "dataset-revision" => current with { Revision = "rev-two" },
+            "runway" => WithProcedure(Star with { Runway = "27" }),
+            "procedure" => WithProcedure(Star with { ProcedureIdent = "SYN2" }),
+            "transition" => WithLeg(Arrival with { Transition = "ALT" }),
+            "occurrence" => WithLeg(Arrival with { FixIndex = 0 }),
+            "route-offset" => WithLeg(Arrival with { RouteStart = 3 }),
+            "sequence" => WithProcedure(Star with { TransitionFixes = ["TURN", "POINT", "POINT"] }),
+            "aircraft" => WithLeg(Arrival with { Aircraft = Star with { Runway = "27" } }),
+            "geometry" => current with { Fix = Fix with { Longitude = 1 } },
+            "time" => current with { ObservedAt = Now.AddTicks(-1) },
+            "frame" => current with { Frame = current.Frame with { } },
+            _ => throw new ArgumentOutOfRangeException(nameof(change))
+        };
+
+        Assert.False(original.Applies(changed));
+        var stale = new SyntheticProcedureConstraints(Proof with { Observation = current });
+        AssertDeferred(ProcedureConstraints.Evaluate(changed, stale));
+    }
+
+    [Fact]
+    public void DirectlyBoundSourceCannotOmitRequiredCrossingEvidence()
+    {
+        var current = Current(Now, Arrival);
+        AssertDeferred(ProcedureConstraints.Evaluate(current, new SyntheticProcedureConstraints(Proof)));
+        Assert.False(Evaluate(Proof).Applies(current)); // unbound numerical analysis only
+        AssertDeferred(Bound(current with { RouteRevision = " " }));
+        AssertDeferred(Bound(current with { Legs = [Arrival with { RouteStart = null }] }));
+        AssertDeferred(Bound(current with { Legs = [Arrival with { Transition = null }] }));
+        AssertDeferred(Bound(current with { ObservedAt = Now.AddTicks(-1) }));
+        AssertDeferred(Bound(current with { ObservedAt = Now.AddTicks(1) }));
+        AssertDeferred(Bound(current, Proof with { Revision = "rev-two" }));
+        AssertDeferred(Bound(current, Proof with { Source = "other" }));
+    }
+
+    [Fact]
+    public void MutationOfAdapterOwnedLegsAndTransitionListsCannotRetargetResult()
+    {
+        var sequence = Star.TransitionFixes.ToArray();
+        var procedure = Star with { TransitionFixes = sequence };
+        var legs = new[] { Arrival with { Planned = procedure, Aircraft = procedure } };
+        var current = Current(Now, legs);
+        var result = Bound(current);
+        Assert.True(result.Applies(current));
+        sequence[1] = "OTHER";
+        Assert.False(result.Applies(current));
+        sequence[1] = "TURN";
+        legs[0] = Arrival with { FixIndex = 0 };
+        Assert.False(result.Applies(current));
     }
 
     [Fact]

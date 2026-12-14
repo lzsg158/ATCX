@@ -69,7 +69,8 @@ public sealed partial class VerticalComplianceMonitor
 
         // A new readback cannot retroactively clear a descent already observed.
         var instruction = record is not null && sample?.At >= record.UpdatedAt &&
-            phase is not (VerticalFlightPhase.OnGround or VerticalFlightPhase.GoAround)
+            phase != VerticalFlightPhase.OnGround && (phase != VerticalFlightPhase.GoAround ||
+                record.Instruction.Kind is ClearanceKind.Climb or ClearanceKind.Maintain)
             ? record.Instruction : null;
         var target = instruction?.AltitudeFeet;
         var towardTarget = instruction?.Kind switch
@@ -95,18 +96,25 @@ public sealed partial class VerticalComplianceMonitor
         var (input, sample, instruction) = frame;
         if (input.Phase == VerticalFlightPhase.OnGround)
             return new(engine.Evaluate(input), null, VerticalComplianceAlert.None, "地面阶段不评估空中垂直剖面。");
-        if (input.Phase == VerticalFlightPhase.GoAround)
-            return new(engine.Evaluate(input), null, VerticalComplianceAlert.ReentryRequired,
-                "复飞后原下降目标不再适用，请报告位置和高度并重新协调。");
 
         var notes = new List<string>();
-        if (crossingMessage is not null) notes.Add(crossingMessage);
+        var missed = input.Phase == VerticalFlightPhase.GoAround;
+        if (missed)
+        {
+            // No inherited crossing or descent plan. A *new* read-back climb or
+            // level restriction is still monitored independently of reentry.
+            alerts = VerticalComplianceAlert.ReentryRequired;
+            if (instruction is null)
+                return new(engine.Evaluate(input), null, alerts, "复飞后原下降目标不再适用，请报告位置和高度并重新协调。");
+            notes.Add("正在监控新的复飞高度许可，重新下降前仍须核验进近。");
+        }
+        else if (crossingMessage is not null) notes.Add(crossingMessage);
         else if (input.Phase == VerticalFlightPhase.Approach)
         {
             alerts |= VerticalComplianceAlert.ConstraintsUnavailable;
             notes.Add("没有已核验的进近过点限制。");
         }
-        if (!input.NavigationRouteVerified)
+        if (!missed && !input.NavigationRouteVerified)
         {
             alerts |= VerticalComplianceAlert.NavigationUnverified;
             notes.Add("航路或 AIRAC 未核验。");
@@ -124,16 +132,17 @@ public sealed partial class VerticalComplianceMonitor
 
         // Do not report an en-route level change as a cruise-level deviation.
         CruiseAltitudeAdvisory? level = null;
-        if (input.Phase == VerticalFlightPhase.Cruise &&
-            instruction?.Kind is null or ClearanceKind.Maintain)
+        if ((input.Phase == VerticalFlightPhase.Cruise && instruction?.Kind is null or ClearanceKind.Maintain) ||
+            (missed && instruction?.Kind == ClearanceKind.Maintain))
         {
-            level = cruise.Evaluate(new(input.Callsign, sample?.AltitudeFeet, instruction?.AltitudeFeet,
+            var check = cruise.Evaluate(new(input.Callsign, sample?.AltitudeFeet, instruction?.AltitudeFeet,
                 sample is not null, instruction is not null));
-            if (level.Status is CruiseAltitudeStatus.BelowClearedAltitude or CruiseAltitudeStatus.AboveClearedAltitude)
+            if (!missed) level = check;
+            if (check.Status is CruiseAltitudeStatus.BelowClearedAltitude or CruiseAltitudeStatus.AboveClearedAltitude)
             {
-                alerts |= level.Status == CruiseAltitudeStatus.BelowClearedAltitude
+                alerts |= check.Status == CruiseAltitudeStatus.BelowClearedAltitude
                     ? VerticalComplianceAlert.BelowClearedAltitude : VerticalComplianceAlert.AboveClearedAltitude;
-                notes.Add(level.Message);
+                notes.Add(check.Message);
             }
         }
         if (sample is not null)

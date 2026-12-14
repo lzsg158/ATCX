@@ -24,10 +24,10 @@ public sealed class ClearanceRecoveryTests
         Assert.True(session.TryIssue(10, Instruction, Context, Frame(0)));
     }
 
-    private DateTimeOffset Frame(int seconds)
+    private DateTimeOffset Frame(int seconds, int altitude = 12000)
     {
         var time = T.AddSeconds(seconds);
-        flight.Inputs.Publish(FlightSource.Simulator, new(time, false, 12000, 0, 250), time);
+        flight.Inputs.Publish(FlightSource.Simulator, new(time, false, altitude, 0, 250), time);
         return time;
     }
 
@@ -54,7 +54,7 @@ public sealed class ClearanceRecoveryTests
         Assert.True(session.TryReadback(10, Callsign, Instruction, Context, Frame(44)));
         Assert.Contains("Correct readback", session.Tick(Frame(44), En));
         Assert.Null(session.Tick(Frame(44), En));
-        Assert.True(session.TryComplete(10, Context, Frame(45)));
+        Assert.True(session.TryComplete(10, Context, Frame(45, 7000)));
         Assert.Contains("completed", session.Tick(Frame(45), En));
     }
 
@@ -121,7 +121,7 @@ public sealed class ClearanceRecoveryTests
         Assert.False(session.TryIssue(10, Instruction, Context, Frame(32)));
         Assert.True(session.TryIssue(11, Instruction, Context, Frame(33)));
         Assert.True(session.TryReadback(11, Callsign, Instruction, Context, Frame(34)));
-        Assert.True(session.TryComplete(11, Context, Frame(35)));
+        Assert.True(session.TryComplete(11, Context, Frame(35, 7000)));
     }
 
     [Fact]
@@ -155,15 +155,17 @@ public sealed class ClearanceRecoveryTests
     }
 
     [Fact]
-    public void AnActiveRepeatHasNoNewAuthorityAndCannotRenewTheExecutionWindow()
+    public void AnActiveRepeatHasNoNewAuthorityAndCannotBridgeAnObservationGap()
     {
         Assert.True(session.TryReadback(10, Callsign, Instruction, Context, T));
         var expiry = session.Current!.ExpiresAt;
+        for (var second = 5; second < 20; second += 5) session.Refresh(Frame(second));
         Assert.True(session.TryRequestRepeat(10, Callsign, Frame(20)));
         Assert.Contains("no new instruction", session.Tick(Frame(20), En));
         Assert.Equal(expiry, session.Current.ExpiresAt);
         Assert.Null(session.Tick(T, En));
-        Assert.Contains("expired", session.Tick(Frame(120), En));
+        Assert.Contains("void", session.Tick(Frame(120), En));
+        Assert.Equal(ClearanceStatus.Interrupted, session.Current.Status);
         Assert.False(session.TryComplete(10, Context, Frame(120)));
     }
 }
