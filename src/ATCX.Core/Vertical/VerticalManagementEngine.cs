@@ -27,7 +27,9 @@ public sealed record VerticalPlanAdvisory(
     double? EstimatedDescentRateFpm,
     double? RemainingAltitudeToLoseFeet,
     string Message,
-    bool IsClearance = false);
+    bool IsClearance = false,
+    double? EstimatedMinutesToTargetAltitude = null,
+    double? RemainingAltitudeToTargetFeet = null);
 
 /// <summary>
 /// Training-oriented vertical profile estimator. It never issues or implies an ATC clearance.
@@ -60,7 +62,7 @@ public sealed class VerticalManagementEngine
             return NeedsData(callsign, "位置或航路数据未验证；不计算可执行的下降建议。");
 
         if (input.Phase == VerticalFlightPhase.Climb)
-            return NotApplicable(callsign, "飞机仍处于爬升阶段；继续监控，不生成常规下降建议。");
+            return EvaluateClimb(input, callsign);
 
         var currentAltitude = input.CurrentAltitudeFeet!.Value;
         var destinationElevation = input.DestinationElevationFeet!.Value;
@@ -100,6 +102,42 @@ public sealed class VerticalManagementEngine
             distanceUntilTod <= 0
                 ? "已进入估算 TOD 区域；仅在现有下降许可范围内执行，并持续监控。"
                 : "尚未到达估算 TOD；继续监控，并等待管制员按交通和程序发布许可。");
+    }
+
+
+    private static VerticalPlanAdvisory EvaluateClimb(VerticalPlanInput input, string callsign)
+    {
+        if (input.ClearedAltitudeFeet is not double cleared || !ValidAltitude(cleared))
+            return new VerticalPlanAdvisory(callsign, VerticalAdvisoryStatus.HoldCurrentClearance,
+                null, null, null, null, "没有有效的爬升许可高度；保持当前许可，不得自动爬升至计划巡航高度。");
+
+        var current = input.CurrentAltitudeFeet!.Value;
+        var remaining = cleared - current;
+        if (remaining <= 0)
+            return NotApplicable(callsign, "飞机已达到或高于当前许可高度；不得继续爬升，需核对现行许可。");
+
+        if (!input.HasControllerClearance)
+            return new VerticalPlanAdvisory(callsign, VerticalAdvisoryStatus.HoldCurrentClearance,
+                null, null, null, null, "没有当前有效的管制爬升许可；不得自动改变目标高度。",
+                RemainingAltitudeToTargetFeet: Round(remaining));
+
+        if (!input.TrafficPictureFresh || !input.WeatherCurrent)
+            return new VerticalPlanAdvisory(callsign, VerticalAdvisoryStatus.NeedsData,
+                null, null, null, null, "交通态势或天气数据已过期；不能给出可执行的爬升建议。",
+                RemainingAltitudeToTargetFeet: Round(remaining));
+
+        var climbRate = input.VerticalSpeedFpm;
+        if (climbRate is not double rate || !double.IsFinite(rate) || rate <= 100 || rate > MaximumVerticalSpeedFpm)
+            return new VerticalPlanAdvisory(callsign, VerticalAdvisoryStatus.HoldCurrentClearance,
+                null, null, null, null, "未检测到可信的正向爬升率；保持当前许可并核实飞机状态。",
+                RemainingAltitudeToTargetFeet: Round(remaining));
+
+        var minutes = remaining / rate;
+        return new VerticalPlanAdvisory(callsign, VerticalAdvisoryStatus.Ready,
+            null, null, Round(rate), null,
+            "已按当前爬升率估算到达许可高度的时间；持续监控，接近许可高度时停止继续爬升。",
+            EstimatedMinutesToTargetAltitude: Round(minutes),
+            RemainingAltitudeToTargetFeet: Round(remaining));
     }
 
     private static bool ValidAltitude(double? value) =>
