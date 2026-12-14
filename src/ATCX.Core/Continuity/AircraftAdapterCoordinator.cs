@@ -44,6 +44,7 @@ public sealed class AircraftAdapterCoordinator : IAsyncDisposable
     private readonly FlightInputs inputs;
     private readonly State[] states;
     private readonly TimeSpan freshness;
+    private readonly TimeProvider time;
     private readonly TimeSpan pollInterval;
     private CancellationTokenSource? stop;
     private readonly TimeSpan retryInterval;
@@ -60,7 +61,7 @@ public sealed class AircraftAdapterCoordinator : IAsyncDisposable
     {
         lock (gate)
         {
-            if (disposed || revision < modelRevision || at < lastIdentity || at > DateTimeOffset.UtcNow) return;
+            if (disposed || revision < modelRevision || at < lastIdentity || at > time.GetUtcNow()) return;
             if (string.IsNullOrWhiteSpace(aircraftTitle)) selectedFamily = null;
             if (revision != modelRevision || family != selectedFamily || title != aircraftTitle ||
                 lastIdentity.HasValue && at - lastIdentity.Value > freshness)
@@ -74,7 +75,7 @@ public sealed class AircraftAdapterCoordinator : IAsyncDisposable
                     state.Latest = null;
                     state.Stream = new object();
                     if (state.Id != selectedId) continue;
-                    inputs.PublishAdapter(null, null, DateTimeOffset.UtcNow);
+                    inputs.PublishAdapter(null, null, time.GetUtcNow());
                     selectedId = null;
                 }
             }
@@ -90,10 +91,11 @@ public sealed class AircraftAdapterCoordinator : IAsyncDisposable
         FlightInputs inputs,
         IEnumerable<IAircraftTelemetryAdapter> adapters,
         TimeSpan? freshness = null,
-        TimeSpan? pollInterval = null, TimeSpan? retryInterval = null)
+        TimeSpan? pollInterval = null, TimeSpan? retryInterval = null, TimeProvider? timeProvider = null)
     {
         this.inputs = inputs ?? throw new ArgumentNullException(nameof(inputs));
         ArgumentNullException.ThrowIfNull(adapters);
+        time = timeProvider ?? TimeProvider.System;
         this.freshness = freshness ?? TimeSpan.FromSeconds(5);
         this.pollInterval = pollInterval ?? TimeSpan.FromMilliseconds(250);
         this.retryInterval = retryInterval ?? TimeSpan.FromSeconds(5);
@@ -158,7 +160,7 @@ public sealed class AircraftAdapterCoordinator : IAsyncDisposable
                     .WithCancellation(token).ConfigureAwait(false))
                 {
                     token.ThrowIfCancellationRequested();
-                    var now = DateTimeOffset.UtcNow;
+                    var now = time.GetUtcNow();
                     if (!sample.IsUsable(now)) continue;
                     lock (gate)
                     {
@@ -206,7 +208,7 @@ public sealed class AircraftAdapterCoordinator : IAsyncDisposable
                 lock (gate)
                 {
                     if (disposed || token.IsCancellationRequested) break;
-                    var now = DateTimeOffset.UtcNow;
+                    var now = time.GetUtcNow();
                     var winner = states
                         .Where(x => x.Running && x.Latest is { } sample &&
                             Eligible(x, sample, now) && sample.IsUsable(now) && now - sample.At <= freshness)
@@ -226,7 +228,7 @@ public sealed class AircraftAdapterCoordinator : IAsyncDisposable
         {
             lock (gate)
             {
-                inputs.PublishAdapter(null, null, DateTimeOffset.UtcNow);
+                inputs.PublishAdapter(null, null, time.GetUtcNow());
                 selectedId = null;
                 foreach (var state in states) { state.Running = false; state.Latest = null; }
             }
