@@ -3,19 +3,25 @@ using System.Text.RegularExpressions;
 namespace ATCX.Core.Continuity;
 
 public enum ProcedureKind { Sid, Star, Approach }
-public enum ProcedureComparisonStatus { Unavailable, MatchingLabelsOnly, PartialMatch, Mismatch }
+public enum ProcedureComparisonStatus { Unavailable, MatchingLabelsOnly, PartialMatch, Mismatch, MatchingLegEvidence }
 
 public sealed record ProcedureEvidence(
     ProcedureKind Kind,
     string? ProcedureIdent,
     string? Runway,
     string? NavigationCycle,
-    IReadOnlyList<string> TransitionFixes);
+    IReadOnlyList<string> TransitionFixes)
+{
+    public ProcedureDetail? Detail { get; init; }
+}
 
 public sealed record ProcedureComparisonResult(
     ProcedureComparisonStatus Status,
     string Summary,
-    IReadOnlyList<string> Differences);
+    IReadOnlyList<string> Differences)
+{
+    public ProcedureEvidenceV1? Handoff { get; init; }
+}
 
 /// <summary>
 /// Conservative comparison of procedure labels and transition fix identifiers.
