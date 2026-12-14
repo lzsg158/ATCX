@@ -100,8 +100,7 @@ public class TelemetryIsolationTests
         Assert.Contains("COM request=False", client.State);
         Assert.Contains("AI request=False", client.State);
 
-        await client.DisposeAsync();
-        await client.DisposeAsync();
+        await Task.WhenAll(client.DisposeAsync().AsTask(), client.DisposeAsync().AsTask());
         Assert.False(client.IsConnected);
         Assert.Equal(1, api.CloseCalls);
     }
