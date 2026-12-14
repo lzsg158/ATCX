@@ -15,6 +15,38 @@ public partial class MainWindow
     public void UpdateTrafficProvider(string provider, DateTimeOffset capturedAt, IReadOnlyList<TrafficSample> rows) =>
         trafficPicture.ReplaceProvider(provider, capturedAt, rows);
 
+    private readonly CancellationTokenSource roomLifetime = new();
+
+    private void StartMultiplayer()
+    {
+        var directory = Environment.GetEnvironmentVariable("ATCX_TRAFFIC_ROOM");
+        if (string.IsNullOrWhiteSpace(directory)) return;
+        var local = Environment.GetEnvironmentVariable("ATCX_TRAFFIC_PEER") ?? "";
+        var peers = Environment.GetEnvironmentVariable("ATCX_TRAFFIC_PEERS") ?? "";
+        bool share = Environment.GetEnvironmentVariable("ATCX_TRAFFIC_SHARE") == "1";
+        var token = roomLifetime.Token;
+        try
+        {
+            var room = new MultiplayerRoom(trafficPicture, directory, local,
+                peers.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
+            _ = Task.Run(async () =>
+            {
+                var previous = -1;
+                while (!token.IsCancellationRequested)
+                {
+                    int errors = await room.ExchangeAsync(share, token);
+                    if (previous != errors && !token.IsCancellationRequested)
+                        await Dispatcher.InvokeAsync(() => Status.Text = errors == 0
+                            ? "多人交通共享已连接" : $"多人交通降级，{errors} 个共享读写异常");
+                    previous = errors;
+                    await Task.Delay(1000, token);
+                }
+            }, token);
+        }
+        catch (Exception ex) when (ex is ArgumentException or System.IO.IOException or NotSupportedException)
+        { Status.Text = "多人交通配置无效，已停用共享"; }
+    }
+
     private TrafficPicture.SimConnectSession? trafficSession;
 
     private void DisconnectTraffic()

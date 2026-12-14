@@ -280,6 +280,7 @@ public partial class MainWindow : Window
 
     protected override async void OnClosed(EventArgs e)
     {
+        roomLifetime.Cancel();
         simulatorLifetime?.Cancel();
         if (simulatorSupervisor is not null)
         {
@@ -317,7 +318,7 @@ public partial class MainWindow : Window
         finally { previewCancellation = null; }
     }
 
-    public MainWindow() { InitializeComponent(); VoiceResults.ItemsSource = voiceResults; }
+    public MainWindow() { InitializeComponent(); VoiceResults.ItemsSource = voiceResults; StartMultiplayer(); }
 
     private async void LoadSettings(object sender, RoutedEventArgs e)
     {
