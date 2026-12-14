@@ -128,3 +128,7 @@
 - [tests/ATCX.Desktop.Smoke/Program.cs](../../tests/ATCX.Desktop.Smoke/Program.cs)
 
 集成另调整 A 组 FlightContinuityEngine.cs、FlightDialogue.cs，D 组 FlightWindow.xaml、FlightWindow.xaml.cs 和 F 组 MainWindow.xaml.cs，接入变更世代、确认恢复、语音归一、快照诊断及 FBW 显示。上述各组清单已经列出这些路径。
+
+## 并行期间的外部变更
+
+复查时 feature/flight-continuity 已推进到 [82b21ee](https://github.com/lzsg158/ATCX/commit/82b21eedb3c6f449d89f88620bce3415ee115777)。逐行比较确认它只调整 JSON 测试的两处空值标注，[该提交的 204 项测试](https://github.com/lzsg158/ATCX/actions/runs/49225205306) 通过，但日志仍含 XML 用例第 146 行的 CS8602。集成分支保留该提交，并同时保留 B 组对 XML 用例的修复。原开发分支由其维护者继续管理。
