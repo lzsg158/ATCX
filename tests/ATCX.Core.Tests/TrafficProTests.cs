@@ -188,4 +188,45 @@ public class TrafficProTests
         Assert.Empty(result.HandoffWorkflows!);
         Assert.False(monitor.TrySetHandoffStatus("#SIM-1", AccHandoffStatus.Completed, Now));
     }
+
+    [Fact]
+    public void DelayedAttributionCannotFollowAReusedIdAcrossAWithdrawalOrSessionReset()
+    {
+        var p = new TrafficPicture(clock);
+        var prior = Object(1);
+        var ai = Proof(1, AccTrafficSource.AiAircraft);
+        p.ReplaceNearby(Now, [prior]);
+        clock.Advance();
+        p.ReplaceNearby(Now, []);
+        clock.Advance();
+        p.ReplaceNearby(Now, [Object(1)]);
+        p.ReplaceEvidence([ai]);
+        Assert.Equal(OriginConfidence.Unverified, Assert.Single(p.Read().Targets).Confidence);
+        p.Reset();
+        clock.Advance();
+        p.ReplaceProvider("late", Now, [prior with { LinkedSimObjectId = 1 }]);
+        Assert.Empty(p.Read().Targets);
+        p.ReplaceNearby(Now, [Object(1)]);
+        p.ReplaceEvidence([ai]);
+        Assert.Equal(OriginConfidence.Unverified, Assert.Single(p.Read().Targets).Confidence);
+        p.ReplaceEvidence([Proof(1, AccTrafficSource.MultiplayerAircraft)]);
+        Assert.Equal(AccTrafficSource.MultiplayerAircraft, Assert.Single(p.Read().RadarTracks).Source);
+    }
+
+    [Fact]
+    public void ADisconnectedExternalFeedDoesNotRemoveTheSimulatorFixOrLeaveAnOnlineLabel()
+    {
+        var p = new TrafficPicture(clock);
+        var native = Object(7);
+        p.ReplaceNearby(Now, [native]);
+        clock.Advance();
+        var online = Object(7, 1.1).Track with { Source = AccTrafficSource.MultiplayerAircraft };
+        p.ReplaceProvider("network", Now, [new(online, LinkedSimObjectId: 7)]);
+        Assert.Equal(online, Assert.Single(p.Read().RadarTracks));
+        clock.Advance();
+        p.ReplaceProvider("network", Now, []);
+        Assert.Equal(native.Track, Assert.Single(p.Read().RadarTracks));
+        clock.Advance(5);
+        Assert.Empty(p.Read().RadarTracks);
+    }
 }

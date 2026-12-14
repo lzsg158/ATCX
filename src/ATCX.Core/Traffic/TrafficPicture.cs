@@ -42,10 +42,11 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
     private readonly TimeProvider time = clock ?? TimeProvider.System;
     private readonly object gate = new();
     private sealed record Feed(DateTimeOffset Stamp, Dictionary<string, TrafficSample> Rows);
-    private sealed record History(DateTimeOffset Seen, TrafficLoss? Loss, DateTimeOffset? Recovery, DateTimeOffset? LostAt = null);
+    private sealed record History(DateTimeOffset Seen, TrafficLoss? Loss, DateTimeOffset? Recovery, DateTimeOffset? RejectThrough = null);
     private readonly Dictionary<string, Feed> feeds = new(Ids);
     private readonly Dictionary<string, History> history = new(Ids);
     private TrafficEvidence[] evidence = [];
+    private DateTimeOffset sessionFloor = DateTimeOffset.MinValue;
 
     public void PublishOwn(AccRadarTrack track, string? model = null)
     {
@@ -80,6 +81,7 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
     {
         lock (gate)
         {
+            sessionFloor = time.GetUtcNow();
             feeds.Clear();
             history.Clear();
             evidence = [];
@@ -92,7 +94,7 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
         {
             var now = time.GetUtcNow();
             feeds.TryGetValue(provider, out var previous);
-            if (!TrafficAttribution.Fresh(stamp, now) || (previous != null && stamp <= previous.Stamp)) return;
+            if (stamp <= sessionFloor || !TrafficAttribution.Fresh(stamp, now) || (previous != null && stamp <= previous.Stamp)) return;
             Reconcile(now);
             var next = new Dictionary<string, TrafficSample>(Ids);
             foreach (var sample in rows)
@@ -119,13 +121,13 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
                 if (!next.TryGetValue(id, out var retained) && previous != null &&
                     previous.Rows.TryGetValue(id, out retained) && TrafficAttribution.Fresh(retained.Track.UpdatedAtUtc, now))
                     next[id] = retained;
-                if (!Valid(t) || !TrafficAttribution.Fresh(t.UpdatedAtUtc, now) || t.UpdatedAtUtc > stamp ||
+                if (!Valid(t) || t.UpdatedAtUtc <= sessionFloor || !TrafficAttribution.Fresh(t.UpdatedAtUtc, now) || t.UpdatedAtUtc > stamp ||
                     (retained != null && retained.Track.UpdatedAtUtc > t.UpdatedAtUtc) ||
-                    (history.TryGetValue(id, out var prior) && prior.Loss == TrafficLoss.Withdrawn && t.UpdatedAtUtc <= prior.LostAt)) continue;
+                    (history.TryGetValue(id, out var prior) && t.UpdatedAtUtc <= prior.RejectThrough)) continue;
                 next[id] = sample with { Track = t with { TrackId = id, Callsign = t.Callsign.Trim() } };
             }
             feeds[provider] = new(stamp, next);
-            Reconcile(now);
+            Reconcile(now, stamp);
         }
     }
 
@@ -137,7 +139,7 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
         t.TrackDegrees is >= 0 and <= 360 &&
         (t.GroundSpeedKnots is not double gs || (double.IsFinite(gs) && gs >= 0));
 
-    private void Reconcile(DateTimeOffset now)
+    private void Reconcile(DateTimeOffset now, DateTimeOffset? withdrawalStamp = null)
     {
         var active = new HashSet<string>(Ids);
         foreach (var (provider, feed) in feeds.ToArray())
@@ -157,8 +159,8 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
                 }
                 active.Add(id);
                 history.TryGetValue(id, out var old);
-                history[id] = new(old != null && old.Seen > stamp ? old.Seen : stamp,
-                    null, old?.Loss != null ? now : old?.Recovery);
+                if (old == null || old.Loss != null || stamp > old.Seen)
+                    history[id] = new(stamp, null, old?.Loss != null ? now : old?.Recovery, old?.RejectThrough);
             }
         }
         foreach (var (id, last) in history.ToArray())
@@ -166,11 +168,18 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
             if (active.Contains(id)) continue;
             if (now - last.Seen > TimeSpan.FromMinutes(1)) history.Remove(id);
             else if (last.Loss == null)
-                history[id] = last with { LostAt = now, Loss = TrafficAttribution.Fresh(last.Seen, now)
-                    ? TrafficLoss.Withdrawn : TrafficLoss.Expired };
+            {
+                var withdrawn = TrafficAttribution.Fresh(last.Seen, now);
+                history[id] = last with
+                {
+                    RejectThrough = withdrawn && withdrawalStamp > last.Seen ? withdrawalStamp : last.Seen,
+                    Loss = withdrawn ? TrafficLoss.Withdrawn : TrafficLoss.Expired
+                };
+            }
         }
-        evidence = evidence.Where(x => !string.IsNullOrWhiteSpace(x.TrackId) && TrafficAttribution.Fresh(x.ObservedAt, now) &&
-            (!history.TryGetValue(x.TrackId, out var h) || h.Loss == null)).ToArray();
+        evidence = evidence.Where(x => !string.IsNullOrWhiteSpace(x.TrackId) && x.ObservedAt > sessionFloor &&
+            TrafficAttribution.Fresh(x.ObservedAt, now) && (!history.TryGetValue(x.TrackId, out var h) ||
+                (h.Loss == null && (h.RejectThrough == null || x.ObservedAt > h.RejectThrough)))).ToArray();
     }
 
     public TrafficSnapshot Read()

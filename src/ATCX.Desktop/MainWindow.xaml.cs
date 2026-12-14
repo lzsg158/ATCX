@@ -8,7 +8,6 @@ using System.Windows.Controls;
 using ATCX.Core.Domain;
 using ATCX.Speech.Doubao;
 using ATCX.SimConnect.Windows;
-using ATCX.Core.Traffic;
 
 namespace ATCX.Desktop;
 
@@ -29,15 +28,6 @@ public partial class MainWindow : Window
     private CancellationTokenSource? simulatorLifetime;
     private Task? simulatorSupervisor;
     private RadarWindow? radarWindow;
-    private readonly TrafficPicture trafficPicture = new();
-    public ITrafficPicture Traffic => trafficPicture;
-
-    public void UpdateTrafficEvidence(IReadOnlyList<ATCX.Core.Acc.TrafficEvidence> evidence) =>
-        trafficPicture.ReplaceEvidence(evidence);
-
-    public void UpdateTrafficProvider(string provider, DateTimeOffset capturedAt, IReadOnlyList<TrafficSample> rows) =>
-        trafficPicture.ReplaceProvider(provider, capturedAt, rows);
-
     private FlightWindow? flightWindow;
 
     private void OpenFlight(object sender, RoutedEventArgs e)
@@ -216,28 +206,12 @@ public partial class MainWindow : Window
                 client.StatusChanged += (_, message) => Dispatcher.BeginInvoke(new Action(() =>
                 {
                     if (!ReferenceEquals(simConnectClient, client)) return;
-                    if (message == "Disconnected")
-                    {
-                        flightWindow?.Publish(null);
-                        trafficPicture.Reset();
-                        radarWindow?.RefreshPicture();
-                    }
+                    if (message == "Disconnected") flightWindow?.Publish(null);
                     Status.Text = message;
                     SimulatorBadge.Text = message.StartsWith("Connected;", StringComparison.Ordinal)
                         ? "●  SimConnect 已连接" : "●  " + message;
                 }));
-                client.TrafficUpdated += (_, traffic) => Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    if (!ReferenceEquals(simConnectClient, client)) return;
-                    var tracks = traffic.Select(item => new TrafficSample(
-                        ATCX.Core.Acc.SimConnectAccTrackAdapter.FromNearbyAircraft(
-                        item.ObjectId, item.Callsign, item.LatitudeDegrees, item.LongitudeDegrees,
-                        item.AltitudeFeet, item.GroundSpeedKnots, item.TrueHeadingDegrees,
-                        item.ReceivedAtUtc, item.VerticalSpeedFpm), item.AircraftModel)).ToArray();
-                    trafficPicture.ReplaceNearby(DateTimeOffset.UtcNow, tracks);
-                    radarWindow?.RefreshPicture();
-                    Status.Text = $"已接收模拟器附近飞机目标（来源待核实）：{tracks.Length} 架";
-                }));
+                BindTraffic(client);
                 client.TelemetryUpdated += (_, telemetry) => Dispatcher.BeginInvoke(new Action(() =>
                 {
                     if (!ReferenceEquals(simConnectClient, client)) return;
@@ -247,19 +221,6 @@ public partial class MainWindow : Window
                     TelemetryText.Text = $"位置 {telemetry.LatitudeDegrees:F4}, {telemetry.LongitudeDegrees:F4}  |  高度 {telemetry.AltitudeFeet:F0} ft\n空速 {telemetry.IndicatedAirspeedKnots:F0} kt  |  航向 {telemetry.TrueHeadingDegrees:F0}°  |  垂直速度 {telemetry.VerticalSpeedFpm:F0} fpm\nCOM1 {telemetry.Com1ActiveMhz:F3} / {telemetry.Com1StandbyMhz:F3} MHz  |  COM2 {telemetry.Com2ActiveMhz:F3} / {telemetry.Com2StandbyMhz:F3} MHz";
                     if (telemetry.FbwPhaseHint is { } hint)
                         TelemetryText.Text += $"\nFBW FMGC · {hint}（仅供诊断）";
-                    try
-                    {
-                        var track = ATCX.Core.Acc.SimConnectAccTrackAdapter.FromOwnAircraft(
-                            telemetry.LatitudeDegrees, telemetry.LongitudeDegrees, telemetry.AltitudeFeet,
-                            telemetry.IndicatedAirspeedKnots, telemetry.TrueHeadingDegrees, telemetry.ReceivedAtUtc,
-                            string.IsNullOrWhiteSpace(telemetry.AtcId) ? "OWN" : telemetry.AtcId, telemetry.VerticalSpeedFpm);
-                        trafficPicture.PublishOwn(track with { GroundSpeedKnots = telemetry.GroundSpeedKnots }, telemetry.AircraftModel);
-                        radarWindow?.RefreshPicture();
-                    }
-                    catch (ArgumentOutOfRangeException)
-                    {
-                        Status.Text = "收到无效飞机位置，暂不绘制雷达目标。";
-                    }
                 }));
 
                 Status.Text = "正在启动 SimConnect 连接……请先启动 MSFS 2024 并载入飞机。";
@@ -312,8 +273,7 @@ public partial class MainWindow : Window
         var client = simConnectClient;
         simConnectClient = null;
         if (client is null) return;
-        trafficPicture.Reset();
-        radarWindow?.RefreshPicture();
+        ResetTraffic();
         try { await client.DisposeAsync(); }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); }
     }

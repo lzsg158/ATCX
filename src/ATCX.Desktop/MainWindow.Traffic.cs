@@ -1,0 +1,75 @@
+using ATCX.Core.Acc;
+using ATCX.Core.Traffic;
+using ATCX.SimConnect.Windows;
+
+namespace ATCX.Desktop;
+
+public partial class MainWindow
+{
+    private readonly TrafficPicture trafficPicture = new();
+    public ITrafficPicture Traffic => trafficPicture;
+
+    public void UpdateTrafficEvidence(IReadOnlyList<TrafficEvidence> evidence) =>
+        trafficPicture.ReplaceEvidence(evidence);
+
+    public void UpdateTrafficProvider(string provider, DateTimeOffset capturedAt, IReadOnlyList<TrafficSample> rows) =>
+        trafficPicture.ReplaceProvider(provider, capturedAt, rows);
+
+    private void ResetTraffic()
+    {
+        trafficPicture.Reset();
+        radarWindow?.RefreshPicture();
+    }
+
+    private void BindTraffic(SimConnectNativeClient client)
+    {
+        void OnDispatcher(Action apply) => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (ReferenceEquals(simConnectClient, client)) apply();
+        }));
+
+        client.StatusChanged += (_, state) =>
+        {
+            if (state == "Disconnected") OnDispatcher(ResetTraffic);
+        };
+
+        client.TrafficUpdated += (_, batch) =>
+        {
+            var capturedAt = DateTimeOffset.UtcNow;
+            OnDispatcher(() =>
+            {
+                var rows = new List<TrafficSample>(batch.Count);
+                foreach (var item in batch)
+                {
+                    try
+                    {
+                        var track = SimConnectAccTrackAdapter.FromNearbyAircraft(item.ObjectId, item.Callsign,
+                            item.LatitudeDegrees, item.LongitudeDegrees, item.AltitudeFeet, item.GroundSpeedKnots,
+                            item.TrueHeadingDegrees, item.ReceivedAtUtc, item.VerticalSpeedFpm);
+                        rows.Add(new(track, item.AircraftModel));
+                    }
+                    catch (ArgumentException) { /* Reject only the damaged observation. */ }
+                }
+                trafficPicture.ReplaceNearby(capturedAt, rows);
+                radarWindow?.RefreshPicture();
+                Status.Text = $"模拟器附近飞机批次收到 {rows.Count} 架，来源以雷达标记为准";
+            });
+        };
+
+        client.TelemetryUpdated += (_, t) => OnDispatcher(() =>
+        {
+            try
+            {
+                var track = SimConnectAccTrackAdapter.FromOwnAircraft(t.LatitudeDegrees, t.LongitudeDegrees,
+                    t.AltitudeFeet, t.IndicatedAirspeedKnots, t.TrueHeadingDegrees, t.ReceivedAtUtc,
+                    string.IsNullOrWhiteSpace(t.AtcId) ? "OWN" : t.AtcId, t.VerticalSpeedFpm);
+                trafficPicture.PublishOwn(track with { GroundSpeedKnots = t.GroundSpeedKnots }, t.AircraftModel);
+                radarWindow?.RefreshPicture();
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                Status.Text = "收到无效飞机位置，暂不绘制雷达目标。";
+            }
+        });
+    }
+}
