@@ -172,42 +172,40 @@
 All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacked on PR #26. Keep dependencies explicit; do not duplicate commits or merge stacked PRs independently without reviewing their base.
 
 
-## 8. ATCX Aviation Data Center — runtime MSFS airport/scenery data ingestion (Dot owner; Draft PR #27)
+## 8. ATCX Aviation Data Center — active MSFS scenery is runtime authority (Dot owner; Draft PR #27)
 
-**Corrected technical decision (2026-12-15):** ATCX must read airport facilities from the simulator at runtime. Do not manually recreate taxiways, parking stands, hold-short points or runway geometry that already exist in the active MSFS airport scenery. The same runtime query path must serve default airports and third-party scenery, subject to verified API coverage.
+**Final data-source decision:** The user's priority is accuracy against the airport scenery actually loaded in MSFS 2020/2024. The legacy OurAirports CSV must never conflict with or influence active-scene Ground/Tower facility decisions.
 
-### Existing CSV base — preserve
-- [x] `OurAirportsCsvImporter` reads `airports.csv`, `runways.csv`, `airport-frequencies.csv`, `navaids.csv`.
-- [x] `NationalAirportDataset` unifies airport, runway, frequency and navaid metadata.
-- [x] Historical uploaded snapshot recorded: CN 790, HK 153, MO 5, TW 5? **Use the exact original report values:** CN 790, HK 153, MO 5, TW 125; total 1,073 airport/facility records, 397 runways, 293 frequencies, 336 navaids.
-- [x] Existing national synthetic ACC grid and route-network/path builders remain reusable foundations.
-- [ ] Package the existing CSV snapshot and automatically load/version it at startup. CSV is auxiliary airport metadata, not authoritative active-scenery ground geometry.
+### Legacy CSV handling — strict isolation
+- [x] Existing CSV importer and historical airport/runway/frequency/navaid dataset identified.
+- [ ] Remove legacy CSV from all runtime authority paths for active airport geometry and operational facility decisions.
+- [ ] If files are retained temporarily, mark them `LEGACY_REFERENCE_ONLY`; they may support non-operational airport name/ICAO search hints only. They must not write to or be converted into the active-scene facility snapshot.
+- [ ] CSV must never supply/fallback/merge active-scene runway geometry, taxiway paths, taxi points, parking stands, hold-short points, runway crossings or Ground route topology.
+- [ ] Do not combine CSV and SimConnect fields into one synthetic "complete" airport layout.
+- [ ] Physical deletion of the CSV files is a separate user-approved cleanup; first prove logical isolation so existing airport-directory/ACC/route code is not accidentally removed.
 
-### Runtime airport facility acquisition — required primary source
-- [ ] Implement a SimConnect Facility Data reader using `SimConnect_AddToFacilityDefinition`, `SimConnect_RequestFacilityData`, facility-data callbacks and completion handling.
-- [ ] Identify the user's current airport from live aircraft position and airport ICAO; query the airport facility record and all required child structures.
-- [ ] Read and correlate `TAXI_NAME`, `TAXI_PATH`, `TAXI_POINT`, `TAXI_PARKING`, `RUNWAY`, `FREQUENCY`, `ARRIVAL`, `DEPARTURE`, and `APPROACH`.
-- [ ] Preserve indexes, node/path relationships, taxiway names, parking identifiers/types/headings, hold-short point types and runway associations; build a routable ground graph without inventing edges.
-- [ ] Use the same runtime acquisition path for default and third-party airports. Verify experimentally whether the Facility API reflects the currently active third-party scenery package and its overrides; do not claim universal compatibility until verified.
-- [ ] Handle paging/batching, request failures, timeouts, cancellation, incomplete results, duplicate records, stale airport/session changes and cache invalidation.
-- [ ] Record simulator version, airport ICAO, query time, returned data completeness and scenery/package identity where the API exposes it.
-- [ ] If a third-party scenery's geometry is not exposed or is incomplete/conflicting, mark that airport unsupported/degraded and do not issue unsafe taxi routes or runway-crossing instructions. Do not silently substitute mismatched CSV geometry.
-- [ ] Only investigate alternative official SDK-supported access when SimConnect demonstrably lacks a needed field. Do not reverse-engineer proprietary BGL formats or manually fabricate ground geometry.
+### Single authority for current airport scenery
+- [ ] Implement a typed `ActiveSceneryAirportSnapshot` that can only be produced by the SimConnect active-scenery adapter after validation.
+- [ ] Query active MSFS airport facilities and correlate `RUNWAY`, `TAXI_NAME`, `TAXI_PATH`, `TAXI_POINT`, `TAXI_PARKING`, plus available `FREQUENCY`, `ARRIVAL`, `DEPARTURE`, `APPROACH` structures.
+- [ ] Ground, Tower and airport map consumers accept only a validated `ActiveSceneryAirportSnapshot` for current-scene facility/geometry decisions.
+- [ ] Bind cache to simulator version, airport ICAO, scenery/package identity where available, facility-data fingerprint and session/generation; invalidate on airport/scenery/session change.
+- [ ] If SimConnect fails, times out, omits critical fields or cannot verify a third-party scenery, set Unsupported/Incomplete and disable dependent taxi/runway-crossing guidance. Never fallback to CSV, default-scene geometry or manual estimates.
+- [ ] Clearly label simulated ATCX frequencies/programs as `ATCX_SIMULATED`; never misrepresent imported CSV frequencies/procedures as verified active-scene values.
 
-### Ground / ATC integration
-- [ ] Feed the validated active-scenery ground graph into Airport Ground Guidance Pro, taxi route calculation, turn-by-turn guidance, stand selection and hold-short/runway-crossing safety.
-- [ ] Connect runtime runway/approach/frequency data to Tower, Approach and navigation consumers where appropriate.
-- [ ] Keep OurAirports CSV as auxiliary airport identity/coordinate/runway/frequency/navaid metadata only; clearly preserve its imported provenance and snapshot version.
+### Accuracy and no-regression tests
+- [ ] Inject deliberately different CSV and SimConnect values for the same airport; verify all Ground/Tower runtime outputs are determined only by the validated SimConnect snapshot.
+- [ ] SimConnect failure/partial/timeout test proves there is no CSV fallback and no invented taxi route/clearance.
+- [ ] Architecture test proves CSV importer/dataset cannot write into the active-scene snapshot or Ground/Tower facility interfaces.
+- [ ] Test airport switch, scenery switch, reconnect, stale cache, and same ICAO with different scenery packages.
+- [ ] Compare facility exports against in-game layouts for MSFS 2020 and 2024, default and third-party airports; report field coverage and discrepancies.
+- [ ] Only scenery packages with successful in-game comparison may be labeled verified.
 
-### First end-to-end target and acceptance
-- [ ] CCA1234 A320 ZBAD→ZSJN: query both airports from the active simulator scenery at runtime; use the returned ground layout at departure and destination.
-- [ ] Validate at least one default and one third-party airport in each simulator version: MSFS 2020 and MSFS 2024.
-- [ ] Export facility-query samples and compare runway, taxi path, taxi point/hold-short and parking data against the actual in-game scenery; report unsupported/missing fields explicitly.
-- [ ] Test query success/failure, partial result, timeout, scenery change, airport switch, cache expiry and 2020/2024 compatibility.
-- [ ] Deliver reader, data model, cache, Ground integration, exported samples, tests, fixed-SHA Release/Windows CI and actual simulator test report.
+### First target
+- [ ] Validate ZBAD and ZSJN against active scenery at runtime; test default and third-party scenery separately.
+- [ ] Deliver the reader, typed snapshot boundary, provenance, cache invalidation, validation, architecture tests, facility exports and fixed-SHA Release/Windows/MSFS evidence.
 - [ ] Keep PR #27 Draft until independently reviewed; no merge without total-development approval.
 
-**Scope boundary:** Data read from MSFS is simulator scenery data. The add-on must not represent it as certified real-world aeronautical information or use it for real-world operations.
+**Acceptance rule:** Legacy CSV has no write or fallback authority over current-scene airport facilities. The goal is exact correspondence with the active simulator scenery, not merely suppressing conflict warnings.
 
 ## 9. Integration and acceptance gates (Dot owner for delivery; total-development window for independent review)
 
