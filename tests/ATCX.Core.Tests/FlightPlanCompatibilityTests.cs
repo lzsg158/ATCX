@@ -1,4 +1,5 @@
 using ATCX.Core.Continuity;
+using ATCX.Core.Domain;
 using Xunit;
 
 namespace ATCX.Core.Tests;
@@ -113,6 +114,51 @@ public class FlightPlanCompatibilityTests
             Assert.Null(result.Navigation.Origin);
             Assert.Null(result.Navigation.Destination);
         }
+    }
+
+    [Fact]
+    public void OldCycleXmlPlanDoesNotStopFullPilotReportedFlight()
+    {
+        const string xml = """
+            <OFP>
+              <params><airac>2001</airac></params>
+              <origin><icao>ZBAD</icao></origin>
+              <destination><icao>ZSJN</icao></destination>
+              <navlog />
+            </OFP>
+            """;
+        var imported = FlightPlanCompatibility.Parse(xml);
+        Assert.True(imported.IsValid);
+        var engine = new FlightContinuityEngine(Case)
+        {
+            Navigation = imported.Navigation with { AircraftCycle = "2610" }
+        };
+        var dialogue = new FlightDialogue(engine);
+        var reports = new[]
+        {
+            ("pushing back", FlightPhase.Pushback),
+            ("taxiing out", FlightPhase.TaxiOut),
+            ("rolling", FlightPhase.Takeoff),
+            ("airborne", FlightPhase.Climb),
+            ("established in cruise", FlightPhase.Cruise),
+            ("descending", FlightPhase.Descent),
+            ("on approach", FlightPhase.Approach),
+            ("on final", FlightPhase.Final),
+            ("touchdown", FlightPhase.Landing),
+            ("runway vacated", FlightPhase.TaxiIn),
+            ("parked", FlightPhase.Parked)
+        };
+
+        var at = DateTimeOffset.UnixEpoch;
+        foreach (var (report, expected) in reports)
+        {
+            at = at.AddMinutes(1);
+            var contact = dialogue.Receive(report, Language.InternationalEnglish, at);
+            Assert.Equal(expected, contact.Phase);
+            Assert.Equal(NavigationMode.Mismatch, contact.Navigation);
+            Assert.False(contact.IsOperationalClearance);
+        }
+        Assert.Equal(FlightPhase.Parked, engine.Phase);
     }
 
     [Fact]
