@@ -4,6 +4,8 @@
 > Base for this work branch: `parallel/i-integration`. This roadmap does not merge or modify `main`.
 > A checked item means code exists in the integration baseline or a reviewed feature branch as explicitly stated below. It does **not** imply MSFS real-flight acceptance unless the item says so.
 
+> 中文总览（面向项目负责人）：[MASTER-DEVELOPMENT-CHECKLIST.zh-CN.md](MASTER-DEVELOPMENT-CHECKLIST.zh-CN.md)。
+
 ## Status definitions
 
 - [x] **Code baseline exists**: source/tests are present in a known branch or integration baseline.
