@@ -79,6 +79,79 @@ public sealed class VerticalManagementEngineTests
         Assert.Equal(VerticalAdvisoryStatus.NotApplicable, new VerticalManagementEngine().Evaluate(input).Status);
     }
 
+
+    [Fact]
+    public void ClimbEstimateUsesCurrentRateAndOnlyClearedAltitude()
+    {
+        var input = Valid() with
+        {
+            Phase = VerticalFlightPhase.Climb,
+            CurrentAltitudeFeet = 12000,
+            PlannedCruiseAltitudeFeet = 35000,
+            ClearedAltitudeFeet = 18000,
+            VerticalSpeedFpm = 1500
+        };
+
+        var result = new VerticalManagementEngine().Evaluate(input);
+
+        Assert.Equal(VerticalAdvisoryStatus.Ready, result.Status);
+        Assert.Equal(4, result.EstimatedMinutesToTargetAltitude);
+        Assert.Equal(6000, result.RemainingAltitudeToTargetFeet);
+        Assert.False(result.IsClearance);
+    }
+
+    [Fact]
+    public void ClimbDoesNotUsePlannedCruiseAltitudeWhenNoClearanceExists()
+    {
+        var input = Valid() with
+        {
+            Phase = VerticalFlightPhase.Climb,
+            CurrentAltitudeFeet = 12000,
+            PlannedCruiseAltitudeFeet = 35000,
+            ClearedAltitudeFeet = null,
+            VerticalSpeedFpm = 1500
+        };
+
+        var result = new VerticalManagementEngine().Evaluate(input);
+
+        Assert.Equal(VerticalAdvisoryStatus.HoldCurrentClearance, result.Status);
+        Assert.Null(result.EstimatedMinutesToTargetAltitude);
+        Assert.Contains("不得自动爬升", result.Message);
+    }
+
+    [Fact]
+    public void ClimbWithoutReliablePositiveVerticalSpeedDoesNotEstimateCompletion()
+    {
+        var input = Valid() with
+        {
+            Phase = VerticalFlightPhase.Climb,
+            CurrentAltitudeFeet = 12000,
+            ClearedAltitudeFeet = 18000,
+            VerticalSpeedFpm = 0
+        };
+
+        var result = new VerticalManagementEngine().Evaluate(input);
+
+        Assert.Equal(VerticalAdvisoryStatus.HoldCurrentClearance, result.Status);
+        Assert.Null(result.EstimatedMinutesToTargetAltitude);
+    }
+
+    [Fact]
+    public void ClimbWithStaleTrafficOrWeatherRequiresReview()
+    {
+        var input = Valid(trafficFresh: false) with
+        {
+            Phase = VerticalFlightPhase.Climb,
+            CurrentAltitudeFeet = 12000,
+            ClearedAltitudeFeet = 18000,
+            VerticalSpeedFpm = 1500
+        };
+
+        var result = new VerticalManagementEngine().Evaluate(input);
+
+        Assert.Equal(VerticalAdvisoryStatus.NeedsData, result.Status);
+    }
+
     [Fact]
     public void RejectsInvalidDistanceAndGroundSpeed()
     {
