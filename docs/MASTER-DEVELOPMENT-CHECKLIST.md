@@ -13,6 +13,8 @@
 - [ ] **Real-world acceptance**: requires live provider/device/MSFS validation and must remain unchecked until performed.
 - Draft PRs and unmerged branches are retained; no item is considered part of a released product solely because its PR CI passed.
 
+> **Current acceptance scope (2026-12-14 Pacific): MSFS 2024 only.** MSFS 2020 references in historical records are retained; they are not current acceptance gates. Cabin remains paused. Work's existing authorized PR #13 delivery is recorded; this maintenance does not authorize new work.
+
 ## Ownership and current task allocation — 2026-12-15
 
 - **Dot:** Item 4 AI Voice Pro review fixes; item 6 Airport Ground Guidance Pro; item 7 other product systems; item 8 aviation data governance; item 9 joint integration and final acceptance. Each module remains in its own Draft PR/branch where possible.
@@ -106,6 +108,8 @@
 
 ### Remaining authority and acceptance boundaries
 
+Current facility authority must use validated active MSFS 2024 scenery, never CSV geometry/fallback. The older combined-data wording below is superseded for active airport operations.
+
 - [ ] Automatic simulator ATC controller backed by the reviewed combined aviation database (existing imported CSV base plus ATCX-authored SIMULATION_ONLY missing layers) and trusted simulator runtime runway, weather and traffic observations. Current implementation is supervised training only; the environment variable is not authentication and deployment requires physical instructor/pilot separation.
 - [ ] Real voice/device and live ASR/TTS evidence. Current Doubao final may not expose confidence; unverified transcript remains manual-review-only and must not count as automatic readback.
 - [ ] Full integrated CCA1234 flight with real MSFS 2020/2024 and real voice devices.
@@ -113,7 +117,7 @@
 
 ## 5. Traffic Pro (Work owner; Draft PR #13)
 
-> Snapshot 2026-12-15. PR #13 head `1450d0270eb9bbf70fa20b5112587b0c914a3657`, branch `feature/traffic-pro`, target still `parallel/i-integration`; 10 commits / 24 files. Draft, not merged.
+> Snapshot 2026-12-15. PR #13 head `f6af4de8e48f7cebbd0b73b800c4c51b63539ff2`, branch `feature/traffic-pro`, target still `parallel/i-integration`; Draft, not merged; latest source-authentication delivery pending independent review.
 
 ### Code and synthetic verification delivered
 
@@ -126,8 +130,11 @@
 - [x] Mixed-source CPA/proximity alerts, motion-jump quarantine, bounded 96-track prediction and explicit degraded state when coverage is incomplete; radar conflict lines bounded to 32.
 - [x] Opt-in `ATCX_TRAFFIC_LOG` endurance counters; incomplete scans and request failures cannot masquerade as complete coverage. No identity or coordinates logged.
 
+- [x] Registered-provider capability, observation/session binding and rejection of forged/replayed/late evidence and reused native object IDs delivered on `f6af4de8`; [Work handover](https://github.com/lzsg158/ATCX/pull/13#issuecomment-7716719928). Independent source review and joint-host wiring remain open.
+
 ### Actual GitHub Actions evidence
 
+- [x] [Actions 49413995640](https://github.com/lzsg158/ATCX/actions/runs/49413995640) actually executed Release build, source authentication, Traffic/Radar, full regression and WPF smoke successfully. Work reports 19/19 authentication, 91/91 Traffic/Radar, 378/378 full suite, zero warnings/errors; counts not independently recounted or added. Earlier run 49413822742 failed build/smoke; later fixed SHA passed.
 - [x] Actions run `49362411465` executed on Linux/Windows: Traffic Release suite 357/357, traffic-specialized 52/52, 0 warnings / 0 errors; Windows WPF offline smoke passed.
 - [x] Latest PR #13 Actions run `49362873953` on `1450d027`: Traffic Release 359/359, specialized 54/54; Linux/Windows traffic and radar jobs passed.
 - [x] Fixed-baseline independent joint branch `test/traffic-pro-53201cca@485c121d`: Actions `49362899916` succeeded, joint Release 863/863, traffic/radar jobs passed.
@@ -135,7 +142,7 @@
 - [ ] Validate actual online multiplayer identity/visibility and cross-machine transport. Public MSFS lobby enumeration and player-account verification are not implemented.
 - [ ] Real high-density traffic, real 8-hour endurance, actual memory/frame-time profiling and disconnect/reconnect acceptance in both simulator versions.
 - [ ] Sync `feature/traffic-pro` to current `integration/core-vertical-navigation@53201cca` before final joint acceptance; do not modify PR #20 or `main`.
-- [ ] Ensure the latest `1450d027` Work delivery is incorporated into Dot's PR #30 candidate; PR #30 currently pins older Work commit `34aa1d49`.
+- [ ] Ensure the latest `f6af4de8` Work delivery is incorporated into Dot's PR #30 candidate; PR #30 currently pins older Work commit `34aa1d49`.
 
 
 ## 6. Airport Ground Guidance Pro (Dot owner; Draft PR #10)
@@ -153,6 +160,8 @@
 - [x] Read-only Tower display tied to existing Core runway state and shared `RunwaySafetyGate`; this is not a live runway occupancy data source.
 
 ### Actual GitHub Actions evidence and remaining gaps
+
+Current requirement supersedes older authored/CSV geometry proposals below: Ground/Tower must consume validated active-scene facilities only; no CSV override, merge or fallback. PR #27 diagnostic reader is not yet wired.
 
 - [x] Actions run `49360563470` executed: Release 868/868, 0 warnings / 0 errors.
 - [ ] Reuse existing CSV airport/runway base records; author only missing MSFS-scene-compatible taxiway/stand/hold-short/restricted-area geometry. Keep imported and authored provenance distinct.
@@ -176,6 +185,8 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 
 ## 8. ATCX Aviation Data Center — active MSFS scenery is runtime authority (Dot owner; Draft PR #27)
 
+**Current branch delivery:** PR #27 `a630d752b4623ff967e20c482a956648da9b11e7`, target `integration/core-vertical-navigation`, Draft/unmerged. [Dot handover](https://github.com/lzsg158/ATCX/pull/27#issuecomment-7716615386); [Actions 49413211187](https://github.com/lzsg158/ATCX/actions/runs/49413211187) actually executed Release build/full tests and Windows build/facility tests successfully. Dot reports 858/858 and 17/17 respectively. Diagnostic export only; no clearance authority, no live scenery validation or Ground/Tower wiring.
+
 **Final data-source decision:** The user's priority is accuracy against the airport scenery actually loaded in MSFS 2020/2024. The legacy OurAirports CSV must never conflict with or influence active-scene Ground/Tower facility decisions.
 
 ### Legacy CSV handling — strict isolation
@@ -188,7 +199,7 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 
 ### Single authority for current airport scenery
 - [ ] Implement a typed `ActiveSceneryAirportSnapshot` that can only be produced by the SimConnect active-scenery adapter after validation.
-- [ ] Query active MSFS airport facilities and correlate `RUNWAY`, `TAXI_NAME`, `TAXI_PATH`, `TAXI_POINT`, `TAXI_PARKING`, plus available `FREQUENCY`, `ARRIVAL`, `DEPARTURE`, `APPROACH` structures.
+- [x] Diagnostic reader delivered on PR #27 (branch only): query active MSFS airport facilities and correlate `RUNWAY`, `TAXI_NAME`, `TAXI_PATH`, `TAXI_POINT`, `TAXI_PARKING`, plus available `FREQUENCY`, `ARRIVAL`, `DEPARTURE`, `APPROACH` structures.
 - [ ] Ground, Tower and airport map consumers accept only a validated `ActiveSceneryAirportSnapshot` for current-scene facility/geometry decisions.
 - [ ] Bind cache to simulator version, airport ICAO, scenery/package identity where available, facility-data fingerprint and session/generation; invalidate on airport/scenery/session change.
 - [ ] If SimConnect fails, times out, omits critical fields or cannot verify a third-party scenery, set Unsupported/Incomplete and disable dependent taxi/runway-crossing guidance. Never fallback to CSV, default-scene geometry or manual estimates.
@@ -222,13 +233,13 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 - [x] PR #30 separate Actions run `49362739797` Windows installer lifecycle job completed successfully. This is a hosted runner lifecycle test, not a clean Windows 10/11 client installation.
 - [ ] Review/fix external traffic evidence trust boundary: `JointTrafficIntake` strips `LinkedSimObjectId` from external samples, and Work `1450d027` filters stale evidence across session changes; however `MainWindow.UpdateTrafficEvidence` / `TrafficPicture.ReplaceEvidence` still lacks a registered-provider capability binding. Add a regression for fresh evidence submitted by an untrusted external caller targeting a reused native `SIM-{objectId}`.
 - [ ] Reconcile PR #13 base and all remaining feature branches with `integration/core-vertical-navigation@53201cca` without duplicate cherry-picks or modifying PR #20.
-- [ ] Update PR #30 candidate from Work `34aa1d49` to include or explicitly gate latest Work `1450d027` / joint candidate `485c121d`.
+- [ ] Update PR #30 candidate from Work `34aa1d49` to include reviewed Work `f6af4de8` and wire registered-provider capability; historical joint candidate `485c121d` does not validate this new SHA.
 - [ ] Full simulator authority composition: automatic controller plus internally reviewed combined CSV-base/ATCX-authored airport, navigation and procedure data and trusted MSFS runtime runway, weather and traffic observations. Current instructor host is supervised training only; the internal authored-data review/catalog workflow is not deployed.
 - [ ] True online multiplayer service and authenticated player identity; current shared-directory peer transport is only a private cooperative prototype.
 - [x] CCA1234 / A320 / ZBAD→ZSJN bilingual synthetic full-flight replay 14/14 reported on PR #22; PR #30 joint candidate reports 16/16 integrated synthetic scenarios. Neither is an MSFS real-flight acceptance.
 - [ ] Full integrated CCA1234 scenario on the synchronized candidate, including taxi, departure, climb, cruise, TOD, descent, approach, landing and taxi-in against the selected MSFS scenery and combined imported CSV base plus ATCX-authored missing layers.
 - [ ] Fault injection: stale navigation, stale telemetry, ASR/TTS outage, traffic loss, reconnect and app restart across all integrated modules.
-- [ ] MSFS 2020 full-flight acceptance.
+- [ ] MSFS 2020 full-flight acceptance (historical scope, excluded from current final acceptance; not performed).
 - [ ] MSFS 2024 full-flight acceptance.
 - [ ] Real Windows microphone/speaker and authorized Doubao service acceptance; human voice corpus 0/360.
 - [ ] Clean Windows 10/11 client install, upgrade, rollback and uninstall acceptance; Windows Server Runner tests are not clean-client acceptance.
@@ -267,6 +278,8 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 
 ## Current execution focus
 
+**Latest 2026-12-14 Pacific update (supersedes older snapshots below):** total developer independently reviews PR #13 `f6af4de8` and PR #27 `a630d752`; Dot's existing PR #30 task is to wire reviewed Traffic and validated scenery interfaces, prove no CSV fallback, and run synchronized CCA1234 synthetic regression. No new instructions issued. PR #30 remains `cff862b3`; P0 production six-seat controller, live voice/online traffic and MSFS 2024 acceptance remain open. Cabin paused. No merge or release approval.
+
 1. **Ownership:** Dot owns items 4, 6, 7, 8 and 9; Work owns item 5. The total-development window performs independent review, trust-boundary checks, integration oversight and final approval.
 2. PR #22: scorer fix and supervised instructor host are delivered; Actions `49360363138` passed 1042/1042 plus scorer 6/6 and Windows WPF smoke. Real voice/device/MSFS remains open.
 3. PR #10: Ground code and Actions 868/868 delivered; reuse existing airport/runway CSV base and author missing simulator-scene taxiway/stand geometry; combined dataset review/catalog integration remains.
@@ -298,6 +311,8 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 - Next owners: lead developer reviews integration and voice safety evidence; Dot remains the voice feature owner pending authorized work; Work remains disabled until explicit user authorization. No new development instructions or merge approval issued.
 
 ## Change log
+
+- 2026-12-14 (Pacific): Verified 25 open Draft PRs, zero merged, 29 branches, main `6b53e416`, Issues #14/#16/#17/#21 open and no later non-PR issue. PR #13 `f6af4de8` source authentication delivered; actual CI 49413995640 passed, Work reports 378/378, 91/91, 19/19; prior 49413822742 build/smoke failed. PR #27 `a630d752` diagnostic reader delivered; actual CI 49413211187 passed, Dot reports 858/858 and Windows facility 17/17. Both pending independent review and joint wiring. PR #30 unchanged, older traffic dependency and production authority remain blocking. Roadmap CI 49410001929 actually executed Restore/Build/Test successfully. Final simulator scope MSFS 2024 only, no real flight performed. Current sections 1–9 recount: 70 checked, 75 unchecked (145 total, includes historical MSFS 2020 unchecked gate); older totals are historical. No feature code, PR, Issue or other file changed by this maintenance.
 
 - 2026-12-15: Updated ownership to Dot items 4/6/7/8/9 and Work item 5. Recorded PR #13 latest `1450d027`, its 359/359 Release and 54/54 traffic tests, and fixed-base joint branch `485c121d` 863/863; documented stale-link and missing-peer hardening while keeping true online multiplayer and MSFS live acceptance open. Updated PR #30 `cff862b3`: Release 1215/1215, Windows WPF smoke and Windows installer lifecycle job all passed; noted it still pins Work `34aa1d49` and must incorporate latest `1450d027`. Added evidence-channel trust-binding review. No PR merged; main unchanged.
 
