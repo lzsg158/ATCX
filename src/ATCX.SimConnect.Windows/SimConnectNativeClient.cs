@@ -1,3 +1,4 @@
+using ATCX.Core.Continuity;
 using System.Runtime.InteropServices;
 
 namespace ATCX.SimConnect.Windows;
@@ -49,6 +50,9 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     // MSFS 2024 SDK SIMCONNECT_DATATYPE. Zero is INVALID.
     private const uint Float64 = 4, String32 = 6;
     private const uint Radio = 3;
+    private const uint Gps = 5;
+    private bool gpsRequested;
+    private SimulatorNavigation? gps;
     private const uint FbwPhase = 4;
     private bool phaseRequested;
     private FbwFlightPhase? phaseHint;
@@ -162,6 +166,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             RegisterTelemetry(handle, DefinitionTelemetry, TelemetryVariables);
             if (Family == AircraftFamily.FbwA32Nx)
                 phaseRequested = TryOptional(() => RegisterTelemetry(handle, FbwPhase, ["L:A32NX_FMGC_FLIGHT_PHASE"]), "FBW FMGC");
+            gpsRequested = TryOptional(() => RegisterGps(handle), "GPS");
             var com = TryOptional(() => RegisterTelemetry(handle, Radio, RadioVariables), "COM");
             var traffic = TryOptional(() => RegisterTrafficDefinition(handle), "AI");
             if (traffic) TryOptional(() => RequestTrafficSnapshot(handle), "AI");
@@ -248,6 +253,19 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             return;
         }
         if (header.MessageId != ReceiveSimObjectData) return;
+        if (requestId == Gps && gpsRequested)
+        {
+            gps = null;
+            const int bytes = 4 * sizeof(double) + 32;
+            if (size < SimObjectDataOffset + bytes || Marshal.ReadInt32(data, 20) != Gps ||
+                Marshal.ReadInt32(data, 36) != 5) return;
+            var valuesGps = new double[4];
+            Marshal.Copy(IntPtr.Add(data, SimObjectDataOffset), valuesGps, 0, 4);
+            var ident = ReadString(data, SimObjectDataOffset + 4 * sizeof(double), 32);
+            gps = SimulatorNavigation.Decode(DateTimeOffset.UtcNow, valuesGps[0], valuesGps[1],
+                valuesGps[2], valuesGps[3], ident);
+            return;
+        }
         if (requestId == FbwPhase && phaseRequested)
         {
             phaseHint = size < SimObjectDataOffset + sizeof(double)
@@ -271,6 +289,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         if (snapshot is null) return;
         if (phaseHint is not null && (now - phaseAt).TotalSeconds is >= 0 and <= 5)
             snapshot = snapshot with { FbwPhaseHint = phaseHint };
+        if (gps?.Fresh(now) == true) snapshot = snapshot with { Gps = gps };
         TelemetryUpdated?.Invoke(this, snapshot);
     }
 
@@ -288,6 +307,32 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             radio?[0], radio?[1], radio?[2], radio?[3],
             (int)(radio?[4] ?? 0), (int)(radio?[5] ?? 0), radio?[6] > 0, radio?[7] > 0, now,
             values[6] != 0, values[7]);
+    }
+
+    private static string? ReadString(IntPtr data, int offset, int length)
+    {
+        var bytes = new byte[length];
+        Marshal.Copy(IntPtr.Add(data, offset), bytes, 0, length);
+        int end = Array.IndexOf(bytes, (byte)0);
+        return end <= 0 ? null : System.Text.Encoding.ASCII.GetString(bytes, 0, end);
+    }
+
+    private void RegisterGps(IntPtr handle) => RegisterOptionalFields(handle, Gps,
+        [("GPS IS ACTIVE FLIGHT PLAN", "Bool", Float64), ("GPS FLIGHT PLAN WP COUNT", "number", Float64),
+         ("GPS WP NEXT LAT", "degrees", Float64), ("GPS WP NEXT LON", "degrees", Float64),
+         ("GPS WP NEXT ID", "NULL", String32)]);
+
+    private void RegisterOptionalFields(IntPtr handle, uint id, (string Name, string Units, uint Type)[] fields)
+    {
+        for (uint i = 0; i < fields.Length; i++)
+        {
+            var f = fields[i];
+            var hr = native.SimConnect_AddToDataDefinition(handle, id, f.Name, f.Units, f.Type, 0, i);
+            if (hr < HResultOk) Marshal.ThrowExceptionForHR(hr);
+        }
+        var result = native.SimConnect_RequestDataOnSimObject(handle, id, id, UserObjectId,
+            SimConnectPeriodSecond, 0, 0, 0, 0);
+        if (result < HResultOk) Marshal.ThrowExceptionForHR(result);
     }
 
     private void RegisterTrafficDefinition(IntPtr handle)
@@ -440,6 +485,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         int Com1SpacingMode, int Com2SpacingMode, bool Com1Available, bool Com2Available,
         DateTimeOffset ReceivedAtUtc, bool? OnGround = null, double? GroundSpeedKnots = null)
     {
+        public SimulatorNavigation? Gps { get; init; }
         public FbwFlightPhase? FbwPhaseHint { get; init; }
     }
 
