@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using ATCX.Core.Domain;
 using ATCX.Speech.Doubao;
 using ATCX.SimConnect.Windows;
+using ATCX.Core.Traffic;
 
 namespace ATCX.Desktop;
 
@@ -28,6 +29,15 @@ public partial class MainWindow : Window
     private CancellationTokenSource? simulatorLifetime;
     private Task? simulatorSupervisor;
     private RadarWindow? radarWindow;
+    private readonly TrafficPicture trafficPicture = new();
+    public ITrafficPicture Traffic => trafficPicture;
+
+    public void UpdateTrafficEvidence(IReadOnlyList<ATCX.Core.Acc.TrafficEvidence> evidence) =>
+        trafficPicture.ReplaceEvidence(evidence);
+
+    public void UpdateTrafficProvider(string provider, DateTimeOffset capturedAt, IReadOnlyList<TrafficSample> rows) =>
+        trafficPicture.ReplaceProvider(provider, capturedAt, rows);
+
     private FlightWindow? flightWindow;
 
     private void OpenFlight(object sender, RoutedEventArgs e)
@@ -151,7 +161,7 @@ public partial class MainWindow : Window
     {
         if (radarWindow is null || !radarWindow.IsVisible)
         {
-            radarWindow = new RadarWindow();
+            radarWindow = new RadarWindow(trafficPicture);
             if (radarSectors is not null) radarWindow.ConfigureAutomation(radarSectors);
             if (simulatedRouteDirectory is not null) radarWindow.ConfigureRoutes(simulatedRouteDirectory);
             radarWindow.Closed += (_, _) => radarWindow = null;
@@ -206,7 +216,12 @@ public partial class MainWindow : Window
                 client.StatusChanged += (_, message) => Dispatcher.BeginInvoke(new Action(() =>
                 {
                     if (!ReferenceEquals(simConnectClient, client)) return;
-                    if (message == "Disconnected") flightWindow?.Publish(null);
+                    if (message == "Disconnected")
+                    {
+                        flightWindow?.Publish(null);
+                        trafficPicture.Reset();
+                        radarWindow?.RefreshPicture();
+                    }
                     Status.Text = message;
                     SimulatorBadge.Text = message.StartsWith("Connected;", StringComparison.Ordinal)
                         ? "●  SimConnect 已连接" : "●  " + message;
@@ -214,11 +229,13 @@ public partial class MainWindow : Window
                 client.TrafficUpdated += (_, traffic) => Dispatcher.BeginInvoke(new Action(() =>
                 {
                     if (!ReferenceEquals(simConnectClient, client)) return;
-                    var tracks = traffic.Select(item => ATCX.Core.Acc.SimConnectAccTrackAdapter.FromNearbyAircraft(
+                    var tracks = traffic.Select(item => new TrafficSample(
+                        ATCX.Core.Acc.SimConnectAccTrackAdapter.FromNearbyAircraft(
                         item.ObjectId, item.Callsign, item.LatitudeDegrees, item.LongitudeDegrees,
                         item.AltitudeFeet, item.GroundSpeedKnots, item.TrueHeadingDegrees,
-                        item.ReceivedAtUtc, item.VerticalSpeedFpm)).ToArray();
-                    radarWindow?.UpdateNearbyAircraft(tracks);
+                        item.ReceivedAtUtc, item.VerticalSpeedFpm), item.AircraftModel)).ToArray();
+                    trafficPicture.ReplaceNearby(DateTimeOffset.UtcNow, tracks);
+                    radarWindow?.RefreshPicture();
                     Status.Text = $"已接收模拟器附近飞机目标（来源待核实）：{tracks.Length} 架";
                 }));
                 client.TelemetryUpdated += (_, telemetry) => Dispatcher.BeginInvoke(new Action(() =>
@@ -235,8 +252,9 @@ public partial class MainWindow : Window
                         var track = ATCX.Core.Acc.SimConnectAccTrackAdapter.FromOwnAircraft(
                             telemetry.LatitudeDegrees, telemetry.LongitudeDegrees, telemetry.AltitudeFeet,
                             telemetry.IndicatedAirspeedKnots, telemetry.TrueHeadingDegrees, telemetry.ReceivedAtUtc,
-                            verticalSpeedFpm: telemetry.VerticalSpeedFpm);
-                        radarWindow?.UpdateOwnAircraft(track with { GroundSpeedKnots = telemetry.GroundSpeedKnots });
+                            string.IsNullOrWhiteSpace(telemetry.AtcId) ? "OWN" : telemetry.AtcId, telemetry.VerticalSpeedFpm);
+                        trafficPicture.PublishOwn(track with { GroundSpeedKnots = telemetry.GroundSpeedKnots }, telemetry.AircraftModel);
+                        radarWindow?.RefreshPicture();
                     }
                     catch (ArgumentOutOfRangeException)
                     {
@@ -294,7 +312,8 @@ public partial class MainWindow : Window
         var client = simConnectClient;
         simConnectClient = null;
         if (client is null) return;
-        radarWindow?.ResetSimulatorTracks();
+        trafficPicture.Reset();
+        radarWindow?.RefreshPicture();
         try { await client.DisposeAsync(); }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); }
     }

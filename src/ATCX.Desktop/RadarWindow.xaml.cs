@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using ATCX.Core.Acc;
+using ATCX.Core.Traffic;
 
 namespace ATCX.Desktop;
 
@@ -17,15 +18,21 @@ public partial class RadarWindow : Window
     private IReadOnlyList<ConflictAlert> conflictAlerts = [];
 
     private readonly System.Windows.Threading.DispatcherTimer expiry = new() { Interval = TimeSpan.FromSeconds(1) };
-    private IReadOnlyList<TrafficEvidence> attribution = [];
-    private IReadOnlyList<AccRadarTrack> nearby = [];
+    private readonly TrafficPicture picture;
+    private readonly Dictionary<string, string> models = new(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyList<TrafficTarget> rendered = [];
+    private bool usePicture;
 
-    public RadarWindow()
+    public RadarWindow() : this(new TrafficPicture()) { }
+
+    public RadarWindow(TrafficPicture picture)
     {
+        this.picture = picture;
         InitializeComponent();
         expiry.Tick += (_, _) => ExpireTracks();
         Closed += (_, _) => expiry.Stop();
         expiry.Start();
+        RefreshPicture();
         DrawRadar();
     }
 
@@ -88,7 +95,12 @@ public partial class RadarWindow : Window
 
     public void UpdateOwnAircraft(AccRadarTrack track)
     {
-        tracks[track.TrackId] = track;
+        picture.PublishOwn(track);
+        RefreshPicture();
+    }
+
+    private void ShowOwnTrack(AccRadarTrack track)
+    {
         ConnectionStatus.Text = "● MSFS 用户飞机已接入";
         ConnectionStatus.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
         CallsignText.Text = track.Callsign;
@@ -98,30 +110,47 @@ public partial class RadarWindow : Window
             : $"{track.IndicatedAirspeedKnots:N0} IAS kt";
         HeadingText.Text = $"{track.TrackDegrees:000}°";
         PositionText.Text = $"{track.Position.Latitude:F3}, {track.Position.Longitude:F3}";
-        TrafficCountText.Text = $"{tracks.Count} TARGET{(tracks.Count == 1 ? "" : "S")}";
-        EvaluateAutomation();
-        DrawRadar();
     }
 
     public void UpdateNearbyAircraft(IReadOnlyList<AccRadarTrack> snapshot)
     {
-        nearby = snapshot.ToArray();
-        UpdateTrafficTracks(TrafficAttribution.Resolve(nearby, attribution, DateTimeOffset.UtcNow));
+        picture.ReplaceNearby(DateTimeOffset.UtcNow, snapshot.Select(t => new TrafficSample(t)).ToArray());
+        RefreshPicture();
     }
 
-    /// <summary>On the dispatcher, supply a trusted provider's full snapshot, or empty on disconnect.</summary>
     public void UpdateTrafficEvidence(IReadOnlyList<TrafficEvidence> evidence)
     {
-        attribution = evidence.ToArray();
-        UpdateTrafficTracks(TrafficAttribution.Resolve(nearby, attribution, DateTimeOffset.UtcNow));
+        picture.ReplaceEvidence(evidence);
+        RefreshPicture();
     }
 
     public void ResetSimulatorTracks()
     {
-        attribution = [];
-        nearby = [];
-        ClearOwnTrack();
-        UpdateTrafficTracks([]);
+        picture.Reset();
+        RefreshPicture();
+    }
+
+    internal void RefreshPicture()
+    {
+        var snapshot = picture.Read();
+        if (usePicture && rendered.Count == snapshot.Targets.Count &&
+            rendered.Zip(snapshot.Targets).All(pair => pair.First.Track == pair.Second.Track &&
+                pair.First.AircraftModel == pair.Second.AircraftModel)) return;
+        usePicture = true;
+        rendered = snapshot.Targets;
+        var hadOwn = tracks.Values.Any(t => t.Source == AccTrafficSource.OwnAircraft);
+        foreach (var t in tracks.Values.Where(t => t.Source != AccTrafficSource.TrainingTarget).ToArray())
+            tracks.Remove(t.TrackId);
+        models.Clear();
+        foreach (var target in rendered)
+        {
+            var t = target.Track;
+            tracks[t.TrackId] = t;
+            if (!string.IsNullOrWhiteSpace(target.AircraftModel)) models[t.TrackId] = target.AircraftModel;
+            if (t.Source == AccTrafficSource.OwnAircraft) ShowOwnTrack(t);
+        }
+        if (hadOwn && !rendered.Any(x => x.Track.Source == AccTrafficSource.OwnAircraft)) ClearOwnTrack();
+        RefreshTraffic();
     }
 
     private void ClearOwnTrack()
@@ -136,15 +165,11 @@ public partial class RadarWindow : Window
 
     private void ExpireTracks()
     {
+        if (usePicture) { RefreshPicture(); return; }
         var now = DateTimeOffset.UtcNow;
         var stale = tracks.Values.Where(t => t.Source != AccTrafficSource.TrainingTarget &&
             !TrafficAttribution.Fresh(t.UpdatedAtUtc, now)).ToArray();
         if (stale.Any(t => t.Source == AccTrafficSource.OwnAircraft)) ClearOwnTrack();
-        if (attribution.Any(x => !TrafficAttribution.Fresh(x.ObservedAt, now)))
-        {
-            UpdateTrafficEvidence(attribution.Where(x => TrafficAttribution.Fresh(x.ObservedAt, now)).ToArray());
-            return;
-        }
         if (stale.Length == 0) return;
         foreach (var track in stale) tracks.Remove(track.TrackId);
         RefreshTraffic();
@@ -153,10 +178,14 @@ public partial class RadarWindow : Window
     public void UpdateTrafficTracks(IEnumerable<AccRadarTrack> updatedTracks)
     {
         ArgumentNullException.ThrowIfNull(updatedTracks);
+        usePicture = false;
+        models.Clear();
         foreach (var key in tracks.Where(x => x.Value.Source is AccTrafficSource.AiAircraft or AccTrafficSource.MultiplayerAircraft or AccTrafficSource.UnclassifiedAircraft).Select(x => x.Key).ToArray())
             tracks.Remove(key);
+        var now = DateTimeOffset.UtcNow;
         foreach (var track in updatedTracks)
-            tracks[track.TrackId] = track;
+            if (track.Source == AccTrafficSource.TrainingTarget || TrafficAttribution.Fresh(track.UpdatedAtUtc, now))
+                tracks[track.TrackId] = track;
         RefreshTraffic();
     }
 
@@ -321,7 +350,8 @@ public partial class RadarWindow : Window
                 AccTrafficSource.TrainingTarget => "TRAIN",
                 _ => "OWN"
             };
-            AddText($"{track.Callsign} {origin} #{track.TrackId}" + sectorLabel, point.X + 12, point.Y - 8, isOwn ? "#67E8F9" : "#86EFAC");
+            var model = models.TryGetValue(track.TrackId, out var name) ? $" · {name}" : "";
+            AddText($"{track.Callsign} {origin} #{track.TrackId}{model}" + sectorLabel, point.X + 12, point.Y - 8, isOwn ? "#67E8F9" : "#86EFAC");
             var speed = track.GroundSpeedKnots ?? track.IndicatedAirspeedKnots;
             AddText($"{track.AltitudeFeet / 100:000} · {speed:000} · V/S {track.VerticalSpeedFpm:+0;-0;0}", point.X + 12, point.Y + 5, "#E5EDF7");
         }
