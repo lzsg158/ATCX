@@ -104,7 +104,7 @@
 
 ### Remaining authority and acceptance boundaries
 
-- [ ] Automatic/production ATC controller backed by independent live runway, route, weather and traffic evidence. Current implementation is supervised training only; the environment variable is not authentication and deployment requires physical instructor/pilot separation.
+- [ ] Automatic simulator ATC controller backed by the reviewed ATCX-authored SIMULATION_ONLY airport/route/procedure database plus trusted simulator runtime runway, weather and traffic observations. Current implementation is supervised training only; the environment variable is not authentication and deployment requires physical instructor/pilot separation.
 - [ ] Real voice/device and live ASR/TTS evidence. Current Doubao final may not expose confidence; unverified transcript remains manual-review-only and must not count as automatic readback.
 - [ ] Full integrated CCA1234 flight with real MSFS 2020/2024 and real voice devices.
 
@@ -153,11 +153,11 @@
 ### Actual GitHub Actions evidence and remaining gaps
 
 - [x] Actions run `49360563470` executed: Release 868/868, 0 warnings / 0 errors.
-- [ ] Real authoritative airport geometry with traceable source, redistribution/simulation rights and complete runway/taxiway/stand/hold-short/restricted-area polygons. TEST/DEST and synthetic fixtures are not real airports.
-- [ ] Deploy and register the independent trusted `GroundReview` / aviation catalog service. `RegisterGroundDeployment` is currently only a composition seam; no production reviewer or real reviewed data package is registered.
-- [ ] Full Tower runway occupancy/crossing/takeoff evidence integration from independent trusted providers.
-- [ ] Stand/gate allocation and complete real airport pushback/taxi-in/taxi-out workflows.
-- [ ] MSFS 2020/2024 real airport route validation, including runway boundary, holding points, crossing, takeoff, arrival and taxi-in.
+- [ ] ATCX-authored SIMULATION_ONLY airport geometry for the selected MSFS scenery, including complete runway/taxiway/stand/hold-short/restricted-area polygons. Every item must be explicitly labeled authored/approximate, not official.
+- [ ] Implement and register the internal ATCX-authored-data review/approval workflow and aviation catalog. `RegisterGroundDeployment` is currently only a composition seam; no self-authored reviewed simulator data package is registered.
+- [ ] Full Tower runway occupancy/crossing/takeoff evidence integration from trusted MSFS runtime observations, combined with the reviewed ATCX-authored airport geometry.
+- [ ] Stand/gate allocation and complete simulator-scene-compatible pushback/taxi-in/taxi-out workflows using ATCX-authored geometry.
+- [ ] MSFS 2020/2024 scenery compatibility validation, including runway boundaries, holding points, crossing, takeoff, arrival and taxi-in.
 
 
 ## 7. Other product systems (Dot owner; independent Draft PRs)
@@ -219,10 +219,10 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 - [ ] Review/fix external traffic evidence trust boundary: `JointTrafficIntake` strips `LinkedSimObjectId` from external samples, and Work `1450d027` filters stale evidence across session changes; however `MainWindow.UpdateTrafficEvidence` / `TrafficPicture.ReplaceEvidence` still lacks a registered-provider capability binding. Add a regression for fresh evidence submitted by an untrusted external caller targeting a reused native `SIM-{objectId}`.
 - [ ] Reconcile PR #13 base and all remaining feature branches with `integration/core-vertical-navigation@53201cca` without duplicate cherry-picks or modifying PR #20.
 - [ ] Update PR #30 candidate from Work `34aa1d49` to include or explicitly gate latest Work `1450d027` / joint candidate `485c121d`.
-- [ ] Full production authority composition: trusted controller plus independent airport, runway, weather, navigation and traffic evidence. Current instructor host is supervised training only; Ground review/catalog is not deployed.
+- [ ] Full simulator authority composition: automatic controller plus internally reviewed ATCX-authored airport/navigation/procedure data and trusted MSFS runtime runway, weather and traffic observations. Current instructor host is supervised training only; the internal authored-data review/catalog workflow is not deployed.
 - [ ] True online multiplayer service and authenticated player identity; current shared-directory peer transport is only a private cooperative prototype.
 - [x] CCA1234 / A320 / ZBAD→ZSJN bilingual synthetic full-flight replay 14/14 reported on PR #22; PR #30 joint candidate reports 16/16 integrated synthetic scenarios. Neither is an MSFS real-flight acceptance.
-- [ ] Full integrated CCA1234 scenario on the synchronized candidate, including real taxi, departure, climb, cruise, TOD, descent, approach, landing and taxi-in.
+- [ ] Full integrated CCA1234 scenario on the synchronized candidate, including taxi, departure, climb, cruise, TOD, descent, approach, landing and taxi-in against the selected MSFS scenery and ATCX-authored SIMULATION_ONLY data.
 - [ ] Fault injection: stale navigation, stale telemetry, ASR/TTS outage, traffic loss, reconnect and app restart across all integrated modules.
 - [ ] MSFS 2020 full-flight acceptance.
 - [ ] MSFS 2024 full-flight acceptance.
@@ -259,15 +259,15 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 - Offline engineering/CI candidate: **conditionally passed**.
 - Full ATCX product acceptance: **failed / not accepted**.
 - PR #30: changes required; keep Draft. No PR merged and main unchanged.
-- Reopen final acceptance only after the P0/P1 fixes, synchronized joint candidate and new CI, followed by real Windows/Doubao/MSFS 2020/2024/airport-data/multiplayer evidence.
+- Reopen final acceptance only after the P0/P1 fixes, synchronized joint candidate and new CI, followed by real Windows/Doubao/MSFS 2020/2024 simulator acceptance, ATCX-authored dataset validation and multiplayer evidence.
 
 ## Current execution focus
 
 1. **Ownership:** Dot owns items 4, 6, 7, 8 and 9; Work owns item 5. The total-development window performs independent review, trust-boundary checks, integration oversight and final approval.
 2. PR #22: scorer fix and supervised instructor host are delivered; Actions `49360363138` passed 1042/1042 plus scorer 6/6 and Windows WPF smoke. Real voice/device/MSFS remains open.
-3. PR #10: Ground code and Actions 868/868 delivered; real airport geometry and independent catalog/reviewer service are missing.
+3. PR #10: Ground code and Actions 868/868 delivered; ATCX-authored simulator-scene geometry and the internal data review/catalog workflow remain to be built under the new user-approved scope.
 4. PR #13: Work delivered six code stages plus stale-link and missing-peer hardening; latest Actions `49362873953` passed 359/359 and traffic 54/54 plus Windows WPF smoke. Fixed-baseline joint branch `485c121d` passed 863/863. Private shared-folder transport is not public online multiplayer; PR base still needs canonical synchronization.
-5. PR #23–#29 contain separate product/system candidates. Cabin proposal awaits user approval; real aviation data payloads remain zero.
+5. PR #23–#29 contain separate product/system candidates. Cabin proposal awaits user approval; PR #27 is now assigned the self-authored SIMULATION_ONLY aviation database. The earlier zero count for external real-world data is historical and no longer a completion target.
 6. PR #30: cross-module candidate `cff862b3`, Release 1215/1215, Windows WPF smoke, and Windows installer lifecycle job all passed on hosted runners. Candidate still pins Work `34aa1d49`, not latest `1450d027`; review external evidence-channel trust binding before any approval.
 7. Keep all feature PRs Draft. Do not modify `main`, do not merge, and do not count CI/synthetic tests as real MSFS, live online multiplayer or real voice acceptance.
 
@@ -319,6 +319,6 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 
 3. **P1 — Joint-host integration and latest Traffic synchronization (Dot / PR #30).** Follow-up instruction: [PR #30 comment #7714993318](https://github.com/lzsg158/ATCX/pull/30#issuecomment-7714993318). GitHub compare verified that Work commit `1450d0270eb9bbf70fa20b5112587b0c914a3657` is exactly one commit ahead of the Traffic revision `34aa1d49bd61b82a774fc0ca4f00b9e7c17648be` currently pinned by PR #30. Cherry-pick only that commit into the joint candidate, wire the capability API after Work delivers it, and rerun fixed-SHA Release/Traffic/Radar/Windows WPF/CCA1234 CI. Do not modify the Work branch.
 
-4. **External acceptance gates remain open:** the ATCX-authored SIMULATION_ONLY airport/procedure/sector packages and internal review workflow are still pending; external official aviation data and third-party data-review service are out of scope by user decision;  real Doubao + Windows microphone/speaker testing and 360 human-voice samples, MSFS 2020/2024 full-flight tests, authenticated true online multiplayer, clean Windows 10/11 client lifecycle, production signing and release approval remain unverified. No synthetic test, cross-compile or hosted runner result may be substituted for these.
+4. **External acceptance gates remain open:** the ATCX-authored SIMULATION_ONLY airport/procedure/sector packages and internal review workflow are still pending; external official aviation data and third-party data-review service are out of scope by user decision; real Doubao + Windows microphone/speaker testing and 360 human-voice samples, MSFS 2020/2024 full-flight tests, authenticated true online multiplayer, clean Windows 10/11 client lifecycle, production signing and release approval remain unverified. No synthetic test, cross-compile or hosted runner result may be substituted for these.
 
-**Control:** all feature PRs remain Draft; do not modify `main`, do not merge any PR, and do not mark these gates complete until the fixed-SHA code review, actual CI and the relevant real-world evidence have been independently verified.
+**Control:** all feature PRs remain Draft; do not modify `main`, do not merge any PR, and do not mark these gates complete until fixed-SHA code review, actual CI, the self-authored data validation and relevant Windows/Doubao/MSFS simulator acceptance have been independently verified.
