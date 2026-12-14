@@ -68,7 +68,7 @@ public partial class MainWindow : Window
     private void OpenFlight(object sender, RoutedEventArgs e)
     {
         if (flightWindow is not null) { flightWindow.Activate(); return; }
-        flightWindow = new FlightWindow(rows) { Owner = this };
+        flightWindow = new FlightWindow(rows) { Owner = this, Traffic = Traffic };
         flightWindow.Closed += (_, _) => flightWindow = null;
         // An explicit instructor station is the only source of simulation actions.
         // SimConnect, the pilot window, text, ASR and the AI cannot enable this mode.
@@ -365,6 +365,7 @@ public partial class MainWindow : Window
 
     protected override async void OnClosed(EventArgs e)
     {
+        roomLifetime.Cancel();
         simulatorLifetime?.Cancel();
         if (simulatorSupervisor is not null)
         {
@@ -404,7 +405,7 @@ public partial class MainWindow : Window
         finally { previewCancellation = null; }
     }
 
-    public MainWindow() { InitializeComponent(); VoiceResults.ItemsSource = voiceResults; }
+    public MainWindow() { InitializeComponent(); VoiceResults.ItemsSource = voiceResults; StartMultiplayer(); }
 
     private void SetProfileBusy(bool value)
     {

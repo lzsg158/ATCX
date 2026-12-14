@@ -30,13 +30,24 @@ public class TrafficProNativeTests
         var b = Assert.Single(rows, t => t.ObjectId == 8);
         Assert.Equal(a.Callsign, b.Callsign);
         Assert.Null(b.AircraftModel);
+        Assert.Contains(("AI TRAFFIC STATE", 6u), api.Fields);
+        Assert.Equal("enroute", a.AiTrafficState);
+        Assert.Null(b.AiTrafficState);
         Assert.True(client.IsConnected);
     }
+
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("unknown", false)]
+    [InlineData("Waypoint", true)]
+    [InlineData("taxi out", true)]
+    public void OnlyDocumentedStatesSupplyEvidence(string state, bool expected) =>
+        Assert.Equal(expected, SimConnectNativeClient.KnownAiState(state));
 
     private sealed class Replay(bool rejectModel) : ISimConnectNativeApi
     {
         private uint sweep;
-        private uint identity, identityDefinition;
+        private uint identity, state;
         private bool sent;
         public List<(string, uint)> Fields { get; } = [];
         public int SimConnect_Open(out IntPtr handle, string name, IntPtr window, uint msg, IntPtr evt, uint index)
@@ -46,7 +57,6 @@ public class TrafficProNativeTests
             float epsilon, uint datum)
         {
             Fields.Add((name, type));
-            if (name == "ATC MODEL") identityDefinition = id;
             return rejectModel && name == "ATC MODEL" ? unchecked((int)0x80004005) : 0;
         }
         public int SimConnect_RequestDataOnSimObject(IntPtr handle, uint request, uint definition, uint obj,
@@ -55,7 +65,8 @@ public class TrafficProNativeTests
             uint radius, uint type)
         {
             if (definition == 2) sweep = request;
-            if (identityDefinition != 0 && definition == identityDefinition) identity = request;
+            if (definition == 72) state = request;
+            if (definition == 71) identity = request;
             return 0;
         }
 
@@ -68,7 +79,9 @@ public class TrafficProNativeTests
                 Send(identity, 7, 1, 2, model: "A320");
                 Send(identity, 8, 2, 2, model: "OTHER", label: "WRONG");
             }
-            Send(sweep - 2, 97, 1, 1);
+            Send(state, 7, 1, 2, model: "enroute");
+            Send(state, 8, 2, 2, model: "landing", label: "OLD");
+            Send(sweep - 3, 97, 1, 1);
             Send(sweep, 7, 1, 5);
             Send(sweep, 8, 2, 5);
             Send(sweep, 9, 3, 5, user: true);
@@ -85,7 +98,7 @@ public class TrafficProNativeTests
                 Put(8, 9);
                 Put(12, (int)request);
                 Put(16, id);
-                Put(20, model == null ? 2 : (int)identityDefinition);
+                Put(20, model == null ? 2 : request == state ? 72 : 71);
                 Put(28, index);
                 Put(32, total);
                 if (model == null)

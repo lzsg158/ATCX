@@ -14,6 +14,10 @@ namespace ATCX.Desktop;
 
 public partial class FlightWindow : Window
 {
+    public ATCX.Core.Traffic.ITrafficPicture? Traffic { get; init; }
+
+    private void ShowTraffic() => TrafficStatus.Text =
+        session?.ObserveTraffic(DateTimeOffset.UtcNow)?.Describe(Selected) ?? "";
     private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly IReadOnlyList<SeatRow> seats;
     private NavigationEvidence plan = new();
@@ -157,6 +161,7 @@ public partial class FlightWindow : Window
         if (sender == ResumeButton && !next.TryResume(checkpoint, now, confirmed: true))
         { Feedback.Text = "无法恢复，请核对航班身份、时间与地空状态。"; return; }
         session = next;
+        session.Traffic = Traffic;
         observedRevision = next.Inputs.SimulatorState(now).Revision;
         checkpoint = null;
         ResumeButton.IsEnabled = false;
@@ -218,6 +223,7 @@ public partial class FlightWindow : Window
         var coordinator = adapterCoordinator;
         adapterCoordinator = null;
         session = null;
+        ShowTraffic();
         standbyInputs = new();
         observedRevision = 0;
         latest = null;
@@ -335,6 +341,7 @@ public partial class FlightWindow : Window
         var call = driver.Tick(now, Selected);
         SynchronizeVoice(now);
         if (call is not null) Display(call);
+        ShowTraffic();
         ShowVertical(now);
     }
 

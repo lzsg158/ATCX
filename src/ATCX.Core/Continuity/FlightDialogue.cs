@@ -77,7 +77,10 @@ public sealed class FlightDialogue(FlightContinuityEngine session)
         var status = session.Contact(now, language);
         var request = new PilotRequest(session.Flight.Callsign, input, language, status.Seat);
         var context = new OperationalContext(null, null, false, null, false, false, false, AuthorityMode.SimulationOnly);
-        var reply = new AtcEngine().Process(request, new AircraftState(false), context);
+        var engine = new AtcEngine();
+        var reply = session.Traffic is { } traffic
+            ? engine.Process(request, new AircraftState(false), context, traffic, now)
+            : engine.Process(request, new AircraftState(false), context);
         return session.Contact(now, language, cn ? reply.Message : "", cn ? "" : reply.Message);
     }
 }
