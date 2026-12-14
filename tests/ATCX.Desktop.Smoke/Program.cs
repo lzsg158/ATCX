@@ -13,7 +13,7 @@ internal static class Program
     {
         // In-process WPF control events only. Do not open the microphone, network or simulator.
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var flight = new FlightWindow(Array.Empty<SeatRow>());
+        var flight = new FlightWindow(Array.Empty<SeatRow>()) { Traffic = new TrafficPicture() };
         var picture = new TrafficPicture();
         var now = DateTimeOffset.UtcNow;
         var nearby = SimConnectAccTrackAdapter.FromNearbyAircraft(12, "CCA1234", 1, 1, 18000, 300, 90, now);
@@ -30,6 +30,21 @@ internal static class Program
         if (((TextBlock)radar.FindName("TrafficCountText")).Text != "2 TARGETS") throw new Exception("Traffic reopen");
         radar.ResetSimulatorTracks();
         if (((TextBlock)radar.FindName("TrafficCountText")).Text != "0 TARGETS") throw new Exception("Traffic reset");
+        var live = new TrafficPicture();
+        var stamp = DateTimeOffset.UtcNow.AddMilliseconds(-50);
+        live.PublishOwn(SimConnectAccTrackAdapter.FromOwnAircraft(0, 0, 12000, 210, 90, stamp, "OWN", 0)
+            with { GroundSpeedKnots = 250 });
+        var ai = SimConnectAccTrackAdapter.FromNearbyAircraft(1, "AI1", 0, .01, 12000, 210, 270, stamp, 0);
+        live.ReplaceNearby(stamp, [new(ai) { AiTrafficState = "enroute" }]);
+        var monitor = new RadarWindow(live);
+        var conflict = (TextBlock)monitor.FindName("ConflictStatusText");
+        if (!conflict.Text.Contains("紧急 1") && !conflict.Text.Contains("警告 1"))
+            throw new Exception("Missing proximity alert without a sector file: " + conflict.Text);
+        monitor.UpdateTrafficEvidence([new("SIM-1", "AI1", AccTrafficSource.MultiplayerAircraft, "other", stamp)]);
+        if (!conflict.Text.Contains("降级") || !conflict.Text.Contains("紧急 0 · 警告 0"))
+            throw new Exception("Conflicting identity retained a warning: " + conflict.Text);
+        monitor.Close();
+        Console.WriteLine("PASS: offline mixed traffic warning and downgrade.");
         Console.WriteLine("PASS: offline traffic before opening radar, attribution, reopen and reset.");
         var identity = new FlightIdentity("ZBAD", "ZSJN", "CCA1234", "A320");
         var manager = new PlanWindow(identity, PlanDraft.Manual(identity, "TRAINING"));
@@ -49,6 +64,8 @@ internal static class Program
             Check(expected);
         }
         Click("StartButton");
+        if (string.IsNullOrWhiteSpace(((TextBlock)flight.FindName("TrafficStatus")).Text))
+            throw new Exception("Missing six-seat traffic status");
         Check("AtStand");
         Report("国航幺两三四，正在推出", "Pushback");
         Report("正在滑出", "TaxiOut");
