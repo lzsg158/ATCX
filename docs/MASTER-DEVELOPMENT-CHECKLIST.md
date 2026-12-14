@@ -67,26 +67,43 @@
 - [ ] Prove legacy aircraft/navigation data can complete a full flight without silent ATC stalls.
 - [ ] Live MSFS 2020 and MSFS 2024 telemetry validation.
 
-## 4. AI Voice Pro (code base on feature/ai-voice-pro, PR #11 Draft)
+## 4. AI Voice Pro (Issue #21; code on `feature/dot-ai-voice-pro`, Draft PR #22)
 
-- [x] Provider-neutral streaming ASR contract and normalized partial/final results.
-- [x] Windows microphone capture implementation.
-- [x] Volcengine/Doubao Realtime ASR WebSocket adapter implementation.
-- [x] Mandarin and English locale handling in provider result normalization.
-- [x] Existing TTS provider, seat voice profiles and Windows audio output reused.
-- [x] Cancellable recognition/playback and lifecycle regression coverage.
-- [ ] Voice diagnostics: session lifecycle, latency, provider errors and health status.
-- [ ] Safe text-communications fallback on ASR/TTS/provider failure.
-- [ ] Recovery from text fallback without duplicating or losing pending instructions.
-- [ ] Continuous pilot/controller dialogue orchestration connected to ATC Core.
-- [ ] Aviation phrase/callsign/number/altitude/frequency normalization and confidence handling.
-- [ ] Readback comparison against the exact issued clearance, including parameter-level mismatch.
-- [ ] Incorrect/incomplete readback prompts repeat; no action before valid readback and ATC Core approval.
-- [ ] Emergency message priority and safe interruption of non-emergency playback.
-- [ ] Multi-seat independent voice routing and concurrency.
-- [ ] Live Volcengine credentials + Windows microphone/speaker validation.
-- [ ] Mandarin and international aviation English real-session accuracy/latency acceptance.
+> Status snapshot 2026-12-15. PR #22 head: `31a772e4155d511a4b92e6bbe7e29a658174af66`; base recorded by GitHub: `1d970c61ca01514bc0f71c38eaf54baaad154264`. Current integration branch has advanced to `53201cca5bf3137407d3370c5e059a1d75f63f2c`; PR #22 must be synchronized before joint acceptance. PR #22 remains Draft and is not merged. A checked code item below means code/tests exist on PR #22, not that the feature is integrated or live-accepted.
 
+### Code and offline verification on Draft PR #22
+
+- [x] Bounded voice-session diagnostics, monotonic event sequence, health/fault classification and stage timing; no raw audio, transcript or credentials in diagnostic events — 6 focused tests; commit `ee68cbc9`.
+- [x] ASR, microphone, TTS and playback failure fallback to text; asynchronous timeout/cancellation and training heartbeat independent of voice — 11 focused tests; commit `adc984f6`.
+- [x] Session generation and unique recognition-session IDs; stale-final isolation; distinguish sent, played, heard and formally read back; recovery does not replay/revive expired clearances — 5 focused tests; commit `be9ccf96`.
+- [x] Mandarin / international aviation English half-duplex PTT, existing streaming ASR, per-seat TTS and text coordination in the training window — 14 synthetic joint-replay groups; commit `a5442d24`. Production trusted-controller wiring remains an integration blocker below.
+- [x] Aviation closed grammar for callsign, digits, feet, flight levels, frequency, runway and waypoint; partial/low/unknown-confidence input cannot drive the core — 75 focused cases; commit `772c9d05`.
+- [x] Parameter-level readback bound to the current displayed clearance, session, flight, seat, revision and validity; trusted host revalidation via `IVoiceReadbackController` — 33 focused cases; commit `35095a61`.
+- [x] Incorrect/incomplete readback produces a targeted repeat prompt; expired clearance only coordinates reissue and remains subject to Core validation — 12 focused cases; commit `294d64d4`.
+- [x] Emergency priority, interruption, deduplication and rate limiting; preserve pending readback state — 6 focused cases; commit `e5774aa3`.
+- [x] Six independent seat voices (Clearance, Ground, Tower, Departure, ACC, Approach), single radio-output arbitration and stale-generation cancellation on handoff — 9 focused cases; commit `0502f9d9`.
+- [x] Opt-in Windows/Doubao device probe and manual test instructions — 7 offline tests; Windows cross-compilation only; commit `7a765060`.
+- [x] Bilingual evaluation plan and fixed 360-trial corpus/scoring utility — 3 synthetic scorer self-tests; commit `d27e2f5d`. **Scorer safety defect remains open:** a positive trial with `final=0` or required parameter mismatch can still have `accepted=1` without being counted as a false accept. Do not use its safety metrics for acceptance until `unsafe_accept` handling and regression tests are added.
+
+### Reported offline / independent cloud results (not GitHub Actions)
+
+- [x] Dot Linux .NET 8.0.408 Release build on the fixed baseline: 0 warnings, 0 errors.
+- [x] Fixed-baseline full suite: 1025/1025 passed, 0 skipped; voice-specific suite: 178/178 passed. These are reported Dot cloud results, not evidence that GitHub Actions ran.
+- [x] CCA1234 / A320 / ZBAD→ZSJN bilingual synthetic full-flight replay: 14/14 across six-seat handoffs and seven navigation conditions; includes readback faults, emergency interruption and simulated text fallback/recovery.
+- [x] Windows WPF smoke and device-probe projects cross-compiled.
+- [ ] Windows WPF smoke actually executed on Windows — not completed. Linux attempt exited 150 because Microsoft.WindowsDesktop.App was unavailable.
+- [ ] Real Doubao account + Windows microphone/speaker live session — not completed; no authorized live account/device evidence.
+- [ ] Real Mandarin and international aviation-English accuracy/latency acceptance — not completed; human voice corpus is 0/360.
+- [ ] MSFS 2020/2024 live-flight validation — not completed.
+
+### Integration blockers / review actions
+
+- [ ] Sync PR #22 with current `integration/core-vertical-navigation` head `53201cca5bf3137407d3370c5e059a1d75f63f2c`; do not modify PR #20, the integration branch, or `main` from the voice branch.
+- [ ] Implement and register a trusted production controller in the Desktop host. Current `MainWindow.OpenFlight` creates `new FlightWindow(rows)` without registering `ISimulationController` / `IVoiceReadbackController`; with a null reviewer, the voice bridge cannot authorize a readback. The offline `ReadbackScenario` is a test fixture, not proof of production host wiring.
+- [ ] Fix scorer false-accept accounting: accepted without a final result must be unsafe; accepted with any required parameter mismatch must be unsafe. Add regression tests for both cases and ensure denominator/reporting includes these trials.
+- [ ] Run PR #22 GitHub Actions after runner/budget availability is confirmed. PR run `49336305954` completed as failure with no assigned runner/steps; it did not execute build/tests.
+- [ ] Run combined ATC Core + Voice + Vertical + Navigation regression after base synchronization and trusted-host integration.
+- [ ] Preserve explicit unknown-confidence behavior: current Doubao ASR final does not expose confidence; UI displays unverified transcript for human review/manual text confirmation. It must not count as automatic voice readback.
 ## 5. Traffic Pro (code base on feature/traffic-pro, PR #13 Draft)
 
 - [x] Unified traffic target model and snapshot service.
@@ -136,24 +153,34 @@
 
 ## 9. Integration and acceptance gates
 
-- [ ] One canonical integration branch and documented PR dependency order.
-- [ ] Reconcile PR #9/#10/#11/#13 without duplicate cherry-picks or merging the same base work twice.
-- [ ] Cross-module tests: ATC Core + Voice + Traffic + Ground + Vertical.
-- [ ] CCA1234 ZBAD–ZSJN full-flight scenario, including taxi, departure, climb, cruise, TOD, descent, approach, landing and taxi-in.
+- [x] Canonical integration candidate branch `integration/core-vertical-navigation` exists; current head `53201cca5bf3137407d3370c5e059a1d75f63f2c`; PR #20 remains Draft and unmerged.
+- [x] PR #20 candidate at `53201cca`: GitHub Actions run `49348564973` passed Linux Release build and 816/816 tests (including four IntegratedVerticalGenerationTests); Windows runner WPF smoke passed. This result applies to that PR #20 candidate only.
+- [ ] Reconcile PR #22 base: it still targets recorded base `1d970c61`, while integration head is `53201cca`; synchronize only the voice feature branch and review resulting conflicts.
+- [ ] Reconcile PR #9/#10/#11/#13 and subsequent feature branches without duplicate cherry-picks or merging the same base work twice.
+- [ ] Wire a trusted production `ISimulationController` / `IVoiceReadbackController` into the Desktop host before claiming end-to-end clearance/readback operation.
+- [ ] Fix and regression-test voice scorer unsafe-accept accounting before relying on voice safety metrics.
+- [ ] Obtain actual GitHub Actions execution for PR #22; run `49336305954` had no runner/steps and is not a test result.
+- [ ] Cross-module tests: ATC Core + Voice + Traffic + Ground + Vertical + Navigation.
+- [x] CCA1234 ZBAD–ZSJN bilingual synthetic full-flight replay 14/14 reported on PR #22; this is synthetic automation only, not MSFS live-flight acceptance.
+- [ ] CCA1234 full integrated scenario on the current synchronized integration candidate, including taxi, departure, climb, cruise, TOD, descent, approach, landing and taxi-in.
 - [ ] Fault injection: stale nav, stale telemetry, ASR outage, TTS outage, traffic loss, reconnect and app restart.
 - [ ] MSFS 2020 full-flight acceptance.
 - [ ] MSFS 2024 full-flight acceptance.
+- [ ] Real Windows voice-device and authorized Doubao service acceptance.
 - [ ] Release candidate passes clean install, upgrade and rollback tests.
 
 ## Current execution focus
 
-1. Cruise altitude monitor implemented and CI-verified on the controlled feature branch; canonical integration remains pending review.
-2. Clearance lifecycle manager implemented and CI-verified; ATC Core integration and durable persistence remain pending.
-3. Aircraft performance estimator code is implemented and CI-verified; validated aircraft profile data and live telemetry calibration remain pending.
-4. Next: integrate active clearance lookup with Vertical Management and add clearance-to-advisory safety tests.
-5. Then: voice diagnostics and text fallback; subsequently traffic/ground integration and full-flight acceptance.
+1. PR #20 candidate `53201cca` has a successful GitHub Actions Linux Release run (816/816) and Windows WPF smoke run; PR #20 remains Draft and is not merged.
+2. Issue #21 code is delivered on Draft PR #22; Dot reports Linux Release 1025/1025, voice-specific 178/178, CCA1234 synthetic replay 14/14, 0 warnings and 0 errors. These are independent cloud/offline results, not GitHub Actions execution or real-device acceptance.
+3. First review actions for PR #22: synchronize to integration head `53201cca`, fix voice evaluation scorer unsafe-accept accounting, and wire a trusted controller into the Desktop host.
+4. PR #22 GitHub Actions run `49336305954` had no runner/steps; re-run only after confirming Actions runner availability. Do not count it as passed or failed code tests.
+5. Real Doubao/Windows microphone-speaker tests, 360-trial human voice evaluation, Windows actual smoke, and MSFS 2020/2024 flight acceptance remain open.
+6. Continue integration of Traffic Pro, Ground Guidance and navigation compatibility only through reviewed Draft PRs; do not modify `main` or merge without approval.
 
 ## Change log
+
+- 2026-12-15: Updated AI Voice Pro status from Issue #21 handover and PR #22 (`31a772e4`). Recorded Dot-reported independent Release 1025/1025, voice suite 178/178, CCA1234 synthetic replay 14/14, Windows cross-compilation only, real voice 0/360; clarified PR #22 GitHub Actions had no runner/steps and must not be counted as executed. Added review blockers: synchronize PR #22 to integration head `53201cca`, production trusted-controller registration, and voice scorer unsafe-accept regression coverage. Recorded PR #20 candidate `53201cca` GitHub CI 816/816 plus Windows WPF smoke success. No code PR merged; main unchanged.
 
 - 2026-12-14: Initial consolidated checklist based on repository/branch/PR/CI inspection. Completed marks indicate code foundations only unless explicitly stated; all live MSFS/provider acceptance remains open.
 
