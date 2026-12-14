@@ -1,0 +1,42 @@
+name: Dot release inventory (candidate only)
+on:
+  push:
+    branches: [feature/dot-release-packaging]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: dotnet build ATCX.sln -c Release
+      - run: dotnet test ATCX.sln -c Release --no-build
+      - run: python -B -m unittest discover -s installer -v
+      - name: Locate Inno Setup or install compiler
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --yes --no-progress
+          }
+      - run: python -B -m unittest discover -s release -v
+      - name: Build a versioned, unsigned test candidate
+        run: python -B release/package.py prepare release-test 0.2.0 "$env:GITHUB_SHA" 0.1.0
+      - name: Test version metadata, inventory and refusal of unsigned promotion
+        shell: pwsh
+        run: |
+          $inputs = @{Directory='release-test'; Version='0.2.0'; Commit=$env:GITHUB_SHA; Previous='0.1.0'}
+          ./release/verify.ps1 @inputs -UnsignedCandidate
+          $rejected = $false
+          try { ./release/verify.ps1 @inputs -PublisherSha256 ('A' * 64) }
+          catch {
+            if ($_.Exception.Message -notlike 'Require a pinned publisher*') { throw }
+            $rejected = $true
+          }
+          if (-not $rejected) { throw 'Unexpected unsigned acceptance.' }
