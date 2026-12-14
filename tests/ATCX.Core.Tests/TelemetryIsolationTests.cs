@@ -101,8 +101,39 @@ public class TelemetryIsolationTests
         Assert.Contains("AI request=False", client.State);
 
         await client.DisposeAsync();
+        await client.DisposeAsync();
         Assert.False(client.IsConnected);
         Assert.Equal(1, api.CloseCalls);
+    }
+
+    [Fact]
+    public async Task DisposeBeforeStartIsSafeAndPreventsLaterStart()
+    {
+        var api = new FakeNativeApi();
+        var client = new SimConnectNativeClient(api);
+
+        await client.DisposeAsync();
+        await client.DisposeAsync();
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(async () => await client.StartAsync());
+        Assert.Equal(0, api.CloseCalls);
+    }
+
+    [Fact]
+    public async Task ExternalCancellationStopsDispatchAndClosesHandle()
+    {
+        var api = new FakeNativeApi();
+        var client = new SimConnectNativeClient(api);
+        using var cancellation = new CancellationTokenSource();
+
+        await client.StartAsync(cancellation.Token);
+        cancellation.Cancel();
+        await client.Completion;
+
+        Assert.False(client.IsConnected);
+        Assert.Equal("Disconnected", client.State);
+        Assert.Equal(1, api.CloseCalls);
+        await client.DisposeAsync();
     }
 
     [Fact]
