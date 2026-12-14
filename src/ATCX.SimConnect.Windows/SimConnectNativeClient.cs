@@ -127,6 +127,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         IntPtr handle = IntPtr.Zero;
         try
         {
+            linked.Token.ThrowIfCancellationRequested();
             SetState("Loading SimConnect native library");
             var hr = native.SimConnect_Open(out handle, clientName, IntPtr.Zero, 0, IntPtr.Zero, 0);
             if (hr < HResultOk || handle == IntPtr.Zero)
