@@ -51,7 +51,7 @@ public partial class MainWindow
                         var track = SimConnectAccTrackAdapter.FromNearbyAircraft(item.ObjectId, item.Callsign,
                             item.LatitudeDegrees, item.LongitudeDegrees, item.AltitudeFeet, item.GroundSpeedKnots,
                             item.TrueHeadingDegrees, item.ReceivedAtUtc, item.VerticalSpeedFpm);
-                        rows.Add(new(track, item.AircraftModel));
+                        rows.Add(new(track, item.AircraftModel) { AiTrafficState = item.AiTrafficState });
                     }
                     catch (ArgumentException) { /* Reject only the damaged observation. */ }
                 }

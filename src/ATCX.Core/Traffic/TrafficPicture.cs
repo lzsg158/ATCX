@@ -3,7 +3,10 @@ using ATCX.Core.Acc;
 namespace ATCX.Core.Traffic;
 
 /// <summary>Link only when a trusted adapter has an explicit object association for this session.</summary>
-public sealed record TrafficSample(AccRadarTrack Track, string? AircraftModel = null, uint? LinkedSimObjectId = null);
+public sealed record TrafficSample(AccRadarTrack Track, string? AircraftModel = null, uint? LinkedSimObjectId = null)
+{
+    public string? AiTrafficState { get; init; }
+}
 public enum OriginConfidence { Own, Unverified, ProviderReported, Corroborated, Conflicting }
 public enum TrafficLoss { Withdrawn, Expired }
 public sealed record InactiveTraffic(string TrackId, DateTimeOffset LastSeenUtc, TrafficLoss Reason);
@@ -45,6 +48,7 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
     private sealed record History(DateTimeOffset Seen, TrafficLoss? Loss, DateTimeOffset? Recovery, DateTimeOffset? RejectThrough = null);
     private readonly Dictionary<string, Feed> feeds = new(Ids);
     private readonly Dictionary<string, History> history = new(Ids);
+    private readonly Dictionary<string, DateTimeOffset> identityFloor = new(Ids);
     private TrafficEvidence[] evidence = [];
     private DateTimeOffset sessionFloor = DateTimeOffset.MinValue;
 
@@ -138,6 +142,7 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
             sessionFloor = time.GetUtcNow();
             feeds.Clear();
             history.Clear();
+            identityFloor.Clear();
             evidence = [];
         }
     }
@@ -184,6 +189,11 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
                     !TrafficAttribution.Fresh(t.UpdatedAtUtc, now) || t.UpdatedAtUtc > stamp ||
                     (retained != null && retained.Track.UpdatedAtUtc > t.UpdatedAtUtc) ||
                     (history.TryGetValue(id, out var prior) && t.UpdatedAtUtc <= prior.RejectThrough)) continue;
+                if (provider == Native && retained != null &&
+                    (!Ids.Equals(retained.Track.Callsign, t.Callsign.Trim()) ||
+                     (retained.AircraftModel != null && sample.AircraftModel != null &&
+                      !Ids.Equals(retained.AircraftModel, sample.AircraftModel))))
+                    identityFloor[id] = t.UpdatedAtUtc;
                 next[id] = sample with { Track = t with { TrackId = id, Callsign = t.Callsign.Trim() } };
             }
             feeds[provider] = new(stamp, next);
@@ -191,10 +201,12 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
         }
     }
 
+    private static bool ValidRate(double? rate) => rate == null || double.IsFinite(rate.Value);
+
     private static bool Valid(AccRadarTrack t) =>
         !string.IsNullOrWhiteSpace(t.Callsign) &&
         t.Position is { Latitude: >= -90 and <= 90, Longitude: >= -180 and <= 180 } &&
-        double.IsFinite(t.AltitudeFeet) && double.IsFinite(t.VerticalSpeedFpm) &&
+        double.IsFinite(t.AltitudeFeet) && ValidRate(t.VerticalSpeedFpm) &&
         double.IsFinite(t.IndicatedAirspeedKnots) && t.IndicatedAirspeedKnots >= 0 &&
         t.TrackDegrees is >= 0 and <= 360 &&
         (t.GroundSpeedKnots is not double gs || (double.IsFinite(gs) && gs >= 0));
@@ -237,7 +249,10 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
                 };
             }
         }
+        foreach (var id in identityFloor.Keys.Where(id => !history.ContainsKey(id)).ToArray())
+            identityFloor.Remove(id);
         evidence = evidence.Where(x => !string.IsNullOrWhiteSpace(x.TrackId) && x.ObservedAt > sessionFloor &&
+            (!identityFloor.TryGetValue(x.TrackId, out var floor) || x.ObservedAt >= floor) &&
             TrafficAttribution.Fresh(x.ObservedAt, now) && (!history.TryGetValue(x.TrackId, out var h) ||
                 (h.Loss == null && (h.RejectThrough == null || x.ObservedAt > h.RejectThrough)))).ToArray();
     }
@@ -252,7 +267,11 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
                 .GroupBy(x => x.Sample.Track.TrackId, Ids).OrderBy(g => g.Key, Ids).ToArray();
             var winners = rows.Select(g => g.OrderByDescending(x => x.Sample.Track.UpdatedAtUtc)
                 .ThenByDescending(x => x.Provider == Native).ThenBy(x => x.Provider, Ids).First()).ToArray();
-            var proofs = evidence.Concat(rows.SelectMany(g => g)
+            var nativeProofs = rows.SelectMany(g => g).Where(x => x.Provider == Native &&
+                    !string.IsNullOrWhiteSpace(x.Sample.AiTrafficState))
+                .Select(x => new TrafficEvidence(x.Sample.Track.TrackId, x.Sample.Track.Callsign,
+                    AccTrafficSource.AiAircraft, "SimConnect.AI", x.Sample.Track.UpdatedAtUtc));
+            var proofs = evidence.Concat(nativeProofs).Concat(rows.SelectMany(g => g)
                 .Where(x => x.Provider != Native && x.Sample.Track.Source is
                     AccTrafficSource.AiAircraft or AccTrafficSource.MultiplayerAircraft)
                 .Select(x => new TrafficEvidence(x.Sample.Track.TrackId, x.Sample.Track.Callsign,

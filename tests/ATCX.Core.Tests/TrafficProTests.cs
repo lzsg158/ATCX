@@ -355,4 +355,32 @@ public class TrafficProTests
         Assert.Empty(target.OriginProviders);
         Assert.Null(target.RecoveredAtUtc);
     }
+
+    [Fact]
+    public void SimStateIsSweepLocalAndIndependentOfProviderProofs()
+    {
+        var p = new TrafficPicture(clock);
+        p.ReplaceNearby(Now, [Object(4) with { AiTrafficState = "enroute" }]);
+        Assert.Equal(AccTrafficSource.AiAircraft, Assert.Single(p.Read().RadarTracks).Source);
+        p.ReplaceEvidence([Proof(4, AccTrafficSource.MultiplayerAircraft)]);
+        Assert.Equal(OriginConfidence.Conflicting, Assert.Single(p.Read().Targets).Confidence);
+        clock.Advance();
+        p.ReplaceNearby(Now, [Object(4) with { AircraftModel = "B738" }]);
+        Assert.Equal(OriginConfidence.Unverified, Assert.Single(p.Read().Targets).Confidence);
+    }
+
+    [Fact]
+    public void ObjectReuseWithoutEmptySweepRejectsOldIdentityEvenAfterLabelReturns()
+    {
+        var p = new TrafficPicture(clock);
+        var proof = Proof(4, AccTrafficSource.MultiplayerAircraft);
+        p.ReplaceNearby(Now, [Object(4)]);
+        p.ReplaceEvidence([proof]);
+        clock.Advance();
+        p.ReplaceNearby(Now, [Object(4, label: "NEW")]);
+        clock.Advance();
+        p.ReplaceNearby(Now, [Object(4)]);
+        p.ReplaceEvidence([proof]);
+        Assert.Equal(OriginConfidence.Unverified, Assert.Single(p.Read().Targets).Confidence);
+    }
 }
