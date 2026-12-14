@@ -80,7 +80,9 @@ public sealed class AltitudeClearanceManager
                 _records.TryGetValue(currentId, out current) &&
                 current.State == AltitudeClearanceState.Active)
             {
-                _records[currentId] = current with { State = AltitudeClearanceState.Expired };
+                current = current with { State = AltitudeClearanceState.Expired };
+                _records[currentId] = current;
+                _history[currentId].Add(current);
             }
 
             var clearance = new AltitudeClearance(
@@ -121,6 +123,7 @@ public sealed class AltitudeClearanceManager
                 {
                     current = current with { State = AltitudeClearanceState.Expired };
                     _records[clearanceId] = current;
+                    _history[clearanceId].Add(current);
                 }
                 return Result(AltitudeClearanceOperationStatus.NotActive, current,
                     "许可已撤销或过期，不能修改。");
@@ -202,6 +205,7 @@ public sealed class AltitudeClearanceManager
             {
                 current = current with { State = AltitudeClearanceState.Expired };
                 _records[id] = current;
+                _history[id].Add(current);
                 _currentByCallsign.Remove(key);
                 return null;
             }
