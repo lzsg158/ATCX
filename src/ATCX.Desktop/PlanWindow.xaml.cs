@@ -45,7 +45,7 @@ public partial class PlanWindow : Window
             throw new ArgumentException("请核对呼号与机型。");
         var edited = draft?.Edit(identity, RouteBox.Text) ?? PlanDraft.Manual(identity, RouteBox.Text);
         if (!edited.HasEndpoints) throw new ArgumentException("请核对两场四字码。");
-        return edited with { Plan = edited.Plan with { Callsign = identity.Callsign, Aircraft = identity.Aircraft } };
+        return edited;
     }
 
     private async Task RunAsync(Func<CancellationToken, Task> action)

@@ -64,7 +64,9 @@ public sealed class PlanHistory(string directory)
     {
         if (draft.Plan is not { IsValid: true, Navigation: not null, FixIdents: not null, Error: null } ||
             !draft.HasEndpoints || draft.Route is null || draft.Plan.FixIdents.Any(string.IsNullOrWhiteSpace) ||
+            (!draft.IsManual && draft.DerivedFrom is not null) ||
             (draft.IsManual && (draft.Route.Length == 0 || draft.Plan.HasNavlog ||
+                draft.Plan.ArrivalRunway != null || draft.Plan.DepartureRunway != null ||
                 draft.Plan.FixIdents.Count != 0 || draft.Plan.FixEvidence is not null ||
                 draft.Plan.Navigation.PlanCycle != null)))
             throw new InvalidDataException("快照无效或计划缺少起讫机场。");
