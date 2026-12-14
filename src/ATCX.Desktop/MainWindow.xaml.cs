@@ -219,6 +219,7 @@ public partial class MainWindow : Window
                         item.AltitudeFeet, item.GroundSpeedKnots, item.TrueHeadingDegrees,
                         item.ReceivedAtUtc, item.VerticalSpeedFpm)).ToArray();
                     radarWindow?.UpdateNearbyAircraft(tracks);
+                    flightWindow?.ObserveNearbyTraffic(tracks); // Flight Recorder: observational only
                     Status.Text = $"已接收模拟器附近飞机目标（来源待核实）：{tracks.Length} 架";
                 }));
                 client.SourceChanged += (_, _) => Dispatcher.BeginInvoke(new Action(() =>

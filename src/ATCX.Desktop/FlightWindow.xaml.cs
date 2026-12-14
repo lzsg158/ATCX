@@ -80,6 +80,7 @@ public partial class FlightWindow : Window
     {
         var now = DateTimeOffset.UtcNow;
         var inputs = session?.Inputs ?? standbyInputs;
+        if (sample is null) driver?.Recorder.TrafficUnavailable(now);
         inputs.Publish(FlightSource.Simulator, sample, now);
         SyncSimulator(inputs, now);
         if (sample is null || !ReferenceEquals(sample, latest)) return;
@@ -203,6 +204,7 @@ public partial class FlightWindow : Window
         var now = DateTimeOffset.UtcNow;
         // Ending a session withdraws authority; unconfirmed runway motion remains protected.
         driver?.Close(now);
+        if (driver is not null) endedRecorder = driver.Recorder;
         if (driver is { } closing && closing.Automation.Clearances.AltitudeAudit.Count > 0)
         {
             try { lastAltitudeAudit = closing.Automation.Clearances.ExportAltitudeAudit(now); }
