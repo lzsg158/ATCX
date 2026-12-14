@@ -43,8 +43,15 @@ internal sealed class ControllerDriverSmoke : ISimulationController
         FlightSample Sample(int offset, long generation)
         {
             var sampleAt = at.AddMilliseconds(offset);
-            var remaining = sampleAt - DateTimeOffset.UtcNow;
-            if (remaining > TimeSpan.Zero) System.Threading.Thread.Sleep(remaining);
+            // Sleep(TimeSpan) can round down to whole milliseconds. Never
+            // publish a future sample: the real mailbox must reject it.
+            var wait = System.Diagnostics.Stopwatch.StartNew();
+            while (sampleAt > DateTimeOffset.UtcNow)
+            {
+                if (wait.Elapsed > TimeSpan.FromMilliseconds(500))
+                    throw new TimeoutException("System clock did not reach the scheduled sample time.");
+                System.Threading.Thread.Sleep(1);
+            }
             return new(sampleAt, true, 0, 0, 0)
             {
                 Simulator = new(generation, "FENIX", "Fenix A320")

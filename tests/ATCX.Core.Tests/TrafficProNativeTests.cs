@@ -1,0 +1,108 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using ATCX.SimConnect.Windows;
+using Xunit;
+
+namespace ATCX.Core.Tests;
+
+public class TrafficProNativeTests
+{
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SimulatedBatchExcludesUserLateAndDamagedFramesAndSurvivesMissingModels(bool rejectModel)
+    {
+        var api = new Replay(rejectModel);
+        await using var client = new SimConnectNativeClient(api);
+        var result = new TaskCompletionSource<IReadOnlyList<SimConnectNativeClient.SimConnectTrafficSnapshot>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        client.TrafficUpdated += (_, batch) => { if (batch.Count > 0) result.TrySetResult(batch); };
+        await client.StartAsync();
+        var rows = await result.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(2, rows.Count);
+        Assert.Contains(("IS USER SIM", 4u), api.Fields);
+        Assert.Contains(("ATC MODEL", 8u), api.Fields);
+        var a = Assert.Single(rows, t => t.ObjectId == 7);
+        Assert.Equal("SIM-7", a.TrackId);
+        Assert.Equal("CCA1234", a.Callsign);
+        Assert.Equal(rejectModel ? null : "A320", a.AircraftModel);
+        Assert.Equal(-600, a.VerticalSpeedFpm);
+        var b = Assert.Single(rows, t => t.ObjectId == 8);
+        Assert.Equal(a.Callsign, b.Callsign);
+        Assert.Null(b.AircraftModel);
+        Assert.True(client.IsConnected);
+    }
+
+    private sealed class Replay(bool rejectModel) : ISimConnectNativeApi
+    {
+        private uint sweep;
+        private uint identity, identityDefinition;
+        private bool sent;
+        public List<(string, uint)> Fields { get; } = [];
+        public int SimConnect_Open(out IntPtr handle, string name, IntPtr window, uint msg, IntPtr evt, uint index)
+        { handle = new IntPtr(10); return 0; }
+        public int SimConnect_Close(IntPtr handle) => 0;
+        public int SimConnect_AddToDataDefinition(IntPtr handle, uint id, string name, string units, uint type,
+            float epsilon, uint datum)
+        {
+            Fields.Add((name, type));
+            if (name == "ATC MODEL") identityDefinition = id;
+            return rejectModel && name == "ATC MODEL" ? unchecked((int)0x80004005) : 0;
+        }
+        public int SimConnect_RequestDataOnSimObject(IntPtr handle, uint request, uint definition, uint obj,
+            uint period, uint flags, uint origin, uint interval, uint limit) => 0;
+        public int SimConnect_RequestDataOnSimObjectType(IntPtr handle, uint request, uint definition,
+            uint radius, uint type)
+        {
+            if (definition == 2) sweep = request;
+            if (identityDefinition != 0 && definition == identityDefinition) identity = request;
+            return 0;
+        }
+
+        public int SimConnect_CallDispatch(IntPtr handle, SimConnectDispatchProc callback, IntPtr context)
+        {
+            if (sent) return 0;
+            sent = true;
+            if (identity != 0)
+            {
+                Send(identity, 7, 1, 2, model: "A320");
+                Send(identity, 8, 2, 2, model: "OTHER", label: "WRONG");
+            }
+            Send(sweep - 2, 97, 1, 1);
+            Send(sweep, 7, 1, 5);
+            Send(sweep, 8, 2, 5);
+            Send(sweep, 9, 3, 5, user: true);
+            Send(sweep, 10, 4, 5, truncated: true);
+            Send(sweep, 0, 5, 5);
+            return 0;
+
+            void Send(uint request, int id, int index, int total, bool user = false,
+                bool truncated = false, string? model = null, string label = "CCA1234")
+            {
+                var bytes = new byte[model == null ? 128 : 200];
+                void Put(int offset, int value) => BitConverter.GetBytes(value).CopyTo(bytes, offset);
+                Put(0, bytes.Length);
+                Put(8, 9);
+                Put(12, (int)request);
+                Put(16, id);
+                Put(20, model == null ? 2 : (int)identityDefinition);
+                Put(28, index);
+                Put(32, total);
+                if (model == null)
+                {
+                    double[] fields = [1, 1, 18000, 250, 90, -600, user ? 1 : 0];
+                    Buffer.BlockCopy(fields, 0, bytes, 40, 56);
+                    Encoding.ASCII.GetBytes(label).CopyTo(bytes, 96);
+                }
+                else
+                {
+                    Encoding.ASCII.GetBytes(label).CopyTo(bytes, 40);
+                    Encoding.ASCII.GetBytes(model).CopyTo(bytes, 72);
+                }
+                var pin = GCHandle.Alloc(bytes, GCHandleType.Pinned);
+                try { callback(pin.AddrOfPinnedObject(), truncated ? 52u : (uint)bytes.Length, context); }
+                finally { pin.Free(); }
+            }
+        }
+    }
+}

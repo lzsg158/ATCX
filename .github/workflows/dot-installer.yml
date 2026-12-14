@@ -1,0 +1,29 @@
+name: Dot installer lifecycle
+on:
+  push:
+    branches: [feature/dot-installer]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: dotnet build ATCX.sln -c Release
+      - run: dotnet test ATCX.sln -c Release --no-build
+      - run: python -B -m unittest discover -s installer -v
+      - name: Locate Inno Setup or install compiler
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --yes --no-progress
+          }
+      - name: Disposable Windows ATCX lifecycle smoke
+        run: python -B installer/lifecycle.py

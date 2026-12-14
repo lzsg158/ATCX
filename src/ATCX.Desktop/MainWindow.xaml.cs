@@ -1,6 +1,8 @@
+using ATCX.Speech.VoicePro;
 using System.Collections.ObjectModel;
 using System.IO;
 using ATCX.Speech;
+using ATCX.Speech.Settings;
 using ATCX.Speech.Audio;
 using ATCX.Audio.Windows;
 using System.Windows;
@@ -13,7 +15,15 @@ namespace ATCX.Desktop;
 
 public partial class MainWindow : Window
 {
-    private readonly string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ATCX", "voices.json");
+    private ProfileLoad? loadedProfile;
+    private bool editingProfile;
+    private int initialRetry = 5;
+    private static UserProfileStore Profiles()
+    {
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(local)) throw new IOException("Local profile unavailable.");
+        return new UserProfileStore(Path.Combine(local, "ATCX"));
+    }
     private readonly List<SeatRow> rows = new();
     private readonly ObservableCollection<VoiceOption> voiceResults = new();
     private readonly List<VoiceOption> knownVoices =
@@ -30,12 +40,50 @@ public partial class MainWindow : Window
     private RadarWindow? radarWindow;
     private FlightWindow? flightWindow;
 
+    private AirportGroundMapWindow? airportGroundMapWindow;
+    private ATCX.Core.Airports.AircraftGroundSnapshot? latestGroundSnapshot;
+
+    private void OpenAirportGroundMap(object sender, RoutedEventArgs e)
+    {
+        if (airportGroundMapWindow is not null && airportGroundMapWindow.IsVisible)
+        {
+            airportGroundMapWindow.Activate();
+            return;
+        }
+
+        airportGroundMapWindow = new AirportGroundMapWindow { Owner = this };
+        airportGroundMapWindow.Closed += (_, _) => airportGroundMapWindow = null;
+        airportGroundMapWindow.BindGround(approvedGround, PaintGround);
+        PaintGround();
+        airportGroundMapWindow.Show();
+    }
+
+    private void ResetGroundScene()
+    {
+        latestGroundSnapshot = null;
+        latestGroundSample = null;
+        airportGroundMapWindow?.UpdateScene(null, null, null, null);
+    }
+
     private void OpenFlight(object sender, RoutedEventArgs e)
     {
         if (flightWindow is not null) { flightWindow.Activate(); return; }
         flightWindow = new FlightWindow(rows) { Owner = this };
         flightWindow.Closed += (_, _) => flightWindow = null;
+        // An explicit instructor station is the only source of simulation actions.
+        // SimConnect, the pilot window, text, ASR and the AI cannot enable this mode.
+        InstructorSimulationController? instructor = null;
+        if (Environment.GetEnvironmentVariable("ATCX_SUPERVISED_TRAINING") == "1")
+        {
+            instructor = new InstructorSimulationController();
+            flightWindow.RegisterSimulationController(instructor);
+        }
         flightWindow.Show();
+        if (instructor is not null)
+        {
+            var station = new InstructorStation(instructor, flightWindow.InstructorPulse) { Owner = flightWindow };
+            station.Show();
+        }
     }
 
     private ATCX.Core.Acc.AccSectorDirectory? radarSectors;
@@ -151,7 +199,7 @@ public partial class MainWindow : Window
     {
         if (radarWindow is null || !radarWindow.IsVisible)
         {
-            radarWindow = new RadarWindow();
+            radarWindow = new RadarWindow(trafficPicture);
             if (radarSectors is not null) radarWindow.ConfigureAutomation(radarSectors);
             if (simulatedRouteDirectory is not null) radarWindow.ConfigureRoutes(simulatedRouteDirectory);
             radarWindow.Closed += (_, _) => radarWindow = null;
@@ -193,7 +241,7 @@ public partial class MainWindow : Window
 
     private async Task RunSimulatorSupervisorAsync(CancellationToken cancellationToken)
     {
-        var retrySeconds = 5;
+        var retrySeconds = initialRetry;
         void IncreaseRetryDelay() => retrySeconds = Math.Min(retrySeconds * 2, 60);
         while (!cancellationToken.IsCancellationRequested)
         {
@@ -206,25 +254,19 @@ public partial class MainWindow : Window
                 client.StatusChanged += (_, message) => Dispatcher.BeginInvoke(new Action(() =>
                 {
                     if (!ReferenceEquals(simConnectClient, client)) return;
-                    if (message == "Disconnected") flightWindow?.Publish(null);
+                    if (message == "Disconnected")
+                    {
+                        flightWindow?.Publish(null); ResetGroundScene();
+                    }
                     Status.Text = message;
                     SimulatorBadge.Text = message.StartsWith("Connected;", StringComparison.Ordinal)
                         ? "●  SimConnect 已连接" : "●  " + message;
                 }));
-                client.TrafficUpdated += (_, traffic) => Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    if (!ReferenceEquals(simConnectClient, client)) return;
-                    var tracks = traffic.Select(item => ATCX.Core.Acc.SimConnectAccTrackAdapter.FromNearbyAircraft(
-                        item.ObjectId, item.Callsign, item.LatitudeDegrees, item.LongitudeDegrees,
-                        item.AltitudeFeet, item.GroundSpeedKnots, item.TrueHeadingDegrees,
-                        item.ReceivedAtUtc, item.VerticalSpeedFpm)).ToArray();
-                    radarWindow?.UpdateNearbyAircraft(tracks);
-                    Status.Text = $"已接收模拟器附近飞机目标（来源待核实）：{tracks.Length} 架";
-                }));
+                BindTraffic(client);
                 client.SourceChanged += (_, _) => Dispatcher.BeginInvoke(new Action(() =>
                 {
                     if (!ReferenceEquals(simConnectClient, client)) return;
-                    flightWindow?.Publish(null);
+                    flightWindow?.Publish(null); ResetGroundScene();
                     TelemetryText.Text = "飞机或数据源变更，请重新核对导航资料。";
                 }));
                 client.TelemetryUpdated += (_, telemetry) => Dispatcher.BeginInvoke(new Action(() =>
@@ -233,12 +275,26 @@ public partial class MainWindow : Window
                     if (!client.IsConnected || telemetry.Generation != client.Generation ||
                         (DateTimeOffset.UtcNow - telemetry.ReceivedAtUtc).TotalSeconds is < 0 or > 5) return;
                     if (telemetry.OnGround is bool ground && telemetry.GroundSpeedKnots is double speed)
-                        flightWindow?.Publish(new(telemetry.ReceivedAtUtc, ground, telemetry.AltitudeFeet,
+                    {
+                        var sample = new ATCX.Core.Continuity.FlightSample(telemetry.ReceivedAtUtc, ground, telemetry.AltitudeFeet,
                             telemetry.VerticalSpeedFpm, speed)
                         {
                             Simulator = new(telemetry.Generation, telemetry.SelectedFamilyId,
                                 telemetry.AircraftTitle, telemetry.LoadEventsAvailable)
-                        }, telemetry.Gps, telemetry.FbwPhaseHint.HasValue);
+                        };
+                        flightWindow?.Publish(sample, telemetry.Gps, telemetry.FbwPhaseHint.HasValue);
+                        if (telemetry.LatitudeDegrees is >= -90 and <= 90 &&
+                            telemetry.LongitudeDegrees is >= -180 and <= 180 &&
+                            telemetry.TrueHeadingDegrees is >= 0 and < 360 && sample.IsUsable(DateTimeOffset.UtcNow))
+                        {
+                            latestGroundSnapshot = new(new(telemetry.LatitudeDegrees, telemetry.LongitudeDegrees),
+                                telemetry.TrueHeadingDegrees, speed, ground, telemetry.ReceivedAtUtc);
+                            latestGroundSample = sample;
+                            PaintGround();
+                        }
+                        else ResetGroundScene();
+                    }
+                    else ResetGroundScene();
                     TelemetryText.Text = $"位置 {telemetry.LatitudeDegrees:F4}, {telemetry.LongitudeDegrees:F4}  |  高度 {telemetry.AltitudeFeet:F0} ft\n空速 {telemetry.IndicatedAirspeedKnots:F0} kt  |  航向 {telemetry.TrueHeadingDegrees:F0}°  |  垂直速度 {telemetry.VerticalSpeedFpm:F0} fpm\nCOM1 {telemetry.Com1ActiveMhz:F3} / {telemetry.Com1StandbyMhz:F3} MHz  |  COM2 {telemetry.Com2ActiveMhz:F3} / {telemetry.Com2StandbyMhz:F3} MHz";
                     TelemetryText.Text += $"\n标题推断 {telemetry.DetectedFamily} · 适配配置 {telemetry.SelectedFamilyId ?? "通用"}";
                     TelemetryText.Text += telemetry.Gps is { } gps && gps.Fresh(DateTimeOffset.UtcNow)
@@ -246,18 +302,6 @@ public partial class MainWindow : Window
                         : "\nGPS 航点不可用 · FMC 周期未知，可人工报告";
                     if (telemetry.FbwPhaseHint is { } hint)
                         TelemetryText.Text += $"\nFBW FMGC · {hint}（仅供诊断）";
-                    try
-                    {
-                        var track = ATCX.Core.Acc.SimConnectAccTrackAdapter.FromOwnAircraft(
-                            telemetry.LatitudeDegrees, telemetry.LongitudeDegrees, telemetry.AltitudeFeet,
-                            telemetry.IndicatedAirspeedKnots, telemetry.TrueHeadingDegrees, telemetry.ReceivedAtUtc,
-                            verticalSpeedFpm: telemetry.VerticalSpeedFpm);
-                        radarWindow?.UpdateOwnAircraft(track with { GroundSpeedKnots = telemetry.GroundSpeedKnots });
-                    }
-                    catch (ArgumentOutOfRangeException)
-                    {
-                        Status.Text = "收到无效飞机位置，暂不绘制雷达目标。";
-                    }
                 }));
 
                 Status.Text = "正在启动 SimConnect 连接……请先启动 MSFS 2024 并载入飞机。";
@@ -268,7 +312,7 @@ public partial class MainWindow : Window
                 if (!cancellationToken.IsCancellationRequested)
                 {
                     if ((DateTimeOffset.UtcNow - connectedAt).TotalSeconds >= 30)
-                        retrySeconds = 5;
+                        retrySeconds = initialRetry;
                     else
                         IncreaseRetryDelay();
                     Status.Text = $"SimConnect 已断开，{retrySeconds} 秒后自动重连。";
@@ -313,7 +357,8 @@ public partial class MainWindow : Window
         TelemetryText.Text = "遥测已断开，请人工报告。";
         // Invalidate ownship even when an exceptional disconnect skips StatusChanged.
         flightWindow?.Publish(null);
-        radarWindow?.ResetSimulatorTracks();
+        ResetGroundScene();
+        DisconnectTraffic();
         try { await client.DisposeAsync(); }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); }
     }
@@ -327,6 +372,8 @@ public partial class MainWindow : Window
             catch (OperationCanceledException) { }
         }
         await ReleaseSimulatorAsync();
+        airportGroundMapWindow?.Close();
+        airportGroundMapWindow = null;
         simulatorLifetime?.Dispose();
         simulatorLifetime = null;
         base.OnClosed(e);
@@ -359,26 +406,56 @@ public partial class MainWindow : Window
 
     public MainWindow() { InitializeComponent(); VoiceResults.ItemsSource = voiceResults; }
 
+    private void SetProfileBusy(bool value)
+    {
+        editingProfile = value;
+        ProfilePicker.IsEnabled = !value;
+        LoadProfile.IsEnabled = !value;
+        SaveProfile.IsEnabled = !value && loadedProfile?.CanSave == true;
+        SettingsArea.IsEnabled = !value;
+    }
+
     private async void LoadSettings(object sender, RoutedEventArgs e)
     {
+        if (editingProfile) return;
+        if (flightWindow is not null || previewCancellation is not null)
+        { Status.Text = "请先关闭训练窗口并停止试听，再读取另一套设置。"; return; }
+        SetProfileBusy(true);
         try
         {
-            var settings = await ControllerVoiceStore.LoadAsync(path);
+            var loaded = await Profiles().LoadAsync(ProfilePicker.SelectedIndex + 1);
+            if (flightWindow is not null) { Status.Text = "训练窗口已打开，未切换配置。"; return; }
+            loadedProfile = loaded;
+            var profile = loaded.Profile;
             rows.Clear();
             foreach (var position in Enum.GetValues<ControllerPosition>())
             {
-                var saved = settings.Selections.FirstOrDefault(s => s.Position == position);
+                var saved = profile.Seats.FirstOrDefault(s => s.Position == position);
                 rows.Add(new SeatRow { Position = position, Chinese = saved?.ChineseVoiceId, English = saved?.EnglishVoiceId });
             }
             Seats.ItemsSource = rows;
+            Seats.Items.Refresh();
             TargetSeat.ItemsSource = rows;
-            TargetSeat.DisplayMemberPath = nameof(SeatRow.Name);
-            if (rows.Count > 0) TargetSeat.SelectedIndex = 0;
-            TargetLanguage.SelectedIndex = 0;
+            TargetSeat.Items.Refresh();
+            TargetSeat.SelectedIndex = 0;
+            TargetLanguage.SelectedIndex = profile.PreviewLanguage == SpeechLanguage.ChineseMandarin ? 0 : 1;
+            PreviewSpeed.Value = profile.PreviewSpeed;
+            RetrySeconds.Value = initialRetry = profile.RetrySeconds;
             RefreshVoiceResults();
-            Status.Text = "本地音色配置已读取；音色库仅显示已确认的候选 ID。";
+            ActiveProfile.Text = $"使用中：{profile.Slot}";
+            Status.Text = loaded.Source switch
+            {
+                ProfileSource.Legacy => "已载入旧音色，保存后写入新配置，保留原文件。",
+                ProfileSource.New => "新配置，音色尚未分配。首次保存后生效。",
+                ProfileSource.Backup => "主配置异常，已读取备份。保存可恢复，原备份保留。",
+                ProfileSource.Unsupported => "不支持的配置版本，保留原文件，临时使用默认值。",
+                ProfileSource.Damaged => "配置或备份无效，保留原文件。请使用其他配置。",
+                _ => "已读取本机设置；音色 ID 不是 API 密钥。"
+            };
         }
-        catch (Exception ex) { Status.Text = "读取失败：" + ex.Message; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        { Status.Text = "无法读取配置，请检查本机权限和可用空间。"; }
+        finally { SetProfileBusy(false); }
     }
 
     private void SearchVoicesChanged(object sender, TextChangedEventArgs e) => RefreshVoiceResults();
@@ -407,16 +484,31 @@ public partial class MainWindow : Window
 
     private async void SaveSettings(object sender, RoutedEventArgs e)
     {
-        if (rows.Count != 6) { Status.Text = "配置未加载，不能保存。"; return; }
+        if (editingProfile || loadedProfile is not { CanSave: true } loaded ||
+            rows.Count != 6 || ProfilePicker.SelectedIndex + 1 != loaded.Profile.Slot)
+        { Status.Text = "请先读取目标配置。读取将替换未经保存的修改。"; return; }
+        SetProfileBusy(true);
         try
         {
             var settings = new ControllerVoiceAssignments();
             foreach (var row in rows)
                 settings.SetSelection(new(row.Position, Clean(row.Chinese), Clean(row.English)));
-            await ControllerVoiceStore.SaveAsync(path, settings);
-            Status.Text = "配置已保存到本机";
+            var snapshot = loaded.Profile with
+            {
+                Seats = settings.Selections.ToArray(), PreviewSpeed = PreviewSpeed.Value,
+                PreviewLanguage = TargetLanguage.SelectedIndex == 0
+                    ? SpeechLanguage.ChineseMandarin : SpeechLanguage.InternationalEnglish,
+                RetrySeconds = (int)RetrySeconds.Value
+            };
+            loadedProfile = await Profiles().SaveAsync(loaded, snapshot);
+            initialRetry = snapshot.RetrySeconds;
+            Status.Text = $"本机配置 {snapshot.Slot} 已保存。模拟器重连参数在下次连接时使用。";
         }
-        catch (Exception ex) { Status.Text = "保存失败：" + ex.Message; }
+        catch (InvalidDataException) { Status.Text = "配置无效，请核对音色 ID 和运行参数，勿输入密钥。"; }
+        catch (InvalidOperationException) { Status.Text = "配置已变化，请先重新读取。"; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        { Status.Text = "未保存配置，请检查文件占用、权限和可用空间。"; }
+        finally { SetProfileBusy(false); }
     }
 
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

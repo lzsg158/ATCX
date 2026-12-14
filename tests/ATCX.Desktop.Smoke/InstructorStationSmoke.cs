@@ -1,0 +1,86 @@
+using System.Windows;
+using System.Windows.Controls;
+using ATCX.Core.Continuity;
+using ATCX.Core.Control;
+using ATCX.Core.Domain;
+using ATCX.Desktop;
+using ATCX.Speech.VoicePro;
+
+internal static class InstructorStationSmoke
+{
+    // Use the production MainWindow.OpenFlight handler, not a mocked controller.
+    // Evidence here is synthetic only. Neither ASR nor external devices are started.
+    public static void Check()
+    {
+        const string setting = "ATCX_SUPERVISED_TRAINING";
+        var saved = Environment.GetEnvironmentVariable(setting);
+        var main = new MainWindow();
+        static void Click(Window w, string name) =>
+            ((Button)w.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        try
+        {
+            main.Show();
+            Environment.SetEnvironmentVariable(setting, null);
+            Click(main, "OpenTraining");
+            var advisory = main.OwnedWindows.OfType<FlightWindow>().Single();
+            Click(advisory, "StartButton");
+            if (advisory.OwnedWindows.OfType<InstructorStation>().Any() ||
+                !((TextBox)advisory.FindName("Transcript")).Text.Contains("未接入模拟管制器", StringComparison.Ordinal))
+                throw new Exception("Default launch must be advisory.");
+            Click(advisory, "EndButton");
+            advisory.Close();
+
+            Environment.SetEnvironmentVariable(setting, "1");
+            Click(main, "OpenTraining");
+            var flight = main.OwnedWindows.OfType<FlightWindow>().Single();
+            var station = flight.OwnedWindows.OfType<InstructorStation>().Single();
+            var pilot = (ComboBox)flight.FindName("Pilot");
+            void Submit(string words)
+            {
+                flight.UpdateLayout();
+                pilot.ApplyTemplate();
+                var editor = (TextBox)pilot.Template.FindName("PART_EditableTextBox", pilot);
+                editor.Text = words;
+                Click(flight, "SendButton");
+            }
+            void Operate(InstructorAction action)
+            {
+                flight.Publish(new(DateTimeOffset.UtcNow, true, 50, 0, 0)
+                {
+                    Simulator = new(1, "A320", "Synthetic A320")
+                });
+                Click(station, "RefreshFrame");
+                ((ComboBox)station.FindName("Actor")).SelectedItem = ControllerPosition.Ground;
+                ((ComboBox)station.FindName("Operation")).SelectedItem = action;
+                ((ComboBox)station.FindName("Instruction")).SelectedItem = ClearanceKind.HoldPosition;
+                ((TextBox)station.FindName("Airport")).Text = "ZBAD";
+                foreach (var field in new[] { "Runway", "Traffic", "Weather" })
+                    ((CheckBox)station.FindName(field)).IsChecked = true;
+                Click(station, "ApplyAction");
+            }
+
+            Click(flight, "StartButton");
+            Submit("正在推出");
+            Operate(InstructorAction.Accept);
+            Operate(InstructorAction.CompleteHandoff);
+            Operate(InstructorAction.Issue);
+            var transcript = (TextBox)flight.FindName("Transcript");
+            if (!transcript.Text.Contains("模拟指令1：原地等待", StringComparison.Ordinal))
+                throw new Exception("The real instructor entry did not issue via Core.");
+            Submit("国航幺两三四 原地等待");
+            if (transcript.Text.Contains("复诵正确", StringComparison.Ordinal))
+                throw new Exception("Issue evidence cannot double as readback approval.");
+            Operate(InstructorAction.RecheckReadback);
+            Submit("国航幺两三四 原地等待");
+            if (!transcript.Text.Contains("复诵正确", StringComparison.Ordinal))
+                throw new Exception("Core did not accept an independently reviewed readback.");
+            Click(flight, "EndButton");
+            flight.Close();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(setting, saved);
+            main.Close();
+        }
+    }
+}

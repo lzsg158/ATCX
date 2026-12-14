@@ -57,7 +57,17 @@ public sealed partial class ClearanceSession
     }
 
     public FlightIdentity Flight => flight.Flight;
-    public ClearanceRecord? Current { get; private set; }
+    internal ATCX.Core.Recording.FlightRecorder? Recorder { get; set; }
+    private ClearanceRecord? current;
+    public ClearanceRecord? Current
+    {
+        get => current;
+        private set
+        {
+            current = value;
+            if (value is not null) Recorder?.Clearance(value);
+        }
+    }
     public ClearanceFailure Failure { get; private set; }
     public bool Connected { get; private set; } = true;
     public bool BlocksHandoff => !Connected || Open || movement is not null;
@@ -104,7 +114,9 @@ public sealed partial class ClearanceSession
     public bool TryReadback(long id, string callsign, ClearanceInstruction echo, OperationalContext? context,
         DateTimeOffset now)
     {
-        return TrackAltitude(AltitudeAction.Readback, id, echo, now, ReadbackCore(id, callsign, echo, context, now));
+        var accepted = TrackAltitude(AltitudeAction.Readback, id, echo, now, ReadbackCore(id, callsign, echo, context, now));
+        Recorder?.Readback(now, id, accepted);
+        return accepted;
     }
 
     private bool ReadbackCore(long id, string callsign, ClearanceInstruction echo, OperationalContext? context,
