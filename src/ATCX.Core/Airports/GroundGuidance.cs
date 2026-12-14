@@ -25,7 +25,8 @@ public sealed record AirportGroundDataset(
         Provenance.ExpiresAtUtc is null || now <= Provenance.ExpiresAtUtc.Value;
 
     public bool IsOperationallyTrusted(DateTimeOffset now) =>
-        IsFresh(now) && Provenance.Trust == AirportDataTrust.VerifiedOfficial &&
+        Provenance.ExpiresAtUtc is not null && IsFresh(now) &&
+        Provenance.Trust == AirportDataTrust.VerifiedOfficial &&
         Features.Count > 0 && Features.All(f => f.Geometry.Count >= 1);
 }
 
