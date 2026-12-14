@@ -98,7 +98,7 @@ public partial class FlightWindow : Window
 
     private async void LoadPlan(object sender, RoutedEventArgs e)
     {
-        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "本地航班计划 JSON|*.json" };
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "SimBrief 航班计划（JSON/XML）|*.json;*.xml|JSON 文件|*.json|XML 文件|*.xml" };
         if (dialog.ShowDialog(this) != true) return;
         var revision = ++planRevision;
         ImportPlan.IsEnabled = false;
@@ -110,13 +110,32 @@ public partial class FlightWindow : Window
             var loaded = await Task.Run(async () =>
             {
                 if (new FileInfo(path).Length > 8 * 1024 * 1024) throw new InvalidDataException();
-                return NavigationEvidence.FromPlanJson(await File.ReadAllTextAsync(path, token));
+                return FlightPlanCompatibility.Parse(await File.ReadAllTextAsync(path, token));
             }, token).WaitAsync(token);
             if (revision != planRevision) return;
-            plan = loaded;
-            PlanCycle.Text = plan.PlanCycle ?? "";
-            PlanInfo.Text = plan.Origin is null || plan.Destination is null
-                ? "计划字段不完整，暂不采用程序。" : $"计划  {plan.Origin} → {plan.Destination}  ·  只比较标签，不验证航路或程序。";
+            if (!loaded.IsValid)
+            {
+                plan = new();
+                PlanCycle.Text = "";
+                PlanInfo.Text = loaded.Error ?? "计划格式无法识别，继续使用通用遥测及机组报告。";
+            }
+            else
+            {
+                plan = loaded.Navigation;
+                PlanCycle.Text = plan.PlanCycle ?? "";
+                var format = loaded.Format switch
+                {
+                    FlightPlanFormat.JsonV2 => "SimBrief JSON v2",
+                    FlightPlanFormat.JsonLegacy => "旧版 JSON",
+                    FlightPlanFormat.Xml => "SimBrief XML",
+                    _ => "未知格式"
+                };
+                var routeLabel = plan.Origin is null || plan.Destination is null
+                    ? "起讫机场字段不完整" : $"{plan.Origin} → {plan.Destination}";
+                var navlogLabel = loaded.HasNavlog
+                    ? $"航路点 {loaded.FixIdents.Count} 个" : "未包含航路点清单";
+                PlanInfo.Text = $"{format}  ·  {routeLabel}  ·  {navlogLabel}  ·  仅作标签比对，不验证航路或程序。";
+            }
         }
         catch (Exception)
         {
