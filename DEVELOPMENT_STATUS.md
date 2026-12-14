@@ -335,3 +335,13 @@
 - 阶段 10 最终提交 `16ad607`：[CI run 49197684212](https://github.com/lzsg158/ATCX/actions/runs/49197684212) Build 成功，0 warnings、0 errors；167/167 tests passed。过程中先后修复了超大空白输入测试夹具及一次 using 指令换行转义，最终提交全绿。
 - 桌面 FlightWindow 增加 `PublishAircraftAdapter(FlightSample?)` 公共输入接缝，允许未来机型专用 FMS/遥测适配器独立送入样本；与 SimConnect 源并存，冲突时暂停自动阶段推进，单源失效后按剩余来源/机组报告降级。当前尚未提供任何第三方机模专用 adapter，也未接入具体 FMS SDK。
 - 当前计划格式兼容为本地文件导入，不包含 SimBrief 在线 API、账号认证、自动轮询、机载 AIRAC 自动读取或程序/航路有效性认证。
+
+### 阶段 11 · 机模适配器注册与故障切换（2026-12-14）
+- 新增 `IAircraftTelemetryAdapter` 统一只读接口：稳定 ID、显示名称、优先级和异步 FlightSample 流。适配器须把各机模/FMS SDK 的字段转换为 ATCX 统一单位（ft、ft/min、kt）及带时区时间戳，不得直接写模拟器变量或签发许可。
+- 新增 `AircraftAdapterCoordinator`：并发监视多个已注册机模适配器，优先选择优先级最高且样本新鲜的健康适配器；优先适配器崩溃、流结束或样本过期时自动切换到下一个可用适配器；全部失效时撤销备用遥测，让 FlightContinuityEngine 回退到 SimConnect 或机组报告。
+- 增加适配器健康状态（运行状态、最后样本时间、最近错误）和重复 ID 拒绝。
+- FlightWindow 增加 `RegisterAircraftAdapter` 注册入口，并在航班开始/结束时启动/停止协调器；原有 `PublishAircraftAdapter` 低层接入仍保留。
+- 新增 5 项自动化测试：优先级与异常故障切换、样本过期回退、坏帧过滤、重复 ID/重复启动保护、释放后撤销输入。
+- 第一次 CI 暴露同一时间戳下切换适配器时 FlightInputs 不覆盖旧样本的问题，已允许等时间戳的有效样本替换；最终 [CI run 49213023596](https://github.com/lzsg158/ATCX/actions/runs/49213023596)：172/172 tests passed，0 warnings、0 errors。
+- 适配器接口和协调器已接入桌面会话生命周期，但仓库目前没有 PMDG/Fenix/FBW 等具体供应商适配器实现；也未在 MSFS 2024 实机验证各 SDK 字段和单位映射。适配器注册由桌面宿主/后续插件集成代码调用，不会自动探测安装的机模。
+- MSFS 2024 官方 SimConnect 文档建议采用 out-of-process 客户端，并指出 SimConnect 客户端当前并非线程安全；ATCX 原生调用仍集中在单一 worker 线程。多人模式下用户飞机遥测应使用 `SIMCONNECT_OBJECT_ID_USER`，不能依赖动态对象 ID。见 [SDK 概述](https://docs.flightsimulator.com/msfs2024/flighting/programming-apis/simconnect/simconnect-sdk/) 和 [RequestDataOnSimObject](https://docs.flightsimulator.com/msfs2024/flighting/programming-apis/simconnect/api-reference/events-and-data/simconnect_requestdataonsimobject/)。
