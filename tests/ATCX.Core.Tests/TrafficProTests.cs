@@ -383,4 +383,49 @@ public class TrafficProTests
         p.ReplaceEvidence([proof]);
         Assert.Equal(OriginConfidence.Unverified, Assert.Single(p.Read().Targets).Confidence);
     }
+
+    [Fact]
+    public void FreshBackupCannotClassifyAReusedNativeIdAfterReconnect()
+    {
+        var p = new TrafficPicture(clock);
+        var client = p.OpenSimConnectSession();
+        client.ReplaceNearby(Now, [Object(7)]);
+        var proof = Proof(7, AccTrafficSource.MultiplayerAircraft);
+        var linked = new TrafficSample(Object(7).Track with
+            { TrackId = "peer7", Source = AccTrafficSource.MultiplayerAircraft }, "A320", 7);
+        p.ReplaceProvider("remote", Now, [linked]);
+        p.ReplaceEvidence([proof]);
+        client.Disconnect();
+        Assert.Equal("remote", Assert.Single(p.Read().Targets).PositionProvider);
+        clock.Advance();
+        var next = p.OpenSimConnectSession();
+        clock.Advance();
+        next.ReplaceNearby(Now, [Object(7)]);
+        p.ReplaceProvider("remote", Now, [linked]);
+        p.ReplaceEvidence([proof]);
+        var frame = p.Read();
+        Assert.Equal(2, frame.Targets.Count);
+        Assert.Equal(OriginConfidence.Unverified, Assert.Single(frame.Targets, t => t.Track.TrackId == "SIM-7").Confidence);
+        var backup = Assert.Single(frame.Targets, t => t.PositionProvider == "remote");
+        Assert.EndsWith("/peer7", backup.Track.TrackId);
+        Assert.Equal(linked.Track.UpdatedAtUtc, backup.Track.UpdatedAtUtc);
+        clock.Advance();
+        p.ReplaceProvider("remote", Now, [linked with { Track = linked.Track with { UpdatedAtUtc = Now } }]);
+        Assert.Equal(AccTrafficSource.MultiplayerAircraft, Assert.Single(p.Read().RadarTracks).Source);
+    }
+
+    [Fact]
+    public void ChangingModelDoesNotTransferAnOldProviderLinkToANewObject()
+    {
+        var p = new TrafficPicture(clock);
+        p.ReplaceNearby(Now, [Object(9)]);
+        p.ReplaceProvider("remote", Now, [new(Object(9).Track with
+            { Source = AccTrafficSource.MultiplayerAircraft }, "A320", 9)]);
+        clock.Advance();
+        p.ReplaceNearby(Now, [Object(9) with { AircraftModel = "B738" }]);
+        var frame = p.Read();
+        Assert.Equal(2, frame.Targets.Count);
+        Assert.Equal(OriginConfidence.Unverified, Assert.Single(frame.Targets, t => t.AircraftModel == "B738").Confidence);
+        Assert.Equal(AccTrafficSource.MultiplayerAircraft, Assert.Single(frame.Targets, t => t.AircraftModel == "A320").Track.Source);
+    }
 }

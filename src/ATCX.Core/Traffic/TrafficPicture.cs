@@ -11,6 +11,7 @@ public sealed record TrafficSample(AccRadarTrack Track, string? AircraftModel = 
         "t&g depart" or "enroute" or "pattern" or "landing" or "rollout" or "go around" or "taxi in" or
         "shutdown" or "postflight support" or "waypoint" or "takeoff" or "taxi";
 
+    internal string? ProviderLocalId { get; init; }
     internal bool MotionSuspect { get; init; }
     public string? AiTrafficState { get; init; }
 }
@@ -25,15 +26,17 @@ public sealed record TrafficTarget(AccRadarTrack Track, string? AircraftModel, s
 
 public sealed class TrafficSnapshot
 {
+    public int MissingPeers { get; }
     public bool HasRecentSweep { get; }
     public DateTimeOffset AsOfUtc { get; }
     public IReadOnlyList<TrafficTarget> Targets { get; }
     public IReadOnlyList<AccRadarTrack> RadarTracks { get; }
     public IReadOnlyList<InactiveTraffic> Inactive { get; }
 
-    internal TrafficSnapshot(DateTimeOffset now, TrafficTarget[] targets, InactiveTraffic[] inactive, bool hasRecentSweep)
+    internal TrafficSnapshot(DateTimeOffset now, TrafficTarget[] targets, InactiveTraffic[] inactive, bool hasRecentSweep, int missingPeers)
     {
         HasRecentSweep = hasRecentSweep;
+        MissingPeers = missingPeers;
         AsOfUtc = now;
         Targets = Array.AsReadOnly(targets);
         RadarTracks = Array.AsReadOnly(targets.Select(t => t.Track).ToArray());
@@ -65,6 +68,12 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
     private DateTimeOffset sessionFloor = DateTimeOffset.MinValue;
 
     private SimConnectSession? currentSession;
+    private string[] expectedPeers = [];
+
+    internal void ExpectPeers(IEnumerable<string> peers)
+    {
+        lock (gate) expectedPeers = peers.Select(peer => "Peer." + peer).ToArray();
+    }
 
     /// <summary>Bind once per client. Only this handle may publish for the lifetime of the connection.</summary>
     public SimConnectSession OpenSimConnectSession()
@@ -72,8 +81,40 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
         lock (gate)
         {
             var now = time.GetUtcNow();
+            // Positions survive reconnect; the previous client's object-number
+            // associations do not. Re-key linked rows before accepting new native IDs.
+            DetachLinks();
             WithdrawSimConnect(now);
             return currentSession = new SimConnectSession(this, now);
+        }
+    }
+
+    private static string ExternalId(string provider, string localId) =>
+        $"EXT/{provider.Length}/{provider}/{localId}";
+
+    private void DetachLinks(string? objectId = null)
+    {
+        foreach (var (provider, feed) in feeds)
+        {
+            if (provider is Native or Own) continue;
+            if (objectId != null)
+            {
+                if (feed.Rows.TryGetValue(objectId, out var linked)) Detach(objectId, linked);
+            }
+            else
+            {
+                foreach (var (id, row) in feed.Rows.ToArray()) Detach(id, row);
+            }
+
+            void Detach(string id, TrafficSample row)
+            {
+                if (row.LinkedSimObjectId == null || row.ProviderLocalId == null) return;
+                feed.Rows.Remove(id);
+                var key = ExternalId(provider, row.ProviderLocalId);
+                if (feed.Rows.TryGetValue(key, out var other) && other.Track.UpdatedAtUtc > row.Track.UpdatedAtUtc)
+                    return;
+                feed.Rows[key] = row with { LinkedSimObjectId = null, Track = row.Track with { TrackId = key } };
+            }
         }
     }
 
@@ -189,7 +230,10 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
                     else
                     {
                         if (sample.LinkedSimObjectId == 0) continue;
-                        id = sample.LinkedSimObjectId is uint obj ? $"SIM-{obj}" : $"EXT/{provider.Length}/{provider}/{id}";
+                        id = sample.LinkedSimObjectId is uint obj &&
+                            (currentSession == null || t.UpdatedAtUtc >= currentSession.StartedAt) &&
+                            (!identityFloor.TryGetValue($"SIM-{obj}", out var minimum) || t.UpdatedAtUtc >= minimum)
+                            ? $"SIM-{obj}" : ExternalId(provider, id);
                     }
                 }
 
@@ -205,10 +249,15 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
                     (!Ids.Equals(retained.Track.Callsign, t.Callsign.Trim()) ||
                      (retained.AircraftModel != null && sample.AircraftModel != null &&
                       !Ids.Equals(retained.AircraftModel, sample.AircraftModel))))
+                {
                     identityFloor[id] = t.UpdatedAtUtc;
+                    DetachLinks(id);
+                }
                 next[id] = sample with
                 {
                     Track = t with { TrackId = id, Callsign = t.Callsign.Trim() },
+                    ProviderLocalId = provider is Native or Own ? null : t.TrackId.Trim(),
+                    LinkedSimObjectId = id.StartsWith("EXT/", StringComparison.Ordinal) ? null : sample.LinkedSimObjectId,
                     MotionSuspect = retained != null && Discontinuous(retained, t)
                 };
             }
@@ -281,6 +330,8 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
         foreach (var id in identityFloor.Keys.Where(id => !history.ContainsKey(id)).ToArray())
             identityFloor.Remove(id);
         evidence = evidence.Where(x => !string.IsNullOrWhiteSpace(x.TrackId) && x.ObservedAt > sessionFloor &&
+            (currentSession == null || !x.TrackId.StartsWith("SIM-", StringComparison.OrdinalIgnoreCase) ||
+                x.ObservedAt >= currentSession.StartedAt) &&
             (!identityFloor.TryGetValue(x.TrackId, out var floor) || x.ObservedAt >= floor) &&
             TrafficAttribution.Fresh(x.ObservedAt, now) && (!history.TryGetValue(x.TrackId, out var h) ||
                 (h.Loss == null && (h.RejectThrough == null || x.ObservedAt > h.RejectThrough)))).ToArray();
@@ -332,7 +383,8 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
             }).ToArray();
             var inactive = history.Where(x => x.Value.Loss != null)
                 .Select(x => new InactiveTraffic(x.Key, x.Value.Seen, x.Value.Loss!.Value)).ToArray();
-            return new(now, targets, inactive, feeds.TryGetValue(Native, out var scan) && scan.Complete);
+            int missing = expectedPeers.Count(peer => !feeds.TryGetValue(peer, out var feed) || feed.Rows.Count == 0);
+            return new(now, targets, inactive, feeds.TryGetValue(Native, out var scan) && scan.Complete, missing);
         }
     }
 }

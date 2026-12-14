@@ -32,6 +32,7 @@ public sealed class TrafficProRoomTests : IDisposable
         await sender.ExchangeAsync(true);
         var previous = File.ReadAllText(FileA);
         Assert.Equal(0, await receiver.ExchangeAsync(false));
+        Assert.Equal(0, b.Read().MissingPeers);
         var target = Assert.Single(b.Read().Targets);
         Assert.Equal("A320", target.AircraftModel);
         Assert.Equal("CCA1234", target.Track.Callsign);
@@ -42,6 +43,7 @@ public sealed class TrafficProRoomTests : IDisposable
         await sender.ExchangeAsync(true);
         await receiver.ExchangeAsync(false);
         Assert.Empty(b.Read().Targets);
+        Assert.Equal(1, b.Read().MissingPeers);
         clock.Now = clock.Now.AddSeconds(1);
         Publish(a, "NEW");
         await sender.ExchangeAsync(true);
@@ -49,6 +51,7 @@ public sealed class TrafficProRoomTests : IDisposable
         File.WriteAllText(FileA, previous);
         Assert.Equal(1, await receiver.ExchangeAsync(false));
         Assert.Equal("NEW", Assert.Single(b.Read().Targets).Track.Callsign);
+        Assert.Equal(0, b.Read().MissingPeers);
     }
 
     [Fact]
@@ -69,6 +72,7 @@ public sealed class TrafficProRoomTests : IDisposable
         Publish(b);
         Assert.Equal(1, await receiver.ExchangeAsync(false));
         Assert.Equal(OriginConfidence.Own, Assert.Single(b.Read().Targets).Confidence);
+        Assert.Equal(1, b.Read().MissingPeers);
     }
 
     [Fact]
