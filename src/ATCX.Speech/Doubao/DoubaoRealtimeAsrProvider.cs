@@ -77,8 +77,7 @@ public sealed class DoubaoRealtimeAsrProvider : IAsrProvider
                         {
                             model = "seed-asr-realtime-2.0",
                             delay = _options.Delay,
-                            keywords = string.IsNullOrWhiteSpace(options.CallsignHint)
-                                ? null : new[] { options.CallsignHint }
+                            keywords = BuildKeywords(options)
                         },
                         turn_detection = new
                         {
@@ -175,9 +174,11 @@ public sealed class DoubaoRealtimeAsrProvider : IAsrProvider
         IAsyncEnumerable<AudioChunk> audio,
         CancellationToken cancellationToken)
     {
-        await foreach (var chunk in audio.WithCancellation(cancellationToken).ConfigureAwait(false))
+        try
         {
-            chunk.Validate();
+            await foreach (var chunk in audio.WithCancellation(cancellationToken).ConfigureAwait(false))
+            {
+                chunk.Validate();
             if (!string.Equals(chunk.ContentType, "audio/pcm", StringComparison.OrdinalIgnoreCase) ||
                 chunk.SampleRate != 16000 || chunk.Channels != 1)
                 throw new InvalidDataException("Doubao Realtime ASR requires mono 16 kHz PCM audio.");
@@ -189,7 +190,13 @@ public sealed class DoubaoRealtimeAsrProvider : IAsrProvider
                 type = "input_audio_buffer.append",
                 event_id = NewEventId(),
                 audio = Convert.ToBase64String(chunk.Data.Span)
-            }, cancellationToken).ConfigureAwait(false);
+                }, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // StopAsync ended the microphone stream. Close input normally so the service can
+            // finalize the last utterance; only operation cancellation aborts the connection.
         }
 
         await SendJsonAsync(socket, new
@@ -239,6 +246,20 @@ public sealed class DoubaoRealtimeAsrProvider : IAsrProvider
         element.ValueKind == JsonValueKind.Object &&
         element.TryGetProperty(propertyName, out var value) &&
         value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private static string[]? BuildKeywords(AsrRequestOptions options)
+    {
+        var terms = new List<string>();
+        if (!string.IsNullOrWhiteSpace(options.CallsignHint))
+            terms.Add(options.CallsignHint.Trim());
+        if (options.Keywords is not null)
+            terms.AddRange(options.Keywords.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()));
+
+        var unique = terms.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (unique.Length > 100)
+            throw new ArgumentOutOfRangeException(nameof(options), "Realtime ASR accepts at most 100 unique keyword hints.");
+        return unique.Length == 0 ? null : unique;
+    }
 
     private static string NewEventId() => Guid.NewGuid().ToString("N");
 }

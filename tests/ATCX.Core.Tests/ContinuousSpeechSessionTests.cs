@@ -22,7 +22,7 @@ public sealed class ContinuousSpeechSessionTests
     }
 
     [Fact]
-    public async Task RejectsConcurrentSessionAndStopCancelsProvider()
+    public async Task RejectsConcurrentSession()
     {
         var provider = new BlockingAsrProvider();
         var session = new ContinuousSpeechSession(provider);
@@ -34,29 +34,25 @@ public sealed class ContinuousSpeechSessionTests
         {
             await foreach (var _ in session.RecognizeAsync(Frames(1))) { }
         });
-        await session.StopAsync();
+        await session.DisposeAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
         await enumerator.DisposeAsync();
-        Assert.Null(session.ActiveSessionId);
     }
 
     [Fact]
-    public async Task StopWaitsForInFlightCancellationCallbacksBeforeSessionCompletes()
+    public async Task StopEndsAudioInputGracefullyAndPreservesFinalTranscript()
     {
-        var provider = new CancellationBarrierAsrProvider();
+        var provider = new StopAwareAsrProvider();
         var session = new ContinuousSpeechSession(provider);
         var enumerator = session.RecognizeAsync(Frames(1)).GetAsyncEnumerator();
-        var pending = enumerator.MoveNextAsync().AsTask();
-        await provider.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.True(await enumerator.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal("partial transcript", enumerator.Current.Text);
 
-        var stop = session.StopAsync();
-        await provider.CancellationCallbackStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
-        await WaitUntilAsync(() => session.ActiveSessionId is null);
-        Assert.False(pending.IsCompleted);
-
-        provider.ReleaseCancellationCallback.TrySetResult();
-        await stop.WaitAsync(TimeSpan.FromSeconds(2));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        await session.StopAsync();
+        Assert.True(await enumerator.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal("final transcript", enumerator.Current.Text);
+        Assert.True(enumerator.Current.IsFinal);
+        Assert.False(await enumerator.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2)));
         await enumerator.DisposeAsync();
     }
 
@@ -77,6 +73,7 @@ public sealed class ContinuousSpeechSessionTests
         provider.ReleaseCancellationCallback.TrySetResult();
         await dispose.WaitAsync(TimeSpan.FromSeconds(2));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        provider.ReleaseRegistration();
         await enumerator.DisposeAsync();
     }
 
@@ -130,6 +127,37 @@ public sealed class ContinuousSpeechSessionTests
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
                 yield break;
             }
+        }
+    }
+
+    private sealed class StopAwareAsrProvider : IAsrProvider
+    {
+        public string Name => "stop-aware-test-provider";
+        public async IAsyncEnumerable<AsrProviderUpdate> RecognizeAsync(
+            IAsyncEnumerable<AudioChunk> audio, AsrRequestOptions options,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            var enumerator = audio.GetAsyncEnumerator(cancellationToken);
+            try
+            {
+                bool moved;
+                try { moved = await enumerator.MoveNextAsync(); }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { moved = false; }
+                if (moved) yield return new AsrProviderUpdate("partial transcript", "en-US", 0.8, false);
+
+                while (true)
+                {
+                    try { moved = await enumerator.MoveNextAsync(); }
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { break; }
+                    if (!moved) break;
+                }
+            }
+            finally
+            {
+                await enumerator.DisposeAsync();
+            }
+
+            yield return new AsrProviderUpdate("final transcript", "en-US", 0.99, true);
         }
     }
 

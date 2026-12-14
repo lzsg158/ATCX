@@ -51,6 +51,7 @@ public sealed class SpeechPlaybackServiceTests
         await stop.WaitAsync(TimeSpan.FromSeconds(2));
         Assert.False(await speaking.WaitAsync(TimeSpan.FromSeconds(2)));
         Assert.Equal(1, output.StopCalls);
+        provider.ReleaseRegistration();
     }
 
     [Fact]
@@ -69,6 +70,7 @@ public sealed class SpeechPlaybackServiceTests
         provider.ReleaseCancellationCallback.TrySetResult();
         await dispose.WaitAsync(TimeSpan.FromSeconds(2));
         Assert.False(await speaking.WaitAsync(TimeSpan.FromSeconds(2)));
+        provider.ReleaseRegistration();
     }
 
     private sealed class FakeTtsProvider : ITtsProvider
