@@ -116,6 +116,15 @@ public class FlightPlanCompatibilityTests
     }
 
     [Fact]
+    public void RejectsOversizedPlanBeforeParsing()
+    {
+        var result = FlightPlanCompatibility.Parse(new string(' ', 8 * 1024 * 1024 + 1));
+        Assert.False(result.IsValid);
+        Assert.Equal(FlightPlanFormat.Unknown, result.Format);
+        Assert.Contains("8 MB", result.Error);
+    }
+
+    [Fact]
     public void EmptyAndMalformedNavlogNeverInventFixesOrBlockPlanIdentity()
     {
         var result = FlightPlanCompatibility.Parse("""
