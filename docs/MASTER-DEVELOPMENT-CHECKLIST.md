@@ -111,13 +111,14 @@
 
 ## 5. Traffic Pro (Work owner; Draft PR #13)
 
-> Snapshot 2026-12-15. PR #13 head `34aa1d49bd61b82a774fc0ca4f00b9e7c17648be`, branch `feature/traffic-pro`, target still `parallel/i-integration`; 9 commits / 24 files. Draft, not merged.
+> Snapshot 2026-12-15. PR #13 head `1450d0270eb9bbf70fa20b5112587b0c914a3657`, branch `feature/traffic-pro`, target still `parallel/i-integration`; 10 commits / 24 files. Draft, not merged.
 
 ### Code and synthetic verification delivered
 
 - [x] Unified traffic target model, immutable snapshots, SimConnect / external-provider feed separation, source-local expiry and reset.
 - [x] Native SimConnect AI-state evidence is sweep-bound; known state filtering, object reuse and stale identity protections added.
-- [x] Opt-in private shared-directory peer transport with explicit peers, per-peer frame identity, delayed-session rejection and independent send-share choice — 3 focused file-exchange tests. This is a cooperative file-sharing prototype, **not** MSFS public multiplayer or an authenticated online multiplayer service.
+- [x] Opt-in private shared-directory peer transport with explicit peers, per-peer frame identity, delayed-session rejection, missing-peer degradation and independent send-share choice — focused file-exchange tests. This is a cooperative file-sharing prototype, **not** MSFS public multiplayer or an authenticated online multiplayer service.
+- [x] On reconnect/object-ID or model reuse, detach stale external links to provider-local IDs; stale evidence is filtered across the new SimConnect session. Two additional regression cases added on `1450d027`.
 - [x] Synthetic density/reconnect stress: 8 sources / 4,096 targets, 100 reconnect races and 14,400 simulated-time update cycles (simulated 8 hours, not 8 hours of real runtime).
 - [x] Six-seat traffic observation wired through FlightContinuityEngine, FlightDialogue, AtcEngine / existing SafetyGate and WPF flight window. Traffic can only tighten trusted conditions; it cannot issue clearances or bypass readback.
 - [x] Mixed-source CPA/proximity alerts, motion-jump quarantine, bounded 96-track prediction and explicit degraded state when coverage is incomplete; radar conflict lines bounded to 32.
@@ -126,10 +127,13 @@
 ### Actual GitHub Actions evidence
 
 - [x] Actions run `49362411465` executed on Linux/Windows: Traffic Release suite 357/357, traffic-specialized 52/52, 0 warnings / 0 errors; Windows WPF offline smoke passed.
+- [x] Latest PR #13 Actions run `49362873953` on `1450d027`: Traffic Release 359/359, specialized 54/54; Linux/Windows traffic and radar jobs passed.
+- [x] Fixed-baseline independent joint branch `test/traffic-pro-53201cca@485c121d`: Actions `49362899916` succeeded, joint Release 863/863, traffic/radar jobs passed.
 - [ ] Validate actual MSFS AI traffic identification and aircraft identity in MSFS 2020 and 2024.
 - [ ] Validate actual online multiplayer identity/visibility and cross-machine transport. Public MSFS lobby enumeration and player-account verification are not implemented.
 - [ ] Real high-density traffic, real 8-hour endurance, actual memory/frame-time profiling and disconnect/reconnect acceptance in both simulator versions.
 - [ ] Sync `feature/traffic-pro` to current `integration/core-vertical-navigation@53201cca` before final joint acceptance; do not modify PR #20 or `main`.
+- [ ] Ensure the latest `1450d027` Work delivery is incorporated into Dot's PR #30 candidate; PR #30 currently pins older Work commit `34aa1d49`.
 
 
 ## 6. Airport Ground Guidance Pro (Dot owner; Draft PR #10)
@@ -189,12 +193,14 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 - [x] PR #20 candidate: GitHub Actions run `49348564973` passed Linux Release 816/816 and Windows WPF smoke.
 - [x] PR #22 synchronized to the canonical integration base; scorer unsafe-accept fix and supervised instructor host delivered. Actions `49360363138`: Release 1042/1042, scorer 6/6, Windows WPF smoke passed. Supervised training only; no real voice/device acceptance.
 - [x] PR #10 Ground candidate Actions `49360563470`: Release 868/868. External reviewer and real airport payload remain absent.
-- [x] PR #13 Work Traffic candidate Actions `49362411465`: Release 357/357, traffic-specialized 52/52, Windows WPF smoke passed. PR #13 itself still targets old `parallel/i-integration`; final synchronization remains open.
+- [x] PR #13 Work Traffic latest head `1450d027`: Actions `49362873953` passed Release 359/359 and traffic 54/54; Windows WPF smoke passed. PR #13 itself still targets old `parallel/i-integration`; final synchronization remains open.
+- [x] Work's fixed-baseline traffic joint candidate `485c121d` passed Actions `49362899916`: joint Release 863/863, traffic/radar jobs passed.
 - [x] PRs #23–#29 created as independent Draft module candidates/proposal: Cabin proposal, Recorder, Replay, Settings, Installer, Release Packaging and Aviation Data Governance. All remain unmerged.
 - [x] Joint candidate PR #30 `integration/dot-joint-acceptance@cff862b3`: 74 commits / 148 files. Actions `49362762158`: Release 1215/1215, 0 warnings / 0 errors; Python scorer 6/6, installer policy 5/5, packaging 8/8; Windows WPF offline smoke passed.
-- [ ] PR #30's separate Actions run `49362739797` Windows installer lifecycle job must finish successfully; the job was still running at the last check.
-- [ ] Review/fix external traffic evidence trust boundary: `JointTrafficIntake` strips `LinkedSimObjectId` from external samples, but `MainWindow.UpdateTrafficEvidence` / `TrafficPicture.ReplaceEvidence` still accepts evidence without a registered-provider capability or SimConnect-generation binding. Add a regression for forged/late evidence targeting a reused native `SIM-{objectId}`.
+- [x] PR #30 separate Actions run `49362739797` Windows installer lifecycle job completed successfully. This is a hosted runner lifecycle test, not a clean Windows 10/11 client installation.
+- [ ] Review/fix external traffic evidence trust boundary: `JointTrafficIntake` strips `LinkedSimObjectId` from external samples, and Work `1450d027` filters stale evidence across session changes; however `MainWindow.UpdateTrafficEvidence` / `TrafficPicture.ReplaceEvidence` still lacks a registered-provider capability binding. Add a regression for fresh evidence submitted by an untrusted external caller targeting a reused native `SIM-{objectId}`.
 - [ ] Reconcile PR #13 base and all remaining feature branches with `integration/core-vertical-navigation@53201cca` without duplicate cherry-picks or modifying PR #20.
+- [ ] Update PR #30 candidate from Work `34aa1d49` to include or explicitly gate latest Work `1450d027` / joint candidate `485c121d`.
 - [ ] Full production authority composition: trusted controller plus independent airport, runway, weather, navigation and traffic evidence. Current instructor host is supervised training only; Ground review/catalog is not deployed.
 - [ ] True online multiplayer service and authenticated player identity; current shared-directory peer transport is only a private cooperative prototype.
 - [x] CCA1234 / A320 / ZBAD→ZSJN bilingual synthetic full-flight replay 14/14 reported on PR #22; PR #30 joint candidate reports 16/16 integrated synthetic scenarios. Neither is an MSFS real-flight acceptance.
@@ -212,20 +218,20 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 1. **Ownership:** Dot owns items 4, 6, 7, 8 and 9; Work owns item 5. The total-development window performs independent review, trust-boundary checks, integration oversight and final approval.
 2. PR #22: scorer fix and supervised instructor host are delivered; Actions `49360363138` passed 1042/1042 plus scorer 6/6 and Windows WPF smoke. Real voice/device/MSFS remains open.
 3. PR #10: Ground code and Actions 868/868 delivered; real airport geometry and independent catalog/reviewer service are missing.
-4. PR #13: Work delivered six code stages; Actions `49362411465` passed 357/357 and traffic 52/52 plus Windows WPF smoke. Private shared-folder transport is not public online multiplayer; PR base still needs canonical synchronization.
+4. PR #13: Work delivered six code stages plus stale-link and missing-peer hardening; latest Actions `49362873953` passed 359/359 and traffic 54/54 plus Windows WPF smoke. Fixed-baseline joint branch `485c121d` passed 863/863. Private shared-folder transport is not public online multiplayer; PR base still needs canonical synchronization.
 5. PR #23–#29 contain separate product/system candidates. Cabin proposal awaits user approval; real aviation data payloads remain zero.
-6. PR #30: cross-module candidate `cff862b3`, Release 1215/1215 and Windows WPF smoke passed; Windows installer lifecycle job in run `49362739797` was still running. Review external evidence-channel trust binding before any approval.
+6. PR #30: cross-module candidate `cff862b3`, Release 1215/1215, Windows WPF smoke, and Windows installer lifecycle job all passed on hosted runners. Candidate still pins Work `34aa1d49`, not latest `1450d027`; review external evidence-channel trust binding before any approval.
 7. Keep all feature PRs Draft. Do not modify `main`, do not merge, and do not count CI/synthetic tests as real MSFS, live online multiplayer or real voice acceptance.
 
 ## Verified repository snapshot — 2026-12-15 (UTC+8)
 
 - PR #10: `a12c50d2` → integration/core-vertical-navigation; Draft; CI 868/868.
-- PR #13: `34aa1d49` → parallel/i-integration; Draft; CI 357/357, traffic 52/52; still needs sync.
+- PR #13: `1450d027` → parallel/i-integration; Draft; CI 359/359, traffic 54/54, Windows WPF passed; still needs sync. Fixed-base joint branch `485c121d` CI 863/863.
 - PR #20: `53201cca` → parallel/i-integration; Draft; canonical integration candidate.
 - PR #22: `a59b815e` → integration/core-vertical-navigation; Draft; CI 1042/1042, Python scorer 6/6, Windows WPF smoke.
 - PR #23: `da35c561` → integration/core-vertical-navigation; Cabin requirements only, awaiting user approval.
 - PR #24: `d95c1e82` Installer; PR #25: `8a94d062` Release Packaging; PR #26: `26499a24` Flight Recorder; PR #27: `dabd3557` Aviation Data Governance; PR #28: `ee1baaaa` User Settings; PR #29: `02f39a99` Flight Replay. All Draft, not merged.
-- PR #30: `cff862b3` → integration/core-vertical-navigation; 74 commits / 148 files; Release 1215/1215, Windows WPF smoke passed; separate Windows installer job still running at snapshot.
+- PR #30: `cff862b3` → integration/core-vertical-navigation; 74 commits / 148 files; Release 1215/1215, Windows WPF smoke and Windows installer lifecycle job passed. It still pins Work `34aa1d49`, so latest `1450d027` remains to be incorporated.
 - PRs #1–#30 remain Draft/open unless individually stated otherwise; none merged in this review. `main` unchanged. Historical snapshots below are retained for audit and are not current status.
  
 ## Historical repository snapshot — 2026-12-14 (Pacific time)
@@ -239,7 +245,7 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 
 ## Change log
 
-- 2026-12-15: Updated ownership to Dot items 4/6/7/8/9 and Work item 5. Recorded current PR #10/#13/#22 and module PRs #23–#29; added PR #30 joint candidate `cff862b3` and verified Actions evidence (1215/1215, Windows WPF smoke, Python scorer/installer/package tests). Updated Traffic Pro to six-stage code delivery while preserving true online multiplayer and MSFS live acceptance as open. Updated Ground to fail-closed code delivery while preserving real geometry and trusted review service as open. Marked Recorder, Replay, Settings, Installer and Release Packaging code/CI deliveries; Cabin remains proposal awaiting user approval. Added external evidence-channel trust-boundary review on PR #30. No PR merged; main unchanged.
+- 2026-12-15: Updated ownership to Dot items 4/6/7/8/9 and Work item 5. Recorded PR #13 latest `1450d027`, its 359/359 Release and 54/54 traffic tests, and fixed-base joint branch `485c121d` 863/863; documented stale-link and missing-peer hardening while keeping true online multiplayer and MSFS live acceptance open. Updated PR #30 `cff862b3`: Release 1215/1215, Windows WPF smoke and Windows installer lifecycle job all passed; noted it still pins Work `34aa1d49` and must incorporate latest `1450d027`. Added evidence-channel trust-binding review. No PR merged; main unchanged.
 
 - 2026-12-15: Updated AI Voice Pro status from Issue #21 handover and PR #22 (`31a772e4`). Recorded Dot-reported independent Release 1025/1025, voice suite 178/178, CCA1234 synthetic replay 14/14, Windows cross-compilation only, real voice 0/360; clarified PR #22 GitHub Actions had no runner/steps and must not be counted as executed. Added review blockers: synchronize PR #22 to integration head `53201cca`, production trusted-controller registration, and voice scorer unsafe-accept regression coverage. Recorded PR #20 candidate `53201cca` GitHub CI 816/816 plus Windows WPF smoke success. No code PR merged; main unchanged.
 
