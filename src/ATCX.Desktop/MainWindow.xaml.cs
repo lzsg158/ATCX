@@ -29,6 +29,22 @@ public partial class MainWindow : Window
     private Task? simulatorSupervisor;
     private RadarWindow? radarWindow;
     private FlightWindow? flightWindow;
+    private AirportGroundMapWindow? airportGroundMapWindow;
+    private ATCX.Core.Airports.AircraftGroundSnapshot? latestGroundSnapshot;
+
+    private void OpenAirportGroundMap(object sender, RoutedEventArgs e)
+    {
+        if (airportGroundMapWindow is not null && airportGroundMapWindow.IsVisible)
+        {
+            airportGroundMapWindow.Activate();
+            return;
+        }
+
+        airportGroundMapWindow = new AirportGroundMapWindow { Owner = this };
+        airportGroundMapWindow.Closed += (_, _) => airportGroundMapWindow = null;
+        airportGroundMapWindow.UpdateAircraftSnapshot(latestGroundSnapshot);
+        airportGroundMapWindow.Show();
+    }
 
     private void OpenFlight(object sender, RoutedEventArgs e)
     {
@@ -205,7 +221,12 @@ public partial class MainWindow : Window
                 client.StatusChanged += (_, message) => Dispatcher.BeginInvoke(new Action(() =>
                 {
                     if (!ReferenceEquals(simConnectClient, client)) return;
-                    if (message == "Disconnected") flightWindow?.Publish(null);
+                    if (message == "Disconnected")
+                    {
+                        flightWindow?.Publish(null);
+                        latestGroundSnapshot = null;
+                        airportGroundMapWindow?.UpdateAircraftSnapshot(null);
+                    }
                     Status.Text = message;
                     SimulatorBadge.Text = message.StartsWith("Connected;", StringComparison.Ordinal)
                         ? "●  SimConnect 已连接" : "●  " + message;
@@ -224,8 +245,22 @@ public partial class MainWindow : Window
                 {
                     if (!ReferenceEquals(simConnectClient, client)) return;
                     if (telemetry.OnGround is bool ground && telemetry.GroundSpeedKnots is double speed)
+                    {
                         flightWindow?.Publish(new(telemetry.ReceivedAtUtc, ground, telemetry.AltitudeFeet,
                             telemetry.VerticalSpeedFpm, speed));
+                        try
+                        {
+                            latestGroundSnapshot = new ATCX.Core.Airports.AircraftGroundSnapshot(
+                                new ATCX.Core.Acc.GeoPoint(telemetry.LatitudeDegrees, telemetry.LongitudeDegrees),
+                                telemetry.TrueHeadingDegrees, speed, ground, telemetry.ReceivedAtUtc);
+                            airportGroundMapWindow?.UpdateAircraftSnapshot(latestGroundSnapshot);
+                        }
+                        catch (ArgumentOutOfRangeException)
+                        {
+                            latestGroundSnapshot = null;
+                            airportGroundMapWindow?.UpdateAircraftSnapshot(null);
+                        }
+                    }
                     TelemetryText.Text = $"位置 {telemetry.LatitudeDegrees:F4}, {telemetry.LongitudeDegrees:F4}  |  高度 {telemetry.AltitudeFeet:F0} ft\n空速 {telemetry.IndicatedAirspeedKnots:F0} kt  |  航向 {telemetry.TrueHeadingDegrees:F0}°  |  垂直速度 {telemetry.VerticalSpeedFpm:F0} fpm\nCOM1 {telemetry.Com1ActiveMhz:F3} / {telemetry.Com1StandbyMhz:F3} MHz  |  COM2 {telemetry.Com2ActiveMhz:F3} / {telemetry.Com2StandbyMhz:F3} MHz";
                     try
                     {
@@ -294,6 +329,8 @@ public partial class MainWindow : Window
             catch (OperationCanceledException) { }
         }
         await ReleaseSimulatorAsync();
+        airportGroundMapWindow?.Close();
+        airportGroundMapWindow = null;
         simulatorLifetime?.Dispose();
         simulatorLifetime = null;
         base.OnClosed(e);
