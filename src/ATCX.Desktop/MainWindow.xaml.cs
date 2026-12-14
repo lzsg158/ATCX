@@ -6,6 +6,7 @@ using ATCX.Audio.Windows;
 using System.Windows;
 using System.Windows.Controls;
 using ATCX.Core.Domain;
+using ATCX.Core.Traffic;
 using ATCX.Speech.Doubao;
 using ATCX.SimConnect.Windows;
 
