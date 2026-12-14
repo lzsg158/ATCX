@@ -20,14 +20,18 @@ Independent simulator-ground-guidance subsystem. It does not implement ATC Groun
 3. `VerifiedOfficial`: only after an operator records a traceable official AIP/airport source and validation. Expiry is mandatory for operational trust.
 4. Missing, expired, mismatched, or stale data disables guidance rather than silently falling back to invented geometry.
 
-The first version deliberately provides the data model and deterministic guidance engine, not a claim of complete airport coverage or a finished WPF map. A real map renderer and validated airport-data ingestion are subsequent modules.
+The WPF map window now renders explicitly supplied airport geometry, route arrows, the live own-aircraft symbol and a bounded ground-track trail. The main window reuses the existing SimConnect client and forwards its timestamped position, true heading, on-ground state and ground speed to the map. When airport geometry is absent, the map displays only the real aircraft position/track and an explicit no-airport-geometry notice; it does not fabricate a basemap.
+
+A topology-based shortest-path planner is also present. It accepts only explicit taxiway graph nodes/edges whose taxiway identifiers exist in the supplied airport dataset, rejects airport/version mismatches and excessive start/destination snapping, and preserves hold-short nodes. The planner does not generate airport geometry or topology from airport reference points.
+
+A validated airport-data importer and operator workflow are still required before real airport maps can be populated.
 
 ## Integration contract
 
-- SimConnect telemetry source: existing ATCX aircraft telemetry adapter; ground speed and on-ground state must be forwarded with UTC observation time.
+- SimConnect telemetry source: existing ATCX SimConnectNativeClient. The desktop main window forwards latitude/longitude, true heading, ground speed, on-ground state and UTC observation time to AirportGroundMapWindow. No second SimConnect client is created.
 - Ground/Tower: publish guidance and safety advisories as read-only UI events. Controller-issued route/hold-short state remains authoritative; the guidance module cannot originate clearances.
 - Regions: dataset metadata can identify mainland China, Hong Kong, Macau, and Taiwan through the existing airport directory. Each airport needs its own verified ground geometry.
 
 ## Validation
 
-Unit tests cover route guidance, expiry, version mismatch, stale telemetry, trust warnings, hold-short advisories, and restricted-area detection. MSFS live integration and official AIP dataset validation remain outstanding.
+Unit tests cover route guidance, expiry, version mismatch, stale telemetry, trust warnings, hold-short advisories, restricted-area detection, and shortest-path planning/rejection cases. Windows CI builds the full solution and runs the test suite. MSFS live visual validation and official AIP ground-data validation remain outstanding.
