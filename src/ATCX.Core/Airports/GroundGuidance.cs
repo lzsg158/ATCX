@@ -119,13 +119,13 @@ public sealed class GroundGuidanceEngine
                 $"路线终点为等待点 {next.Ident}，不得自行进入跑道",
                 $"Route ends at holding point {next.Ident}; do not enter runway without clearance"));
 
-        if (dataset.Provenance.Trust != AirportDataTrust.VerifiedOfficial)
+        if (!dataset.IsOperationallyTrusted(now))
             alerts.Add(new GroundAlert(GroundAlertSeverity.Caution, "UNVERIFIED_DATA",
                 "机场地面数据未经官方核验：仅显示训练引导，不可视为真实滑行许可",
                 "Airport ground data is unverified; training guidance only, not a taxi clearance"));
         var progress = Math.Clamp((double)nearest.Index / (route.Nodes.Count - 1) * 100, 0, 100);
         return new GroundGuidanceResult(movement, instruction, progress, alerts, true,
-            dataset.Provenance.Trust == AirportDataTrust.VerifiedOfficial ? "引导可用" : "训练数据：仅供模拟");
+            dataset.IsOperationallyTrusted(now) ? "引导可用" : "训练数据：仅供模拟");
     }
 
     private static GroundGuidanceResult Unavailable(string reason) =>
