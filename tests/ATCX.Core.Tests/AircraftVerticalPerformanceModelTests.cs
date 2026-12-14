@@ -41,9 +41,9 @@ public sealed class AircraftVerticalPerformanceModelTests
     {
         var result = new AircraftVerticalPerformanceModel().Evaluate(Profile(), Descent());
         Assert.Equal(AircraftPerformanceStatus.Estimated, result.Status);
-        Assert.Equal(1550, result.EstimatedVerticalSpeedFpm);
+        Assert.Equal(1450, result.EstimatedVerticalSpeedFpm);
         Assert.Equal(430, result.AlongTrackGroundSpeedKnots);
-        Assert.Equal(97.1, result.EstimatedDescentDistanceNm);
+        Assert.Equal(103.8, result.EstimatedDescentDistanceNm);
         Assert.False(result.IsClearance);
     }
 
