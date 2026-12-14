@@ -47,16 +47,18 @@ public partial class AirportGroundMapWindow : Window
         if (MapCanvas is null) return;
         MapCanvas.Children.Clear();
         if (dataset is null || dataset.Features.Count == 0) return;
-        var points = dataset.Features.SelectMany(f => f.Geometry)
-            .Concat(route?.Nodes.Select(n => n.Position) ?? [])
-            .Concat(aircraft is null ? [] : [aircraft.Position]).ToArray();
+        var pointList = dataset.Features.SelectMany(f => f.Geometry).ToList();
+        if (route is not null) pointList.AddRange(route.Nodes.Select(n => n.Position));
+        if (aircraft is not null) pointList.Add(aircraft.Position);
+        var points = pointList.ToArray();
         if (points.Length == 0) return;
         var minLat = points.Min(p => p.Latitude); var maxLat = points.Max(p => p.Latitude);
         var minLon = points.Min(p => p.Longitude); var maxLon = points.Max(p => p.Longitude);
         var latSpan = Math.Max(maxLat - minLat, 0.0002); var lonSpan = Math.Max(maxLon - minLon, 0.0002);
+        var longitudeScale = Math.Max(0.05, Math.Cos((minLat + maxLat) / 2 * Math.PI / 180));
         var width = Math.Max(1, MapCanvas.ActualWidth - 48); var height = Math.Max(1, MapCanvas.ActualHeight - 48);
-        var scale = Math.Min(width / lonSpan, height / latSpan);
-        Point Project(GeoPoint p) => new(24 + (p.Longitude - minLon) * scale,
+        var scale = Math.Min(width / (lonSpan * longitudeScale), height / latSpan);
+        Point Project(GeoPoint p) => new(24 + (p.Longitude - minLon) * longitudeScale * scale,
             24 + (maxLat - p.Latitude) * scale);
 
         foreach (var feature in dataset.Features)
