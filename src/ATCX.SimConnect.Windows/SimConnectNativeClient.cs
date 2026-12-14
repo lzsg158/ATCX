@@ -1,3 +1,7 @@
+using System.Runtime.InteropServices;
+
+namespace ATCX.SimConnect.Windows;
+
 internal delegate void SimConnectDispatchProc(IntPtr data, uint size, IntPtr context);
 
 internal interface ISimConnectNativeApi
@@ -13,10 +17,6 @@ internal interface ISimConnectNativeApi
         uint radiusMeters, uint objectType);
     int SimConnect_Close(IntPtr handle);
 }
-
-using System.Runtime.InteropServices;
-
-namespace ATCX.SimConnect.Windows;
 
 /// <summary>
 /// Native SimConnect connection host for MSFS 2024/2020.
@@ -441,5 +441,4 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             CallingConvention = CallingConvention.StdCall)]
         internal static extern int SimConnect_Close(IntPtr handle);
     }
-}
 }
