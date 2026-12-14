@@ -345,3 +345,10 @@
 - 第一次 CI 暴露同一时间戳下切换适配器时 FlightInputs 不覆盖旧样本的问题，已允许等时间戳的有效样本替换；最终 [CI run 49213023596](https://github.com/lzsg158/ATCX/actions/runs/49213023596)：172/172 tests passed，0 warnings、0 errors。
 - 适配器接口和协调器已接入桌面会话生命周期，但仓库目前没有 PMDG/Fenix/FBW 等具体供应商适配器实现；也未在 MSFS 2024 实机验证各 SDK 字段和单位映射。适配器注册由桌面宿主/后续插件集成代码调用，不会自动探测安装的机模。
 - MSFS 2024 官方 SimConnect 文档建议采用 out-of-process 客户端，并指出 SimConnect 客户端当前并非线程安全；ATCX 原生调用仍集中在单一 worker 线程。多人模式下用户飞机遥测应使用 `SIMCONNECT_OBJECT_ID_USER`，不能依赖动态对象 ID。见 [SDK 概述](https://docs.flightsimulator.com/msfs2024/flighting/programming-apis/simconnect/simconnect-sdk/) 和 [RequestDataOnSimObject](https://docs.flightsimulator.com/msfs2024/flighting/programming-apis/simconnect/api-reference/events-and-data/simconnect_requestdataonsimobject/)。
+
+### 阶段 12A · 多源遥测时间线连续性（2026-12-14）
+- 审查发现 FlightContinuityEngine 使用单一 lastSample 水位线约束所有遥测来源；若 SimConnect 最后一帧时间晚于备用机模的首帧，切换后备用源的有效样本可能被全部当作乱序帧拒绝，导致自动阶段推进停滞。
+- 修复：当有效遥测来源改变或当前无有效样本时，清空来源专属样本水位线及候选阶段证据；仍保留 entered 阶段进入时间约束，拒绝早于当前阶段的样本。
+- 新增跨源时间线回归测试：备用源首帧早于原来源最后一帧，但晚于当前阶段进入时间；确认不混合两路确认次数，且备用源能在自身时间线上独立满足三帧及持续时间门槛。
+- CI run 49213984863：https://github.com/lzsg158/ATCX/actions/runs/49213984863，173/173 tests passed，0 warnings、0 errors。
+- 限制：样本时间必须是可比较的 UTC/offset-aware 时间；若机模适配器提供本地墙上时间或错误时钟，必须在适配器层转换/校验，不能由 Core 猜测时区。
