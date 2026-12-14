@@ -68,7 +68,7 @@ public sealed partial class ClearanceSession
         DateTimeOffset now, Func<bool>? reserve = null, Func<DateTimeOffset, bool>? validate = null,
         Action<DateTimeOffset>? release = null)
     {
-        if (id <= (Current?.Id ?? 0) || now < lastEvent || now == DateTimeOffset.MaxValue) return Deny(ClearanceFailure.OutOfOrder);
+        if (id <= (Current?.Id ?? 0) || IsLate(now) || now == DateTimeOffset.MaxValue) return Deny(ClearanceFailure.OutOfOrder);
         Advance(now);
         if (Open) return Deny(ClearanceFailure.Busy);
         if (!Connected) return Deny(ClearanceFailure.Disconnected);
@@ -118,7 +118,7 @@ public sealed partial class ClearanceSession
 
     private bool Close(long id, ClearanceStatus status, DateTimeOffset now)
     {
-        if (!Open || Current!.Id != id || now < lastEvent) return Deny(ClearanceFailure.OutOfOrder);
+        if (!Open || Current!.Id != id || IsLate(now)) return Deny(ClearanceFailure.OutOfOrder);
         Advance(now);
         if (!Open) return false;
         Finish(status, now);
@@ -130,7 +130,7 @@ public sealed partial class ClearanceSession
 
     private bool Recheck(OperationalContext? context, DateTimeOffset now)
     {
-        if (now < lastEvent || now == DateTimeOffset.MaxValue) return Deny(ClearanceFailure.OutOfOrder);
+        if (IsLate(now) || now == DateTimeOffset.MaxValue) return Deny(ClearanceFailure.OutOfOrder);
         Advance(now);
         if (!Open) return false;
         if (Check(Current!.Instruction, Current.Owner, context, now)) return true;
@@ -141,8 +141,12 @@ public sealed partial class ClearanceSession
     /// <summary>Call on every simulation tick even when the radio is idle.</summary>
     public void Refresh(DateTimeOffset now)
     {
-        if (now >= lastEvent || lastEvent is null) Advance(now);
+        if (!IsLate(now)) Advance(now);
     }
+
+    // A silent flight tick also advances time. A late callback cannot consume, cancel,
+    // or disconnect an instruction just because its own event stream is quiet.
+    private bool IsLate(DateTimeOffset now) => now < lastEvent || flight.IsLate(now);
 
     private void Advance(DateTimeOffset now)
     {

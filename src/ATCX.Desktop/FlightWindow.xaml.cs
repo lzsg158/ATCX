@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using ATCX.Audio.Windows;
 using ATCX.Core.Continuity;
+using ATCX.Core.Engine;
 using ATCX.Speech.Audio;
 using ATCX.Speech.Doubao;
 using AtcLanguage = ATCX.Core.Domain.Language;
@@ -20,7 +21,9 @@ public partial class FlightWindow : Window
     private readonly FlightVoice voice = new(new DoubaoTtsProvider(DoubaoTtsOptions.FromEnvironment()), new WindowsAudioOutput());
     private NavigationEvidence plan = new();
     private FlightContinuityEngine? session;
-    private FlightDialogue? dialogue;
+    // A single gate per host. Without a trusted provider, no runway evidence is published.
+    private static readonly RunwaySafetyGate runwayGate = new();
+    private FlightAutomation? automation;
     private FlightSample? latest;
     private FlightSample? latestAircraftAdapter;
     private readonly List<IAircraftTelemetryAdapter> aircraftAdapters = new();
@@ -90,7 +93,8 @@ public partial class FlightWindow : Window
         session = next;
         checkpoint = null;
         ResumeButton.IsEnabled = false;
-        dialogue = new(session);
+        // Desktop reports remain training-only; a verified clearance provider is not configured here.
+        automation = new FlightAutomation(session, runway: runwayGate, resumedAt: sender == ResumeButton ? now : null);
         if (aircraftAdapters.Count > 0)
         {
             try
@@ -120,9 +124,12 @@ public partial class FlightWindow : Window
         clock.Stop();
         playback?.Cancel();
         listening?.Cancel();
+        var now = DateTimeOffset.UtcNow;
+        // Ending a session withdraws any pending simulation instruction and releases its lease.
+        automation?.Clearances.SetConnected(false, now);
         if (session is { Phase: not FlightPhase.Parked })
         {
-            try { checkpoint = session.Capture(DateTimeOffset.UtcNow); }
+            try { checkpoint = session.Capture(now); }
             catch (ArgumentOutOfRangeException) { checkpoint = null; }
         }
         comparisonRequest++;
@@ -132,7 +139,7 @@ public partial class FlightWindow : Window
         var coordinator = adapterCoordinator;
         adapterCoordinator = null;
         session = null;
-        dialogue = null;
+        automation = null;
         if (coordinator is not null)
         {
             try { await coordinator.DisposeAsync(); }
@@ -192,9 +199,9 @@ public partial class FlightWindow : Window
 
     private void Pulse()
     {
-        if (session is null) return;
+        if (session is null || automation is null) return;
         session.Navigation = CurrentPlan();
-        if (session.Tick(DateTimeOffset.UtcNow, Selected) is { } call) Display(call);
+        if (automation.Tick(DateTimeOffset.UtcNow, Selected) is { } call) Display(call);
     }
 
     private void PilotKey(object sender, KeyEventArgs e)
@@ -206,7 +213,7 @@ public partial class FlightWindow : Window
 
     private void Send(object sender, RoutedEventArgs e)
     {
-        if (session is null || dialogue is null) { Feedback.Text = "请先开始航班。"; return; }
+        if (session is null || automation is null) { Feedback.Text = "请先开始航班。"; return; }
         if (string.IsNullOrWhiteSpace(Pilot.Text)) return;
         listening?.Cancel();
         var input = Pilot.Text.Trim();
@@ -215,7 +222,7 @@ public partial class FlightWindow : Window
         Feedback.Text = "";
         Write("PILOT", input);
         session.Navigation = CurrentPlan();
-        Display(dialogue.Receive(input, Selected, DateTimeOffset.UtcNow));
+        Display(automation.Receive(input, Selected, DateTimeOffset.UtcNow));
     }
 
     private void Write(string source, string text)
@@ -238,6 +245,11 @@ public partial class FlightWindow : Window
         Summary.Text = $"{situation} {contact.Phase}   /   {contact.Seat}     ·     {contact.Tracking}     ·     NAV  {contact.Navigation}";
         Write(contact.Seat.ToString(), contact.Message);
         playback?.Cancel();
+        if (automation?.Clearances.Connected == false)
+        {
+            AudioInfo.Text = "通信中断，仅文字跟进";
+            return;
+        }
         if (Speak.IsChecked != true || listening is not null) return;
         var assignments = new ControllerVoiceAssignments();
         foreach (var row in seats)

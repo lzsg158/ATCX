@@ -25,7 +25,7 @@ public sealed partial class ClearanceSession
     /// <summary>Request another transmission, never a replacement id or extended validity.</summary>
     public bool TryRequestRepeat(long id, string callsign, DateTimeOffset now)
     {
-        if (!Connected || !Open || !Targets(id, callsign) || now < lastEvent || now == lastRepeat) return false;
+        if (!Connected || !Open || !Targets(id, callsign) || IsLate(now) || now == lastRepeat) return false;
         Advance(now);
         if (!Open) return false;
         lastRepeat = now;
@@ -36,7 +36,7 @@ public sealed partial class ClearanceSession
     /// <summary>Link loss wins a tie. Reconnection does not reinstate any old readback or instruction.</summary>
     public void SetConnected(bool connected, DateTimeOffset now)
     {
-        if (now < lastEvent || now < lastLinkObservation || (connected && now == lastLinkObservation)) return;
+        if (IsLate(now) || now < lastLinkObservation || (connected && now == lastLinkObservation)) return;
         lastLinkObservation = now;
         if (connected == Connected) return;
         Advance(now);
@@ -56,7 +56,7 @@ public sealed partial class ClearanceSession
     /// </summary>
     public string? Tick(DateTimeOffset now, Language language)
     {
-        if (now < lastEvent || !Enum.IsDefined(language)) return null;
+        if (IsLate(now) || !Enum.IsDefined(language)) return null;
         Advance(now);
         var pending = Current?.Status == ClearanceStatus.AwaitingReadback;
         if (notice == Notice.None)

@@ -294,6 +294,8 @@ public partial class MainWindow : Window
         var client = simConnectClient;
         simConnectClient = null;
         if (client is null) return;
+        // Invalidate ownship even when an exceptional disconnect skips StatusChanged.
+        flightWindow?.Publish(null);
         radarWindow?.ResetSimulatorTracks();
         try { await client.DisposeAsync(); }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); }

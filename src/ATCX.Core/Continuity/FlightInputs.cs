@@ -53,9 +53,11 @@ public sealed class FlightInputs
 {
     private readonly object gate = new();
     private readonly Dictionary<FlightSource, FlightSample> recent = new();
+    private readonly HashSet<FlightSource> disputed = new();
 
     private object? adapterStream;
-    private long adapterRevision;
+    private long adapterRevision, simulatorRevision;
+    private DateTimeOffset? simulatorWithdrawal;
 
     // Each reconnect has its own monotonic timestamp stream.
     internal void PublishAdapter(object? stream, FlightSample? value, DateTimeOffset now)
@@ -71,6 +73,21 @@ public sealed class FlightInputs
     private void PublishCore(FlightSource source, FlightSample? value, DateTimeOffset now, object? stream)
     {
         if (value is not null && !value.IsUsable(now)) return;
+        if (source == FlightSource.Simulator)
+        {
+            // A disconnect and reconnect can both arrive between two cockpit ticks.
+            // Do not let three-frame evidence straddle that break or accept a
+            // delayed sample originating before the simulator was withdrawn.
+            if (now < simulatorWithdrawal || value?.At < simulatorWithdrawal) return;
+            if (value is null)
+            {
+                if (recent.TryGetValue(source, out var previous) && previous.At > now) return;
+                simulatorWithdrawal = now;
+                disputed.Remove(source);
+                if (recent.Remove(source)) simulatorRevision++;
+                return;
+            }
+        }
         if (source == FlightSource.AircraftAdapter)
         {
             var next = value is null ? null : stream;
@@ -78,12 +95,22 @@ public sealed class FlightInputs
             {
                 adapterStream = next;
                 adapterRevision++;
+                disputed.Remove(source);
                 recent.Remove(source);
             }
         }
         if (value is null) recent.Remove(source);
-        else if (!recent.TryGetValue(source, out var last) || last.At <= value.At || last.At > now)
+        else if (!recent.TryGetValue(source, out var last) || last.At < value.At)
+        {
+            disputed.Remove(source);
             recent[source] = value;
+        }
+        else if (last.At == value.At && last != value && disputed.Add(source))
+        {
+            // Do not resolve contradictory same-time frames by arrival order.
+            if (source == FlightSource.Simulator) simulatorRevision++;
+            else adapterRevision++;
+        }
     }
 
     public FlightObservation Observe(DateTimeOffset now)
@@ -94,12 +121,15 @@ public sealed class FlightInputs
                 recent.TryGetValue(source, out var sample) && sample.IsUsable(now) ? sample : null;
             var primary = Latest(FlightSource.Simulator);
             var backup = Latest(FlightSource.AircraftAdapter);
+            if ((primary is not null && disputed.Contains(FlightSource.Simulator)) ||
+                (backup is not null && disputed.Contains(FlightSource.AircraftAdapter)))
+                return new(TrackingMode.Conflicting, null);
             if (primary is not null && backup is not null &&
                 (primary.OnGround != backup.OnGround || Math.Abs(primary.AltitudeFeet - backup.AltitudeFeet) > 500 ||
                  (Math.Sign(primary.VerticalSpeedFpm) != Math.Sign(backup.VerticalSpeedFpm) &&
                   Math.Min(Math.Abs(primary.VerticalSpeedFpm), Math.Abs(backup.VerticalSpeedFpm)) > 300)))
                 return new(TrackingMode.Conflicting, null);
-            if (primary is not null) return new(TrackingMode.Simulator, primary);
+            if (primary is not null) return new(TrackingMode.Simulator, primary) { SourceRevision = simulatorRevision };
             if (backup is not null) return new(TrackingMode.AircraftAdapter, backup) { SourceRevision = adapterRevision };
             return new(TrackingMode.PilotReports, null);
         }

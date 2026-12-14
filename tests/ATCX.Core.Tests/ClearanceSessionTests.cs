@@ -172,6 +172,33 @@ public sealed class ClearanceSessionTests
     }
 
     [Fact]
+    public void SilentFlightTickRejectsBackdatedAuthorityAndLinkEventsButAllowsTheCurrentTime()
+    {
+        var scenario = new Scenario();
+        var flight = scenario.Engine;
+        var session = scenario.Session;
+        const Language en = Language.InternationalEnglish;
+        Assert.NotNull(flight.Tick(Start, en));
+        Assert.Null(flight.Tick(Start.AddSeconds(1), en));
+        Assert.False(session.TryIssue(1, Route, Origin, Start));
+        Assert.Equal(ClearanceFailure.OutOfOrder, session.Failure);
+        Assert.True(session.TryIssue(1, Route, Origin, Start.AddSeconds(1)));
+        Assert.Null(flight.Tick(Start.AddSeconds(2), en));
+        var late = Start.AddSeconds(1);
+        session.SetConnected(false, late);
+        Assert.True(session.Connected);
+        Assert.False(session.TryReject(1, "CCA1234", late));
+        Assert.False(session.TryCancel(1, late));
+        Assert.False(session.TryRequestRepeat(1, "CCA1234", late));
+        Assert.False(session.TryReadback(1, "CCA1234", Route, Origin, late));
+        Assert.Equal(ClearanceStatus.AwaitingReadback, session.Current!.Status);
+        Assert.True(session.TryReadback(1, "CCA1234", Route, Origin, Start.AddSeconds(2)));
+        Assert.Null(flight.Tick(Start.AddSeconds(3), en));
+        Assert.False(session.TryComplete(1, Origin, Start.AddSeconds(2)));
+        Assert.True(session.TryComplete(1, Origin, Start.AddSeconds(3)));
+    }
+
+    [Fact]
     public void ATransferOrOwnerRevisionInvalidatesTheOpenInstruction()
     {
         var scenario = new Scenario { Pending = true };
