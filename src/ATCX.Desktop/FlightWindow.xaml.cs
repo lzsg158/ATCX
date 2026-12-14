@@ -1,4 +1,4 @@
-using System.IO;
+using ATCX.Core.Plans;
 using System.Speech.Recognition;
 using System.Text.RegularExpressions;
 using System.Windows;
@@ -137,6 +137,7 @@ public partial class FlightWindow : Window
     private void ClearPlan(object sender, RoutedEventArgs e)
     {
         planRevision++;
+        activeDraft = null;
         plan = new();
         PlanCycle.Text = "";
         PlanInfo.Text = "未加载计划，通用遥测及机组报告仍可用。";
@@ -154,49 +155,25 @@ public partial class FlightWindow : Window
             var path = dialog.FileName;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             var token = timeout.Token;
-            var loaded = await Task.Run(async () =>
-            {
-                if (new FileInfo(path).Length > 8 * 1024 * 1024) throw new InvalidDataException();
-                return FlightPlanCompatibility.Parse(await File.ReadAllTextAsync(path, token));
-            }, token).WaitAsync(token);
+            var draft = await Task.Run(() => PlanDraft.LoadAsync(path, token), token).WaitAsync(token);
             if (revision != planRevision) return;
-            if (!loaded.IsValid)
-            {
-                plan = new();
-                PlanCycle.Text = "";
-                PlanInfo.Text = loaded.Error ?? "计划格式无法识别，继续使用通用遥测及机组报告。";
-            }
-            else
-            {
-                plan = loaded.Navigation;
-                PlanCycle.Text = plan.PlanCycle ?? "";
-                var format = loaded.Format switch
-                {
-                    FlightPlanFormat.JsonV2 => "SimBrief JSON v2",
-                    FlightPlanFormat.JsonLegacy => "旧版 JSON",
-                    FlightPlanFormat.Xml => "SimBrief XML",
-                    _ => "未知格式"
-                };
-                var routeLabel = plan.Origin is null || plan.Destination is null
-                    ? "起讫机场字段不完整" : $"{plan.Origin} → {plan.Destination}";
-                var navlogLabel = loaded.HasNavlog
-                    ? $"航路点 {loaded.FixIdents.Count} 个" : "未包含航路点清单";
-                PlanInfo.Text = $"{format}  ·  {routeLabel}  ·  {navlogLabel}  ·  仅作标签比对，不验证航路或程序。";
-            }
+            activeDraft = draft;
+            var loaded = draft.Plan;
+            plan = loaded.Navigation;
+            PlanCycle.Text = plan.PlanCycle ?? "";
+            PlanInfo.Text = $"{loaded.Format}  ·  {plan.Origin ?? "?"} → {plan.Destination ?? "?"}  ·  航路点 {loaded.FixIdents.Count} 个  ·  仅供训练，可在航路管理中编辑。";
         }
         catch (Exception)
         {
             if (revision != planRevision) return;
-            plan = new();
-            PlanCycle.Text = "";
-            PlanInfo.Text = "计划读取失败、超时或大于 8 MB，继续通信。";
+            PlanInfo.Text = "计划无效、读取失败、超时或大于 8 MiB，保留原状态，继续通信。";
         }
         finally { ImportPlan.IsEnabled = true; }
         Pulse();
     }
 
     private NavigationEvidence CurrentPlan() => plan with
-        { AircraftCycle = ModelCycle.Text.Trim(), MissingFix = MissingFix.IsChecked == true };
+        { AircraftCycle = ModelCycle.Text.Trim(), MissingFix = plan.MissingFix || MissingFix.IsChecked == true };
 
     private void Pulse()
     {

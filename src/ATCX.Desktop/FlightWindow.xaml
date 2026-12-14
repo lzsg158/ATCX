@@ -42,10 +42,11 @@
     <TextBlock Text="不填则只请求高度报告"/>
    </StackPanel>
    <StackPanel Orientation="Horizontal">
-    <Button Content="导入计划 JSON" Click="LoadPlan" x:Name="ImportPlan"/>
+    <Button Content="导入 JSON/XML" Click="LoadPlan" x:Name="ImportPlan"/>
+    <Button Content="SimBrief / 航路" Click="ManagePlans"/>
     <Button Content="清除计划" Click="ClearPlan"/>
-    <TextBlock Text="计划周期"/><TextBox x:Name="PlanCycle" Width="70" MaxLength="4" IsReadOnly="True"/>
-    <TextBlock Text="机载周期"/><TextBox x:Name="ModelCycle" Width="70" MaxLength="4"/>
+    <TextBlock Text="计划周期"/><TextBox x:Name="PlanCycle" Width="58" MaxLength="4" IsReadOnly="True"/>
+    <TextBlock Text="机载周期"/><TextBox x:Name="ModelCycle" Width="58" MaxLength="4"/>
     <CheckBox x:Name="MissingFix" Content="缺航路点"/>
    </StackPanel>
    <TextBlock x:Name="PlanInfo" Margin="0,6" Text="未加载计划，可直接按机组报告训练。"/>
