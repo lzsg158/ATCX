@@ -124,8 +124,8 @@ public class FlightPlanCompatibilityTests
         Assert.Equal(116.5678, result.FixEvidence[0].Longitude);
         Assert.Equal("CN", result.FixEvidence[0].Region);
         Assert.Equal("wpt", result.FixEvidence[0].FacilityType);
-        Assert.Equal(40.25, result.FixEvidence[1].Latitude);
-        Assert.Equal(117.5, result.FixEvidence[1].Longitude);
+        Assert.Equal(40.25, result.FixEvidence![1].Latitude);
+        Assert.Equal(117.5, result.FixEvidence![1].Longitude);
     }
 
     [Fact]
