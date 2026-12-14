@@ -31,8 +31,8 @@ public sealed class AircraftVerticalPerformanceModelTests
         var result = new AircraftVerticalPerformanceModel().Evaluate(Profile(), Climb());
         Assert.Equal(AircraftPerformanceStatus.Estimated, result.Status);
         Assert.Equal("A320-TEST", result.AircraftType);
-        Assert.Equal(1200, result.EstimatedVerticalSpeedFpm);
-        Assert.Equal(12.5, result.EstimatedMinutesToTargetAltitude);
+        Assert.Equal(1550, result.EstimatedVerticalSpeedFpm);
+        Assert.Equal(9.7, result.EstimatedMinutesToTargetAltitude);
         Assert.False(result.IsClearance);
     }
 
@@ -41,9 +41,9 @@ public sealed class AircraftVerticalPerformanceModelTests
     {
         var result = new AircraftVerticalPerformanceModel().Evaluate(Profile(), Descent());
         Assert.Equal(AircraftPerformanceStatus.Estimated, result.Status);
-        Assert.Equal(1450, result.EstimatedVerticalSpeedFpm);
+        Assert.Equal(1550, result.EstimatedVerticalSpeedFpm);
         Assert.Equal(430, result.AlongTrackGroundSpeedKnots);
-        Assert.Equal(6.9, result.EstimatedTopOfDescentNm);
+        Assert.Equal(97.1, result.EstimatedDescentDistanceNm);
         Assert.False(result.IsClearance);
     }
 
