@@ -150,9 +150,9 @@ public sealed class AircraftAdapterCoordinator : IAsyncDisposable
                         selected = winner.Latest;
                         id = winner.Adapter.Id;
                     }
-                    selectedId = id;
                 }
                 inputs.Publish(FlightSource.AircraftAdapter, selected, now);
+                lock (gate) selectedId = id;
             }
             while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false));
         }
