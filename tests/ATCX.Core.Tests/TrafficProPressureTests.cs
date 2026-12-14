@@ -22,13 +22,14 @@ public sealed class TrafficProPressureTests
     [Fact]
     public void ConcurrentSourcesWithOverlappingIdsAnd4096Targets()
     {
-        var p = new TrafficPicture(clock);
+        var p = new TrafficPicture(out var registry, clock);
         var session = p.OpenSimConnectSession();
         Parallel.For(0, 8, i =>
         {
             var batch = Enumerable.Range(1, 512).Select(id => Row((uint)id, i == 0)).ToArray();
             if (i == 0) session.ReplaceNearby(clock.Now, batch);
-            else p.ReplaceProvider($"network-{i}", clock.Now, batch);
+            else Assert.True(p.TryReplaceProvider(registry.Register($"network-{i}",
+                AccTrafficSource.MultiplayerAircraft, TrafficAccess.Positions), clock.Now, batch));
             Assert.Equal(0, p.Read().Targets.Count % 512);
         });
         var all = p.Read();
@@ -43,7 +44,8 @@ public sealed class TrafficProPressureTests
     [Fact]
     public void ReusedObjectNumbersAcross100ReconnectsRejectRacingLateCallbacks()
     {
-        var p = new TrafficPicture(clock);
+        var p = new TrafficPicture(out var registry, clock);
+        var online = registry.Register("online", AccTrafficSource.MultiplayerAircraft, TrafficAccess.Positions);
         var old = p.OpenSimConnectSession();
         for (int i = 0; i < 100; i++)
         {
@@ -54,7 +56,7 @@ public sealed class TrafficProPressureTests
                 () => next.ReplaceNearby(clock.Now, [Row(1, true, $"LIVE{i}")]),
                 () => old.ReplaceNearby(clock.Now, [Row(1, true, "LATE")]),
                 () => old.Disconnect(),
-                () => p.ReplaceProvider("online", clock.Now, [Row(1)]));
+                () => Assert.True(p.TryReplaceProvider(online, clock.Now, [Row(1)])));
             var snapshot = p.Read();
             Assert.Equal(2, snapshot.Targets.Count);
             Assert.Contains(snapshot.RadarTracks, t => t.Callsign == $"LIVE{i}");
@@ -65,13 +67,14 @@ public sealed class TrafficProPressureTests
     [Fact]
     public void EightSimulatedHoursOfChurnReleaseOldFramesAndHistory()
     {
-        var p = new TrafficPicture(clock);
+        var p = new TrafficPicture(out var registry, clock);
+        var peer = registry.Register("peer", AccTrafficSource.MultiplayerAircraft, TrafficAccess.Positions);
         var prior = Seed(p);
         for (uint i = 1; i <= 14400; i++)
         {
             clock.Now = clock.Now.AddSeconds(2);
             p.ReplaceNearby(clock.Now, [Row(i, true), Row(i + 20000, true)]);
-            p.ReplaceProvider("peer", clock.Now, [Row(i)]);
+            Assert.True(p.TryReplaceProvider(peer, clock.Now, [Row(i)]));
             if (i % 60 != 0) continue;
             var frame = p.Read();
             Assert.Equal(3, frame.Targets.Count);

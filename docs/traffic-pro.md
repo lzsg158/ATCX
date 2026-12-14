@@ -37,9 +37,8 @@ AccAutomationSnapshot result = monitor.Evaluate(frame.Tracks);
 
 ### 提供方约定
 
-- UpdateTrafficProvider(provider, capturedAt, rows) 接收单个来源的全量帧。提供方名称固定，帧时间严格递增，断线发送时间更新的空帧。UTC 观察时间不得晚于帧时间。接入端应校准时钟，只提交已经核实来源的 AI 或多人记录。未确认记录使用 UnclassifiedAircraft。
-- 未关联的提供方本地 ID 按提供方隔离。仅在适配器能证明本会话的 SimObject 关联时设置 TrafficSample.LinkedSimObjectId，映射为 SIM-编号。本机标识保留。不会以呼号、机型或邻近坐标合并。相同对象选择最新有效整条观测，同一时刻优先原生，再按来源名排序。故障切换可退回较早且仍有效的备用观测，保留原时间戳。
-- UpdateTrafficEvidence 接收所有受信任身份提供方的汇总全量列表，断开时移除对应证据。该入口只接受宿主信任的适配器，调用方负责核实提供方及关联，不提供网络认证。TrafficAttribution 核对目标 ID、呼号、提供方、时间与类别。位置更新和身份证据分离。异常、未来时间、缺证据及矛盾来源均不能产生已确认玩家。
+- [现行来源认证与接入说明](traffic-evidence.md) 包括注册、权限、回调、撤销、重连及联合候选差异。原来的纯名称位置写入和匿名汇总证据入口均拒绝。
+- 用 TrafficRegistry 为每个适配器签发所需的最小权限。位置、原生关联、身份证据分开验证。只有当前会话捕获的目标观测可用于身份确认或明确对象关联。外部来源默认按提供方隔离，不以相同呼号或坐标合并。
 - Targets 中 PositionProvider 指明位置提供方。OriginProviders 为参与归属判断的提供方。Confidence 分为 Own、Unverified、ProviderReported、Corroborated 和 Conflicting。多方一致只表示不同提供方名称报告同一类别。可信度不代表定位精度。对单个提供方无条件信任需要由接入方避免。
 - 超过 6 秒时，位置从 Targets 和 RadarTracks 中撤下。Inactive 只含标识、最后观测时间和 Withdrawn 或 Expired，在最后观测后最多保留一分钟。短时间内恢复可读取 RecoveredAtUtc。撤回之前的迟到记录不能复活目标。重置会清空会话并拒绝重置前的位置和证据。6 秒和一分钟均为仿真策略。
 
@@ -48,9 +47,9 @@ AccAutomationSnapshot result = monitor.Evaluate(frame.Tracks);
 [审核指令 7699259976](https://github.com/lzsg158/ATCX/pull/13#issuecomment-7699259976) 指出 SimConnect 掉线会误清整个交通快照。复查发现客户端释放路径也会调用全局重置。两处现在共用 DisconnectTraffic。
 
 - 每个客户端绑定一次 `OpenSimConnectSession()`。本机和附近批次通过返回的会话句柄发布。桌面端在执行排队回调时同时核对客户端和句柄，核心在写入锁内再次核对句柄。独立使用时仍可通过原来的 PublishOwn 和 ReplaceNearby 入口发布。
-- `Disconnect()` 同时撤销 SimConnect.User 和 SimConnect 两份数据，随后重新计算活动目标。同一对象若有仍有效的外部来源，则回退到该来源的观测，保留其时间戳及匹配证据。其他提供方可继续更新。断开不会延长外部记录的 6 秒有效期。
+- `Disconnect()` 同时撤销 SimConnect.User 和 SimConnect 两份数据，随后重新计算活动目标。断线时清除原生证据。仍有效的外部位置退回独立编号，并保留原时间和该来源自身报告的类别。其他提供方可继续更新。断开不会延长外部记录的 6 秒有效期。
 - 重连创建新句柄。旧句柄即使携带新时间戳也不能发布或撤销新会话。整批早于新连接的观测会被忽略，混合批次仅接受有效记录。关联外部对象的适配器仍需在重连时重新核实对象号。
-- 仅在明确清空所有交通时调用 `TrafficPicture.Reset()`。该操作同时作废当前句柄，清除全部提供方、身份依据与历史。继续接收原生数据需重新绑定客户端。
+- 仅在明确清空所有交通时调用 `TrafficPicture.Reset()`。该操作同时作废当前句柄，清除全部提供方、身份依据与历史。继续接收数据需重新注册外部来源并绑定新客户端。
 
 四项回归直接核对 Read() 的实际结果，覆盖外部独立及共享目标和来源证据、重连更新、迟到批次与旧断开事件、显式全局重置。Windows 离线检查覆盖原有全局清空操作。实机仍需在真实 SimConnect 断连及自动重连期间，验证独立在线来源持续更新，并核查对象号复用和乱序回调。
 
@@ -68,7 +67,7 @@ AccAutomationSnapshot result = monitor.Evaluate(frame.Tracks);
 ```sh
 dotnet restore ATCX.sln -p:Configuration=Release
 dotnet build ATCX.sln -c Release --no-restore
-dotnet test tests/ATCX.Core.Tests -c Release --no-build --filter "FullyQualifiedName~TrafficPro|FullyQualifiedName~TrafficCoordinationTests"
+dotnet test tests/ATCX.Core.Tests -c Release --no-build --filter "FullyQualifiedName~TrafficPro|FullyQualifiedName~TrafficCoordinationTests|FullyQualifiedName~Radar"
 dotnet test ATCX.sln -c Release --no-build
 # Windows
 dotnet run --project tests/ATCX.Desktop.Smoke -c Release
@@ -76,7 +75,7 @@ dotnet run --project tests/ATCX.Desktop.Smoke -c Release
 
 ## 实机验收待办
 
-- 在 MSFS 2020 和 2024 分别加载实际 SimConnect DLL，记录不同版本返回的请求号、批次边界、对象移除、本机排除、ATC ID 和模型字段。验证可选请求被拒、断连重连与大流量下 UI 延迟。
+- 只在 MSFS 2024 加载实际 SimConnect DLL，记录不同版本返回的请求号、批次边界、对象移除、本机排除、ATC ID 和模型字段。验证可选请求被拒、断连重连与大流量下 UI 延迟。
 - 使用可独立核验的 AI 场景与多名参与者的在线会话建立来源对照，确认哪些目标实际可见、字段可读以及对象号的复用边界。共享目录参与者提供的是合作式观测，不代表完整公共玩家目录。没有证据时显示未确认。
 - 验证同号对象在一次扫描间隔内消失并被复用的情况。若模拟器没有提供撤回或身份变化，单靠现有对象号无法证明是否为原飞机。
 - 在已接入六席位的航班窗口用 CCA1234 / A320 / ZBAD 至 ZSJN 进行多席位、网络中断和恢复的实机回归。须用核验过的数据，离线用例不构成实机通过。

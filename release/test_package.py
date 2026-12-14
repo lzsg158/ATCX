@@ -63,6 +63,11 @@ class PackagingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.describe(*self.args)
 
+    def test_notes_use_msfs_2024_only_for_current_acceptance(self):
+        notes = (self.root / p.NOTES).read_text(encoding='utf-8')
+        self.assertIn('MSFS 2024', notes)
+        self.assertNotIn('MSFS 2020', notes)
+
     def test_no_overwrite(self):
         with patch.object(p, 'build', side_effect=FileExistsError):
             with self.assertRaises(FileExistsError):

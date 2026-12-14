@@ -1,5 +1,6 @@
 using System.Windows.Controls;
 using ATCX.Core.Acc;
+using ATCX.Core.Traffic;
 using ATCX.Desktop;
 
 internal static class ConflictReviewSmoke
@@ -23,9 +24,29 @@ internal static class ConflictReviewSmoke
         radar.UpdateOwnAircraft(own);
         radar.UpdateNearbyAircraft([other]);
         CheckPaused();
-        radar.UpdateTrafficEvidence([new(other.TrackId, other.Callsign,
-            AccTrafficSource.AiAircraft, "synthetic", now)]);
+        if (radar.UpdateTrafficEvidence([new(other.TrackId, other.Callsign,
+            AccTrafficSource.AiAircraft, "synthetic", now)]))
+            throw new Exception("Display accepted unregistered evidence");
+        CheckPaused();
+
+        // Preserve the original positive-identity/no-coverage scenario too.
+        var validated = new TrafficPicture(out var registry);
+        var adapter = registry.Register("synthetic", AccTrafficSource.AiAircraft, TrafficAccess.Evidence);
+        var native = validated.OpenSimConnectSession();
+        var stamp = DateTimeOffset.UtcNow;
+        native.PublishOwn(own with { UpdatedAtUtc = stamp });
+        native.ReplaceNearby(stamp, [new(other with { UpdatedAtUtc = stamp })]);
+        if (!validated.TryPublishEvidence(adapter, native.Capture(adapter, other.TrackId),
+                new(other.TrackId, other.Callsign, AccTrafficSource.AiAircraft, "synthetic", stamp)))
+            throw new Exception("Registered synthetic evidence rejected");
+        var confirmed = new RadarWindow(validated);
+        confirmed.ConfigureAutomation(new AccSectorDirectory([new("TEST", "Training", "SIM", "TEST",
+            AccAltitudeBand.High, 0, 45000, [new(-2, -2), new(-2, 2), new(2, 2), new(2, -2)])]));
+        var originalReview = review;
+        review = (TextBlock)confirmed.FindName("ControlAdvisoryText");
         CheckPaused(); // identity evidence is not a full-coverage guarantee
+        review = originalReview;
+        confirmed.Close();
         radar.UpdateNearbyAircraft([other with { UpdatedAtUtc = now.AddSeconds(-10) }]);
         CheckPaused();
         radar.ResetSimulatorTracks();

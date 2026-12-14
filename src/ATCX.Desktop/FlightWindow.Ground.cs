@@ -24,14 +24,20 @@ public partial class MainWindow
     {
         if (airportGroundMapWindow is not { } map) return;
         var now = DateTimeOffset.UtcNow;
-        var aircraft = latestGroundSnapshot;
-        if (aircraft is not null && (now - aircraft.ObservedAtUtc).TotalSeconds is < 0 or > 3)
-            aircraft = null;
-        var scene = approvedGround is { } deployment
-            ? flightWindow?.GroundView(deployment, latestGroundSample, aircraft, now)
-            : null;
-        var dataset = scene is null ? approvedGround?.Current(now) : scene.Airport;
-        map.UpdateScene(dataset, scene?.Route, aircraft, scene?.Guidance);
+        // A reviewed offline package and a SimConnect diagnostic capture are both
+        // insufficient to verify the scenery actually loaded. Never project either
+        // into this live window, not even when a driver or a current package exists.
+        if (simConnectClient is not { IsConnected: true } client ||
+            latestGroundSample is not { Simulator: { } source } sample ||
+            latestGroundSnapshot is not { } aircraft || source.Generation != client.Generation ||
+            !sample.IsUsable(now) || aircraft.ObservedAtUtc != sample.At ||
+            aircraft.OnGround != sample.OnGround || aircraft.GroundSpeedKnots != sample.GroundSpeedKnots ||
+            (now - sample.At).TotalSeconds > 3)
+        {
+            map.ShowLiveTrack(null, null);
+            return;
+        }
+        map.ShowLiveTrack(aircraft, source.Generation);
     }
 }
 
@@ -59,8 +65,29 @@ public partial class AirportGroundMapWindow
     private Action? refresh;
     private readonly DispatcherTimer monitor = new() { Interval = TimeSpan.FromMilliseconds(500) };
 
+    // Binding is one-way, including during disconnects. Reopening creates a new window.
+    private bool liveView;
+    private long? trackGeneration;
+    internal void BindLiveGround(Action repaint)
+    {
+        BindGround(null, repaint);
+        liveView = true;
+        PackageControls.Visibility = Visibility.Collapsed;
+        ReviewStatus.Text = "MSFS 2024 · 地景未核验。禁止自动滑行及跑道穿越引导。";
+        ShowLiveTrack(null, null);
+    }
+
+    internal void ShowLiveTrack(AircraftGroundSnapshot? snapshot, long? generation)
+    {
+        if (!liveView) return;
+        if (trackGeneration != generation) liveTrail.Clear();
+        trackGeneration = generation;
+        RenderScene(null, null, generation is > 0 ? snapshot : null, null);
+    }
+
     internal void BindGround(GroundDeployment? deployment, Action repaint)
     {
+        if (liveView || refresh is not null) throw new InvalidOperationException("Map already bound.");
         service = deployment;
         refresh = repaint;
         monitor.Tick += (_, _) => refresh?.Invoke();
@@ -70,6 +97,7 @@ public partial class AirportGroundMapWindow
 
     private async void ActivateGround(object sender, RoutedEventArgs e)
     {
+        if (liveView) return;
         if (service is null) { ReviewStatus.Text = "未注册可信数据审核服务。"; return; }
         var open = new Microsoft.Win32.OpenFileDialog { Filter = "Reviewed ground package (*.json)|*.json" };
         if (open.ShowDialog(this) != true) return;
@@ -92,6 +120,7 @@ public partial class AirportGroundMapWindow
 
     private void RollbackGround(object sender, RoutedEventArgs e)
     {
+        if (liveView) return;
         ReviewStatus.Text = service?.Rollback(DateTimeOffset.UtcNow) == true
             ? "已回滚经重新核验的模拟版本，须重新发令。" : "没有可用的已审核历史版本。";
         refresh?.Invoke();

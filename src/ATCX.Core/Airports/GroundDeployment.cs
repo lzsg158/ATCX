@@ -108,7 +108,7 @@ public sealed class GroundDeployment(GroundReview review)
         if (data.AirportIcao != airport) return null;
         return (item.Leg, instruction.Kind, phase) switch
         {
-            (GroundLeg.Pushback, ClearanceKind.Pushback, FlightPhase.AtStand) => item.Route,
+            (GroundLeg.Pushback, ClearanceKind.Pushback, FlightPhase.AtStand or FlightPhase.Pushback) => item.Route,
             (GroundLeg.TaxiOut, ClearanceKind.Taxi, FlightPhase.TaxiOut or FlightPhase.Pushback) => item.Route,
             (GroundLeg.TaxiIn, ClearanceKind.Taxi, FlightPhase.TaxiIn) => item.Route,
             _ => null

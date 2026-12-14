@@ -14,6 +14,7 @@ public sealed class MultiplayerRoom
         string Callsign, string? Model, double? Latitude, double? Longitude, double? Altitude,
         double? Speed, double? Heading, double? VerticalSpeed, bool Visible);
     private readonly TrafficPicture picture;
+    private readonly Dictionary<string, TrafficProvider> writers;
     private readonly TimeProvider time;
     private readonly string directory, local;
     private readonly string[] peers;
@@ -22,15 +23,19 @@ public sealed class MultiplayerRoom
     private DateTimeOffset lastSent;
     private bool visible;
 
-    public MultiplayerRoom(TrafficPicture picture, string directory, string local, IEnumerable<string> peers,
+    public MultiplayerRoom(TrafficRegistry registry, string directory, string local, IEnumerable<string> peers,
         TimeProvider? clock = null)
     {
-        this.picture = picture;
+        picture = registry.Picture;
         time = clock ?? TimeProvider.System;
         this.directory = Path.GetFullPath(directory);
         this.local = Token(local);
         this.peers = peers.Select(Token).Where(p => p != this.local).Distinct().ToArray();
         if (this.peers.Length is 0 or > 128) throw new ArgumentException("Specify 1–128 other peers.");
+        // A configured peer can report only its own independent positions.
+        writers = this.peers.ToDictionary(peer => peer, peer =>
+            registry.Register("Peer." + peer, AccTrafficSource.MultiplayerAircraft, TrafficAccess.Positions));
+        picture.ExpectPeers(this.peers);
     }
 
     private static string Token(string name) => name.Length is > 0 and <= 40 &&
@@ -103,9 +108,11 @@ public sealed class MultiplayerRoom
             if (f.Session < old.Session || f.Observed < old.Stamp) return false;
             if (f.Observed == old.Stamp) return true;
         }
-        var provider = "Peer." + peer;
+        var provider = writers[peer];
         if (!f.Visible)
-            picture.ReplaceProvider(provider, f.Observed, []);
+        {
+            if (!picture.TryReplaceProvider(provider, f.Observed, [])) return false;
+        }
         else
         {
             if (string.IsNullOrWhiteSpace(f.Callsign) || f.Callsign.Length > 32 || f.Callsign.Any(char.IsControl) ||
@@ -116,7 +123,7 @@ public sealed class MultiplayerRoom
             var track = SimConnectAccTrackAdapter.FromAiAircraft(peer, f.Callsign, f.Latitude.Value, f.Longitude.Value,
                 f.Altitude.Value, f.Speed.Value, f.Heading.Value, f.Observed, f.VerticalSpeed.Value)
                 with { Source = AccTrafficSource.MultiplayerAircraft };
-            picture.ReplaceProvider(provider, f.Observed, [new(track, f.Model)]);
+            if (!picture.TryReplaceProvider(provider, f.Observed, [new(track, f.Model)])) return false;
         }
         accepted[peer] = (f.Session, f.Observed);
         return true;

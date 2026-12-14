@@ -6,14 +6,28 @@ namespace ATCX.Desktop;
 
 public partial class MainWindow
 {
-    private readonly TrafficPicture trafficPicture = new();
-    public ITrafficPicture Traffic => trafficPicture;
+    // Keep registration and the native session private. The exposed view cannot
+    // be downcast to a mutable TrafficPicture.
+    private sealed class TrafficView(TrafficPicture picture) : ITrafficPicture
+    {
+        public TrafficSnapshot Read() => picture.Read();
+    }
 
-    public void UpdateTrafficEvidence(IReadOnlyList<TrafficEvidence> evidence) =>
+    private readonly TrafficPicture trafficPicture;
+    private readonly TrafficRegistry trafficRegistry;
+    public ITrafficPicture Traffic { get; }
+
+    public bool UpdateTrafficEvidence(TrafficProvider provider, TrafficObservation observation, TrafficEvidence claim) =>
+        trafficPicture.TryPublishEvidence(provider, observation, claim);
+
+    public bool UpdateTrafficProvider(TrafficProvider provider, DateTimeOffset capturedAt, IReadOnlyList<TrafficSample> rows) =>
+        trafficPicture.TryReplaceProvider(provider, capturedAt, rows);
+
+    public bool UpdateTrafficEvidence(IReadOnlyList<TrafficEvidence> evidence) =>
         trafficPicture.ReplaceEvidence(evidence);
 
-    public void UpdateTrafficProvider(string provider, DateTimeOffset capturedAt, IReadOnlyList<TrafficSample> rows) =>
-        trafficPicture.ReplaceProvider(provider, capturedAt, ATCX.Core.Continuity.JointTrafficIntake.IsolateExternalRows(rows));
+    public bool UpdateTrafficProvider(string provider, DateTimeOffset capturedAt, IReadOnlyList<TrafficSample> rows) =>
+        trafficPicture.ReplaceProvider(provider, capturedAt, rows);
 
     private readonly CancellationTokenSource roomLifetime = new();
 
@@ -51,7 +65,7 @@ public partial class MainWindow
         var token = roomLifetime.Token;
         try
         {
-            var room = new MultiplayerRoom(trafficPicture, directory, local,
+            var room = new MultiplayerRoom(trafficRegistry, directory, local,
                 peers.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
             _ = Task.Run(async () =>
             {
@@ -71,7 +85,7 @@ public partial class MainWindow
         { Status.Text = "多人交通配置无效，已停用共享"; }
     }
 
-    private TrafficPicture.SimConnectSession? trafficSession;
+    private volatile TrafficPicture.SimConnectSession? trafficSession;
 
     private void DisconnectTraffic()
     {
@@ -83,24 +97,56 @@ public partial class MainWindow
 
     private void BindTraffic(SimConnectNativeClient client)
     {
-        var session = trafficPicture.OpenSimConnectSession();
-        trafficSession = session;
+        // Never capture a replacement session for an already queued callback.
+        // SourceChanged may be raised without changing the native client instance.
+        var bound = trafficPicture.OpenSimConnectSession();
+        trafficSession = bound;
         runLog?.SessionOpened();
-        void OnDispatcher(Action apply) => Dispatcher.BeginInvoke(new Action(() =>
+        client.SourceChanged += (_, _) =>
         {
-            if (ReferenceEquals(simConnectClient, client) && ReferenceEquals(trafficSession, session)) apply();
-        }));
+            var old = Volatile.Read(ref bound);
+            var generation = client.Generation;
+            old.Disconnect(); // Retire synchronously, also while the dispatcher is busy.
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!ReferenceEquals(simConnectClient, client) || !ReferenceEquals(trafficSession, old) ||
+                    !client.IsConnected || generation != client.Generation) return;
+                runLog?.SessionClosed();
+                var replacement = trafficPicture.OpenSimConnectSession();
+                trafficSession = replacement;
+                Volatile.Write(ref bound, replacement);
+                runLog?.SessionOpened();
+                radarWindow?.RefreshPicture();
+            }));
+        };
 
         client.StatusChanged += (_, state) =>
         {
-            if (state == "Disconnected") OnDispatcher(DisconnectTraffic);
+            if (state != "Disconnected") return;
+            Volatile.Read(ref bound).Disconnect();
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (ReferenceEquals(simConnectClient, client)) DisconnectTraffic();
+            }));
         };
+
+        void OnDispatcher(Action<TrafficPicture.SimConnectSession> apply)
+        {
+            var original = Volatile.Read(ref bound);
+            var generation = client.Generation;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (client.IsConnected && client.Generation == generation &&
+                    ReferenceEquals(simConnectClient, client) && ReferenceEquals(trafficSession, original))
+                    apply(original);
+            }));
+        }
 
         client.TrafficUpdated += (_, batch) =>
         {
             var capturedAt = DateTimeOffset.UtcNow;
             var complete = client.LastTrafficSweepComplete;
-            OnDispatcher(() =>
+            OnDispatcher(session =>
             {
                 var rows = new List<TrafficSample>(batch.Count);
                 foreach (var item in batch)
@@ -122,7 +168,7 @@ public partial class MainWindow
             });
         };
 
-        client.TelemetryUpdated += (_, t) => OnDispatcher(() =>
+        client.TelemetryUpdated += (_, t) => OnDispatcher(session =>
         {
             if (!client.IsConnected || t.Generation != client.Generation ||
                 (DateTimeOffset.UtcNow - t.ReceivedAtUtc).TotalSeconds is < 0 or > 5) return;

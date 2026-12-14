@@ -125,7 +125,8 @@ public sealed class VoiceJointReplayTests
 
         // Same flight and clock run ground advisories and shared native/provider traffic.
         // Geometry and observations are fixture-only and cannot create a clearance.
-        var traffic = new TrafficPicture(new TrafficClock(() => now));
+        var traffic = new TrafficPicture(out var jointRegistry, new TrafficClock(() => now));
+        var jointPositions = jointRegistry.Register("isolated-training-feed", AccTrafficSource.MultiplayerAircraft, TrafficAccess.Positions);
         var simulatorTraffic = traffic.OpenSimConnectSession();
         TrafficSample Target(uint id, string call) => new(
             SimConnectAccTrackAdapter.FromNearbyAircraft(id, call, 0.02, 0, 0, 0, 0, now, 0));
@@ -326,7 +327,7 @@ public sealed class VoiceJointReplayTests
         // Inject source disconnect independently of voice and of ATC's own telemetry.
         var oldBatch = Target(7, "SYN7");
         simulatorTraffic.ReplaceNearby(now, [oldBatch]);
-        traffic.ReplaceProvider("isolated-training-feed", now, [Target(8, "SYN8")]);
+        Assert.True(traffic.TryReplaceProvider(jointPositions, now, [Target(8, "SYN8")]));
         Assert.Equal(2, traffic.Read().Targets.Count);
         simulatorTraffic.Disconnect();
         Assert.Equal("SYN8", Assert.Single(traffic.Read().Targets).Track.Callsign);

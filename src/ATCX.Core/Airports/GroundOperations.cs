@@ -25,7 +25,9 @@ public sealed class GroundOperations(FlightAutomation host, GroundDeployment dep
     public static SimulationInput.Issue? Assign(GroundDeployment deployment, SimulationFrame frame,
         long id, ClearanceInstruction instruction, OperationalContext evidence)
     {
-        if (frame.Owner != ControllerPosition.Ground || !frame.Connected || frame.Target != null ||
+        if (instruction is null ||
+            (instruction.Kind == ClearanceKind.Pushback && frame.State.Phase != FlightPhase.AtStand) ||
+            frame.Owner != ControllerPosition.Ground || !frame.Connected || frame.Target != null ||
             frame.State.IsHolding || frame.State.Unable || frame.Current?.Status is
                 ClearanceStatus.Active or ClearanceStatus.Executing or ClearanceStatus.AwaitingReadback ||
             id <= (frame.Current?.Id ?? 0) || frame.State.CapturedAt <= deployment.Activated ||

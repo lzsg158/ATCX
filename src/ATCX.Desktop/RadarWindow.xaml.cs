@@ -119,11 +119,9 @@ public partial class RadarWindow : Window
         RefreshPicture();
     }
 
-    public void UpdateTrafficEvidence(IReadOnlyList<TrafficEvidence> evidence)
-    {
+    // A display does not register sources or validate observations.
+    public bool UpdateTrafficEvidence(IReadOnlyList<TrafficEvidence> evidence) =>
         picture.ReplaceEvidence(evidence);
-        RefreshPicture();
-    }
 
     public void ResetSimulatorTracks()
     {
@@ -134,12 +132,12 @@ public partial class RadarWindow : Window
     internal void RefreshPicture()
     {
         var snapshot = picture.Read();
-        if (usePicture && hasSweep == snapshot.HasRecentSweep && rendered.Count == snapshot.Targets.Count &&
+        if (usePicture && hasSweep == (snapshot.HasRecentSweep && snapshot.MissingPeers == 0) && rendered.Count == snapshot.Targets.Count &&
             rendered.Zip(snapshot.Targets).All(pair => pair.First.Track == pair.Second.Track &&
                 pair.First.AircraftModel == pair.Second.AircraftModel && pair.First.MotionSuspect == pair.Second.MotionSuspect)) return;
         usePicture = true;
         rendered = snapshot.Targets;
-        hasSweep = snapshot.HasRecentSweep;
+        hasSweep = snapshot.HasRecentSweep && snapshot.MissingPeers == 0;
         var hadOwn = tracks.Values.Any(t => t.Source == AccTrafficSource.OwnAircraft);
         foreach (var t in tracks.Values.Where(t => t.Source != AccTrafficSource.TrainingTarget).ToArray())
             tracks.Remove(t.TrackId);

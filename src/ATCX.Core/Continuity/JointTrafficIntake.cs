@@ -11,6 +11,6 @@ public static class JointTrafficIntake
     public static IReadOnlyList<TrafficSample> IsolateExternalRows(IReadOnlyList<TrafficSample> rows)
     {
         ArgumentNullException.ThrowIfNull(rows);
-        return Array.AsReadOnly(rows.Select(row => row with { LinkedSimObjectId = null }).ToArray());
+        return Array.AsReadOnly(rows.Select(row => row with { LinkedSimObjectId = null, Binding = null }).ToArray());
     }
 }

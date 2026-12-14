@@ -21,6 +21,14 @@ public partial class AirportGroundMapWindow : Window
     public void UpdateScene(AirportGroundDataset? airportDataset, GroundRoute? activeRoute,
         AircraftGroundSnapshot? aircraftSnapshot, GroundGuidanceResult? result)
     {
+        // Public package/preview APIs cannot write to a simulator-owned map.
+        if (liveView) return;
+        RenderScene(airportDataset, activeRoute, aircraftSnapshot, result);
+    }
+
+    private void RenderScene(AirportGroundDataset? airportDataset, GroundRoute? activeRoute,
+        AircraftGroundSnapshot? aircraftSnapshot, GroundGuidanceResult? result)
+    {
         if (aircraftSnapshot is null || dataset?.Provenance != airportDataset?.Provenance) liveTrail.Clear();
         var moved = aircraft?.ObservedAtUtc != aircraftSnapshot?.ObservedAtUtc;
         dataset = airportDataset;

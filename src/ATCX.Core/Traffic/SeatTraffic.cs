@@ -42,7 +42,7 @@ public sealed record SeatTraffic(ControllerPosition Seat, int Observed, int Excl
             { TrackId = t.TrackId }).ToArray();
         var alerts = Detector.Detect(projected)
             .OrderByDescending(a => a.Level).ThenBy(a => a.TimeToClosestPointMinutes).ToArray();
-        return new(seat, nearby.Length, excluded, excluded != 0 || !frame.HasRecentSweep,
+        return new(seat, nearby.Length, excluded, excluded != 0 || !frame.HasRecentSweep || frame.MissingPeers != 0,
             Array.AsReadOnly(tracks)) { Alerts = Array.AsReadOnly(alerts) };
     }
 

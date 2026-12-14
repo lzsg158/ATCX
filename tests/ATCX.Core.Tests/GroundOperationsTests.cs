@@ -161,6 +161,103 @@ public sealed class GroundOperationsTests
     }
 
     [Fact]
+    public void OnlyBoundGroundStartsCarryActiveReadbackWithoutExtendingDeadlines()
+    {
+        var registry = new Registry();
+        registry.Activate(Fixture());
+        var session = new FlightContinuityEngine(Identity);
+        var now = T;
+        var host = new FlightAutomation(session, i => registry.Data.Resolve(Identity, session.Phase, i, now) != null);
+        var core = host.Clearances;
+        var ground = new GroundOperations(host, registry.Data);
+        var push = new ClearanceInstruction(ClearanceKind.Pushback,"P1");
+        var taxi = new ClearanceInstruction(ClearanceKind.Taxi,"A2");
+        FlightSample fix = null!;
+        void Publish(int seconds, double speed)
+        {
+            now = T.AddSeconds(seconds);
+            fix = new(now,true,0,0,speed) { Simulator = new(1,"A320","Fixture") };
+            session.Inputs.Publish(FlightSource.Simulator,fix,now);
+        }
+        GroundScene At(GeoPoint p) => ground.Observe(fix,new(p,90,fix.GroundSpeedKnots,true,now),now);
+        void Move(int second, double speed, FlightMilestoneKind kind)
+        {
+            Publish(second,speed);
+            Assert.NotNull(host.Observe(new(Identity,second,session.Inputs.Observe(now),kind,"TEST"),
+                now,Language.InternationalEnglish));
+        }
+        Publish(0,0);
+        Assert.True(host.Offer(ControllerPosition.Ground,now));
+        Assert.True(host.Accept(host.Handoffs.Id,ControllerPosition.Ground,now));
+        Assert.True(host.Complete(host.Handoffs.Id,ControllerPosition.Ground,now));
+        Assert.True(core.TryIssue(1,push,Context,now));
+        Assert.True(core.TryReadback(1,Identity.Callsign,push,Context,now));
+        var first = core.Current!;
+        Assert.Equal("P1",At(Start).Route?.RouteId);
+        Move(1,3,FlightMilestoneKind.PushbackStarted);
+        Assert.Equal(first with { Phase = FlightPhase.Pushback },core.Current);
+        Assert.Equal("P1",At(new(0,.0001)).Route?.RouteId);
+        Move(2,0,FlightMilestoneKind.PushbackStopped);
+        Assert.Equal(ClearanceStatus.Active,core.Current!.Status);
+        Assert.True(core.TryComplete(1,Context,now));
+        Assert.False(core.TryIssue(2,push,Context,now));
+        Assert.True(core.TryIssue(2,taxi,Context,now));
+        Assert.True(core.TryReadback(2,Identity.Callsign,taxi,Context,now));
+        var second = core.Current!;
+        Assert.Equal("A2",At(Mid).Route?.RouteId);
+        Move(3,6,FlightMilestoneKind.TaxiOutStarted);
+        Assert.Equal(second with { Phase = FlightPhase.TaxiOut },core.Current);
+        Assert.Equal("A2",At(new(0,.0011)).Route?.RouteId);
+        Move(4,0,FlightMilestoneKind.HoldingPoint);
+        Assert.Equal("HOLD_SHORT_STOP",At(Hold).Guidance.Alerts.Single().Code);
+        Assert.Equal(ClearanceStatus.Active,core.Current!.Status);
+        Assert.False(host.Offer(ControllerPosition.Tower,now));
+        Assert.True(core.TryComplete(2,Context,now));
+        Assert.True(host.Offer(ControllerPosition.Tower,now));
+    }
+
+    [Theory]
+    [InlineData("report")]
+    [InlineData("pending")]
+    [InlineData("wrong-airport")]
+    [InlineData("runway")]
+    [InlineData("source")]
+    [InlineData("old-sample")]
+    [InlineData("route-withdrawn")]
+    [InlineData("expired")]
+    public void UnverifiedPushbackStartCannotCarryPermission(string fault)
+    {
+        var s = new Scenario(FlightPhase.AtStand);
+        var push = new ClearanceInstruction(ClearanceKind.Pushback,"P1");
+        Assert.True(s.Core.TryIssue(1,push,Context,T));
+        if (fault != "pending") Assert.True(s.Core.TryReadback(1,Identity.Callsign,push,Context,T));
+        if (fault == "route-withdrawn") s.R.Allowed.Clear();
+        var now = T.AddSeconds(fault == "expired" ? 120 : fault == "old-sample" ? 5 : 1);
+        s.Publish(fault == "old-sample" ? T.AddSeconds(1) : now,3,fault == "source" ? 2 : 1);
+        if (fault == "report") s.Host.Receive("pushing back",Language.InternationalEnglish,now);
+        else s.Host.Observe(new(Identity,1,s.Session.Inputs.Observe(now),FlightMilestoneKind.PushbackStarted,
+            fault == "wrong-airport" ? "DEST" : "TEST",fault == "runway" ? "17L" : null),now,Language.InternationalEnglish);
+        Assert.Equal(FlightPhase.Pushback,s.Session.Phase);
+        Assert.Equal(fault == "expired" ? ClearanceStatus.Expired : ClearanceStatus.Interrupted,s.Core.Current!.Status);
+        Assert.Null(s.At(Start,now).Route);
+    }
+
+    [Fact]
+    public void ReportedPushbackStopCannotSubstituteForIndependentSimulatorStop()
+    {
+        var s = new Scenario(FlightPhase.Pushback);
+        s.Host.Receive("pushback complete",Language.InternationalEnglish,T);
+        Assert.True(s.Session.Capture(T).PushbackComplete);
+        s.Issue(1,Taxi);
+        var t = T.AddSeconds(1);
+        s.Publish(t,5);
+        s.Host.Observe(new(Identity,1,s.Session.Inputs.Observe(t),FlightMilestoneKind.TaxiOutStarted,"TEST"),
+            t,Language.InternationalEnglish);
+        Assert.Equal(FlightPhase.TaxiOut,s.Session.Phase);
+        Assert.Equal(ClearanceStatus.Interrupted,s.Core.Current!.Status);
+    }
+
+    [Fact]
     public void AssignCancelReplaceRequiresNewIdentityAndReadback()
     {
         var s=new Scenario();

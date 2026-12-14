@@ -8,6 +8,7 @@ using ATCX.Audio.Windows;
 using System.Windows;
 using System.Windows.Controls;
 using ATCX.Core.Domain;
+using ATCX.Core.Traffic;
 using ATCX.Speech.Doubao;
 using ATCX.SimConnect.Windows;
 
@@ -53,7 +54,7 @@ public partial class MainWindow : Window
 
         airportGroundMapWindow = new AirportGroundMapWindow { Owner = this };
         airportGroundMapWindow.Closed += (_, _) => airportGroundMapWindow = null;
-        airportGroundMapWindow.BindGround(approvedGround, PaintGround);
+        airportGroundMapWindow.BindLiveGround(PaintGround);
         PaintGround();
         airportGroundMapWindow.Show();
     }
@@ -62,7 +63,7 @@ public partial class MainWindow : Window
     {
         latestGroundSnapshot = null;
         latestGroundSample = null;
-        airportGroundMapWindow?.UpdateScene(null, null, null, null);
+        airportGroundMapWindow?.ShowLiveTrack(null, null);
     }
 
     private void OpenFlight(object sender, RoutedEventArgs e)
@@ -405,7 +406,15 @@ public partial class MainWindow : Window
         finally { previewCancellation = null; }
     }
 
-    public MainWindow() { InitializeComponent(); VoiceResults.ItemsSource = voiceResults; StartRunLog(); StartMultiplayer(); }
+    public MainWindow()
+    {
+        trafficPicture = new TrafficPicture(out trafficRegistry);
+        Traffic = new TrafficView(trafficPicture);
+        InitializeComponent();
+        VoiceResults.ItemsSource = voiceResults;
+        StartRunLog();
+        StartMultiplayer();
+    }
 
     private void SetProfileBusy(bool value)
     {

@@ -40,13 +40,14 @@ public sealed class JointGroundTrafficRecoveryTests
         Assert.Contains(guidance.Alerts, x => x.Code == "UNVERIFIED_DATA");
         Assert.Null(host.Automation.Clearances.Current);
 
-        var picture = new TrafficPicture(clock);
+        var picture = new TrafficPicture(out var jointRegistry, clock);
+        var jointPositions = jointRegistry.Register("isolated-offline-feed", AccTrafficSource.MultiplayerAircraft, TrafficAccess.Positions);
         var primary = picture.OpenSimConnectSession();
         TrafficSample Track(uint id, string call) => new(SimConnectAccTrackAdapter.FromNearbyAircraft(id, call,
             0.021, 0, 0, 0, 0, clock.Now, 0));
         var old = Track(3, "SYN3");
         primary.ReplaceNearby(clock.Now, [old]);
-        picture.ReplaceProvider("isolated-offline-feed", clock.Now, [Track(4, "SYN4")]);
+        Assert.True(picture.TryReplaceProvider(jointPositions, clock.Now, [Track(4, "SYN4")]));
         Assert.Equal(2, picture.Read().Targets.Count);
 
         using var voice = new VoiceTransport();

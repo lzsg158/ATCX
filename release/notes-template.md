@@ -21,4 +21,4 @@ Back up user data and verify schema compatibility first. Verify the previous ins
 
 ## Outstanding gates
 
-Not approved for publication. Signing, validation of the approved publisher identity, clean-machine tests, MSFS 2020/2024 and API/device acceptance remain separate requirements.
+Not approved for publication. Signing, validation of the approved publisher identity, clean-machine tests, MSFS 2024 and API/device acceptance remain separate requirements.

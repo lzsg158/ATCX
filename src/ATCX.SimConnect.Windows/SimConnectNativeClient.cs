@@ -19,6 +19,10 @@ internal interface ISimConnectNativeApi
         uint radiusMeters, uint objectType);
     int SimConnect_SubscribeToSystemEvent(IntPtr handle, uint eventId, string name) =>
         throw new NotSupportedException();
+    int SimConnect_AddToFacilityDefinition(IntPtr handle, uint definitionId, string field) =>
+        throw new NotSupportedException();
+    int SimConnect_RequestFacilityData(IntPtr handle, uint definitionId, uint requestId, string icao, string region) =>
+        throw new NotSupportedException();
     int SimConnect_Close(IntPtr handle);
 }
 
@@ -30,7 +34,7 @@ public enum FbwFlightPhase { Preflight, Takeoff, Climb, Cruise, Descent, Approac
 /// All SimConnect calls are serialized on one dedicated worker thread.
 /// Reads user-aircraft telemetry and periodically snapshots nearby aircraft of unknown origin.
 /// </summary>
-public sealed class SimConnectNativeClient : IAsyncDisposable
+public sealed partial class SimConnectNativeClient : IAsyncDisposable
 {
     private const uint DispatchPollMilliseconds = 10;
     private const int HResultOk = 0;
@@ -249,6 +253,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             {
                 ExpireSource(DateTimeOffset.UtcNow);
                 if (renewing) RenewRequests(handle);
+                PumpFacility(handle);
                 var dispatchHr = native.SimConnect_CallDispatch(handle, DispatchCallback, IntPtr.Zero);
                 if (dispatchHr < HResultOk)
                     Marshal.ThrowExceptionForHR(dispatchHr);
@@ -290,6 +295,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
                 catch { /* Preserve the original connection/dispatch failure. */ }
             }
             connected = false;
+            InvalidateFacility();
             SetState("Disconnected");
             if (!connectionStarted.Task.IsCompleted)
                 connectionStarted.TrySetException(startupFailure ??
@@ -318,14 +324,24 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         radioValues = null;
         userIdentity = null;
         lastPrimary = null;
+        // A load can arrive halfway through a sweep. Fence even an old empty END
+        // before a new request is sent; preserve the monotonically changing ID.
+        requestedAt = DateTimeOffset.MinValue;
+        nextTrafficRequestUtc = DateTimeOffset.MinValue;
+        LastTrafficSweepComplete = positionsComplete = metadataChanged = false;
+        reportedObjects.Clear();
+        trafficSnapshot.Clear();
+        models.Clear();
+        states.Clear();
         if (renewing) return;
         renewing = true;
         Interlocked.Exchange(ref generation, Interlocked.Increment(ref serial));
+        InvalidateFacility();
         SourceChanged?.Invoke(this, EventArgs.Empty);
     }
 
     // Change request IDs as well as clearing values. Frames queued before the load
-    // must not be stamped with the new aircraft generation. Leave AI traffic alone.
+    // must not be stamped with the new aircraft generation. Nearby traffic renews separately.
     private void RenewRequests(IntPtr handle)
     {
         var previous = requestOffset;
@@ -368,8 +384,17 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     {
         if (data == IntPtr.Zero || size < Marshal.SizeOf<SimConnectMessageHeader>()) return;
         var header = Marshal.PtrToStructure<SimConnectMessageHeader>(data);
-        if (header.MessageId == 3) stop.Cancel(); // SIMCONNECT_RECV_ID_QUIT
+        if (header.MessageId == 3) // SIMCONNECT_RECV_ID_QUIT
+        {
+            stop.Cancel();
+            InvalidateFacility();
+        }
         if (header.MessageId == 1) SetState("SimConnect reported a request exception");
+        if (header.MessageId is FacilityCapture.DataMessage or FacilityCapture.EndMessage)
+        {
+            ReceiveFacility(data, size, header.MessageId);
+            return;
+        }
         MessageReceived?.Invoke(this, header);
         if (header.MessageId == ReceiveFileEvent && size >= 24 &&
             (uint)Marshal.ReadInt32(data, 16) is AircraftLoaded or FlightLoaded)
@@ -799,6 +824,12 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         public int SimConnect_SubscribeToSystemEvent(IntPtr handle, uint eventId, string name) =>
             NativeMethodsPInvoke.SimConnect_SubscribeToSystemEvent(handle, eventId, name);
 
+        public int SimConnect_AddToFacilityDefinition(IntPtr handle, uint definitionId, string field) =>
+            NativeMethodsPInvoke.SimConnect_AddToFacilityDefinition(handle, definitionId, field);
+
+        public int SimConnect_RequestFacilityData(IntPtr handle, uint definitionId, uint requestId, string icao, string region) =>
+            NativeMethodsPInvoke.SimConnect_RequestFacilityData(handle, definitionId, requestId, icao, region);
+
         public int SimConnect_Close(IntPtr handle) => NativeMethodsPInvoke.SimConnect_Close(handle);
     }
 
@@ -831,6 +862,13 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_SubscribeToSystemEvent", CharSet = CharSet.Ansi,
             CallingConvention = CallingConvention.StdCall)]
         internal static extern int SimConnect_SubscribeToSystemEvent(IntPtr handle, uint eventId, string name);
+
+        [DllImport("SimConnect.dll", EntryPoint = "SimConnect_AddToFacilityDefinition", CharSet = CharSet.Ansi,
+            CallingConvention = CallingConvention.StdCall)]
+        internal static extern int SimConnect_AddToFacilityDefinition(IntPtr handle, uint definitionId, string field);
+        [DllImport("SimConnect.dll", EntryPoint = "SimConnect_RequestFacilityData", CharSet = CharSet.Ansi,
+            CallingConvention = CallingConvention.StdCall)]
+        internal static extern int SimConnect_RequestFacilityData(IntPtr handle, uint definitionId, uint requestId, string icao, string region);
 
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_Close",
             CallingConvention = CallingConvention.StdCall)]

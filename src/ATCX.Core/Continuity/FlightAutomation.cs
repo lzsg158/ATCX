@@ -29,6 +29,8 @@ public sealed partial class FlightAutomation
 {
     private readonly FlightDialogue dialogue;
     private DateTimeOffset? lastEvent, lastMilestone;
+    // Pilot reports can update rehearsal state, never substitute for this physical stop.
+    private FlightObservation? pushbackStop;
     private readonly Dictionary<TrackingMode, (long Revision, long Last)> counters = new();
 
     public FlightContinuityEngine Session { get; }
@@ -193,6 +195,19 @@ public sealed partial class FlightAutomation
                     Session.Report(FlightPhase.Parked, now, language),
                 _ => null
             };
+        }
+        if (call != null && e.Kind == FlightMilestoneKind.PushbackStopped)
+            pushbackStop = live.Mode == TrackingMode.Simulator && sample.Simulator?.CanCorrelate == true &&
+                e.Airport == Session.Flight.Origin && e.Runway is null ? live : null;
+        if (before.Phase != Session.Phase && e.Kind is
+            FlightMilestoneKind.PushbackStarted or FlightMilestoneKind.TaxiOutStarted)
+        {
+            if (e.Kind == FlightMilestoneKind.PushbackStarted ||
+                (pushbackStop is { Sample: { } stopped } && ReferenceEquals(pushbackStop.Binding, live.Binding) &&
+                 pushbackStop.SourceRevision == live.SourceRevision && stopped.At < sample.At &&
+                 Clearances.Current is { } taxi && stopped.At <= taxi.IssuedAt))
+                Clearances.ObserveGroundStart(e, now);
+            pushbackStop = null;
         }
         ObserveRunway(before.Phase, e, now, language, ref call);
         call ??= Session.Contact(now, language, "阶段证据不符，请核对。", "Verify phase evidence.");

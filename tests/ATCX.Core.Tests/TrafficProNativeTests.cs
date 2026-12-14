@@ -44,11 +44,32 @@ public class TrafficProNativeTests
     public void OnlyDocumentedStatesSupplyEvidence(string state, bool expected) =>
         Assert.Equal(expected, SimConnectNativeClient.KnownAiState(state));
 
-    private sealed class Replay(bool rejectModel) : ISimConnectNativeApi
+    [Fact]
+    public async Task SameClientReloadRejectsLateEmptySweepAndRestartsTraffic()
+    {
+        var api = new Replay(false, reload: true);
+        await using var client = new SimConnectNativeClient(api);
+        var original = client.Generation;
+        var seen = new System.Collections.Concurrent.ConcurrentQueue<int>();
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.TrafficUpdated += (_, batch) =>
+        {
+            foreach (var sample in batch) seen.Enqueue((int)sample.ObjectId);
+            if (batch.Count == 0) seen.Enqueue(-1);
+            if (batch.Any(x => x.ObjectId == 21)) ready.TrySetResult();
+        };
+        await client.StartAsync();
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.NotEqual(original, client.Generation);
+        Assert.Equal(new[] { 21 }, seen.ToArray());
+    }
+
+    private sealed class Replay(bool rejectModel, bool reload = false) : ISimConnectNativeApi
     {
         private uint sweep;
         private uint identity, state;
         private bool sent;
+        private uint stale;
         public List<(string, uint)> Fields { get; } = [];
         public int SimConnect_Open(out IntPtr handle, string name, IntPtr window, uint msg, IntPtr evt, uint index)
         { handle = new IntPtr(10); return 0; }
@@ -73,6 +94,30 @@ public class TrafficProNativeTests
         public int SimConnect_CallDispatch(IntPtr handle, SimConnectDispatchProc callback, IntPtr context)
         {
             if (sent) return 0;
+            if (reload)
+            {
+                if (stale == 0)
+                {
+                    stale = sweep;
+                    Send(stale, 19, 1, 2);
+                    var load = new byte[24];
+                    BitConverter.GetBytes(load.Length).CopyTo(load, 0);
+                    BitConverter.GetBytes(6).CopyTo(load, 8);
+                    BitConverter.GetBytes(102).CopyTo(load, 16);
+                    var pinned = GCHandle.Alloc(load, GCHandleType.Pinned);
+                    try { callback(pinned.AddrOfPinnedObject(), (uint)load.Length, context); }
+                    finally { pinned.Free(); }
+                    Send(stale, 0, 0, 0);
+                    Send(stale, 20, 2, 2);
+                }
+                else if (sweep != stale)
+                {
+                    sent = true;
+                    Send(stale, 0, 0, 0);
+                    Send(sweep, 21, 1, 1);
+                }
+                return 0;
+            }
             sent = true;
             if (identity != 0)
             {

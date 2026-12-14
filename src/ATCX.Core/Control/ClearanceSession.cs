@@ -206,7 +206,30 @@ public sealed partial class ClearanceSession
     // or disconnect an instruction just because its own event stream is quiet.
     private bool IsLate(DateTimeOffset now) => now < lastEvent || flight.IsLate(now);
 
-    private void Advance(DateTimeOffset now)
+    // Called only from the bound, sequenced FlightAutomation.Observe milestone path.
+    // Neither a radio report nor a regular tick can supply a carry-forward event.
+    internal void ObserveGroundStart(FlightMilestone start, DateTimeOffset now)
+    {
+        if (!IsLate(now)) Advance(now, start);
+    }
+
+    private bool GroundStartAllowed(ClearanceRecord item, FlightMilestone? start, DateTimeOffset now)
+    {
+        if (!Connected || item.Status != ClearanceStatus.Active || item.Owner != ControllerPosition.Ground ||
+            start is null || start.Flight != Flight || start.Airport != Flight.Origin || start.Runway is not null ||
+            start.Observation is not { Mode: TrackingMode.Simulator, Binding: not null,
+                Sample: { Simulator.CanCorrelate: true, OnGround: true, GroundSpeedKnots: > 1 } sample } ||
+            sample.At <= item.UpdatedAt || !sample.IsUsable(now) || now - sample.At > TimeSpan.FromSeconds(3))
+            return false;
+        var live = flight.Inputs.Observe(now);
+        return ReferenceEquals(live.Sample, sample) && ReferenceEquals(live.Binding, start.Observation.Binding) &&
+            live.SourceRevision == start.Observation.SourceRevision && MatchesGroundSource(live, now) &&
+            (item.Instruction.Kind, item.Phase, flight.Phase, start.Kind) is
+                (ClearanceKind.Pushback, FlightPhase.AtStand, FlightPhase.Pushback, FlightMilestoneKind.PushbackStarted) or
+                (ClearanceKind.Taxi, FlightPhase.Pushback, FlightPhase.TaxiOut, FlightMilestoneKind.TaxiOutStarted);
+    }
+
+    private void Advance(DateTimeOffset now, FlightMilestone? groundStart = null)
     {
         lastEvent = now;
         if (flight.AltitudeSession == altitudeSession && AltitudeAudit.Count != 0 &&
@@ -220,9 +243,10 @@ public sealed partial class ClearanceSession
             Finish(ClearanceStatus.Expired, now);
             return;
         }
+        var carryGround = groundStart != null && GroundStartAllowed(Current, groundStart, now);
         if (owner() != Current.Owner || ownerRevision() != Current.OwnerRevision || handoffPending() ||
             (Current.Status != ClearanceStatus.Executing && flight.Phase != Current.Phase &&
-                !AltitudeTransitionAllowed(Current)) ||
+                !AltitudeTransitionAllowed(Current) && !carryGround) ||
             flight.Unable || flight.IsHolding || !VerticalAuthorityValid(Current.Instruction, now))
             Failure = ClearanceFailure.WrongOwnerOrPhase;
         else if (Current.Status == ClearanceStatus.Executing)
@@ -234,7 +258,7 @@ public sealed partial class ClearanceSession
             (issuedNavigation is not null && flight.Navigation != issuedNavigation))
             Failure = ClearanceFailure.InsufficientEvidence;
         if (Failure != ClearanceFailure.None) Finish(ClearanceStatus.Interrupted, now);
-        else if (IsAltitude(Current.Instruction) && flight.Phase != Current.Phase)
+        else if ((IsAltitude(Current.Instruction) || carryGround) && flight.Phase != Current.Phase)
             Current = Current with { Phase = flight.Phase }; // Preserve the id, readback time and mirror.
     }
 
@@ -296,7 +320,12 @@ public sealed partial class ClearanceSession
     private bool Check(ClearanceInstruction value, ControllerPosition seat, OperationalContext? context,
         DateTimeOffset now, bool tracking = false)
     {
-        if (handoffPending() || flight.Unable || flight.IsHolding || !Permitted(value.Kind, seat, flight.Phase) ||
+        // Only revalidate an already acknowledged pushback in motion. Do not widen issuance.
+        var movingPushback = tracking && seat == ControllerPosition.Ground && flight.Phase == FlightPhase.Pushback &&
+            Current is { Phase: FlightPhase.Pushback, Status: ClearanceStatus.Active,
+                Instruction.Kind: ClearanceKind.Pushback } active && active.Instruction == value;
+        if (handoffPending() || flight.Unable || flight.IsHolding ||
+            (!movingPushback && !Permitted(value.Kind, seat, flight.Phase)) ||
             !VerticalAuthorityValid(value, now))
             return Deny(ClearanceFailure.WrongOwnerOrPhase);
         if (context is null || context.Authority != AuthorityMode.AuthorizedSimulation)
