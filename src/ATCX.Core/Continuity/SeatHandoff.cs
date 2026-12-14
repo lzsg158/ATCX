@@ -3,6 +3,10 @@ using ATCX.Core.Domain;
 
 namespace ATCX.Core.Continuity;
 
+internal enum HandoffInterruption { Rejected, Expired, Disconnected, Clearance }
+internal sealed record InterruptedOffer(ControllerPosition Target, FlightPhase Phase,
+    DateTimeOffset At, HandoffInterruption Cause);
+
 /// <summary>
 /// One training flight, serialized on the flight event loop. A phase change or pilot
 /// report can suggest another seat but cannot accept an offer or transfer authority.
@@ -12,6 +16,11 @@ public sealed class SeatHandoff
 {
     private AccHandoffCoordinator? workflow;
     private DateTimeOffset lastEvent;
+    private FlightPhase offeredIn;
+    // Reason is transient (a successful Check clears it). Keep the retry intent
+    // independently until a fresh offer, or the event loop discards it.
+    internal InterruptedOffer? Interrupted { get; private set; }
+    internal void ForgetInterruption() => Interrupted = null;
 
     public SeatHandoff(FlightIdentity flight)
     {
@@ -75,7 +84,16 @@ public sealed class SeatHandoff
     {
         if (from != Owner || !Permitted(from, to, phase))
             return Fail("Owner or phase mismatch; verify the proposed handoff.");
-        if (!Check(now, clearancePending, connected)) return false;
+        if (!Check(now, clearancePending, connected))
+        {
+            // A valid first proposal can itself be blocked. Do not move its
+            // retry clock on repeated requests or queue a late event.
+            if (now == lastEvent && (!connected || clearancePending) &&
+                (Interrupted is not { } prior || prior.Target != to || prior.Phase != phase))
+                Interrupted = new(to, phase, now, !connected
+                    ? HandoffInterruption.Disconnected : HandoffInterruption.Clearance);
+            return false;
+        }
         if (IsPending) return Fail("Another offer is in progress; maintain current ownership.");
 
         // Each retry is an independent workflow, even after rejection by the same seat.
@@ -85,6 +103,8 @@ public sealed class SeatHandoff
         workflow.UpdateRecommendations([new HandoffRecommendation(Flight.Callsign,
             from.ToString(), to.ToString(), string.Empty, $"Training handoff {from} → {to}.")
             { TrackId = Id.ToString(System.Globalization.CultureInfo.InvariantCulture) }], now);
+        Interrupted = null;
+        offeredIn = phase;
         Target = to;
         lastEvent = now;
         Reason = string.Empty;
@@ -112,7 +132,11 @@ public sealed class SeatHandoff
         lastEvent = now;
         Reason = string.Empty;
         if (status == AccHandoffStatus.Completed) Owner = by;
-        if (status == AccHandoffStatus.Rejected) Reason = "Handoff rejected; original owner retained.";
+        if (status == AccHandoffStatus.Rejected)
+        {
+            Interrupted = new(by, offeredIn, now, HandoffInterruption.Rejected);
+            Reason = "Handoff rejected; original owner retained.";
+        }
         if (status != AccHandoffStatus.Accepted) Clear();
         return true;
     }
@@ -125,12 +149,16 @@ public sealed class SeatHandoff
         lastEvent = now;
         if (!connected || clearancePending)
         {
+            if (Target is { } target)
+                Interrupted = new(target, offeredIn, now, !connected
+                    ? HandoffInterruption.Disconnected : HandoffInterruption.Clearance);
             Clear();
             return Fail(!connected ? "Communication unavailable; reconnect and coordinate again."
                 : "Resolve outstanding clearance before transfer.");
         }
         if (Pending is { } pending && now - pending.CreatedAtUtc >= TimeSpan.FromMinutes(1))
         {
+            Interrupted = new(Target!.Value, offeredIn, now, HandoffInterruption.Expired);
             Clear();
             return Fail("Handoff expired; request a new offer.");
         }

@@ -68,6 +68,9 @@ public sealed partial class FlightAutomation
         CanTransfer(target, now) && Handoffs.Offer(Handoffs.Owner, target, Session.Phase, now,
             Clearances.BlocksHandoff, Clearances.Connected);
 
+    public bool Reject(long id, ControllerPosition by, DateTimeOffset now) =>
+        id == Handoffs.Id && Handoffs.Target == by && InOrder(now) && Handoffs.Reject(id, by, now);
+
     public bool Accept(long id, ControllerPosition by, DateTimeOffset now) =>
         id == Handoffs.Id && Handoffs.Target == by && CanTransfer(by, now) &&
         Handoffs.Accept(id, by, now, Clearances.BlocksHandoff, Clearances.Connected);
@@ -201,9 +204,9 @@ public sealed partial class FlightAutomation
         CoordinateAirspace(now, ref managed);
         AnnounceAirspace(language, ref message);
 
-        if (propose && !managed && !Handoffs.IsPending && call is not null &&
-            Handoffs.Owner != call.Seat && Clearances.Connected && !Clearances.BlocksHandoff)
+        if (propose && !managed && !Handoffs.IsPending && call is not null && Handoffs.Owner != call.Seat)
             Offer(call.Seat, now);
+        RecoverHandoff(managed, now, language, ref message);
 
         if (call is null && !withdrawn && string.IsNullOrWhiteSpace(message)) return null;
         call ??= Session.Contact(now, language);
