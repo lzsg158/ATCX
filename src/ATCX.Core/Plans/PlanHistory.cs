@@ -7,6 +7,10 @@ namespace ATCX.Core.Plans;
 /// <summary>Explicit, append-only local saves of parsed plan fields. No raw OFP, account or fetch URI.</summary>
 public sealed class PlanHistory(string directory)
 {
+    private sealed record Snapshot(int Schema, string Revision, PlanDraft Draft);
+    private static string Revision(PlanDraft draft) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(draft)));
+
     private static bool ValidKey(string key) =>
         Regex.IsMatch(key, @"\A[0-9]{17}-[A-Z]{4}-[A-Z]{4}-[a-f0-9]{32}\.json\z");
 
@@ -20,7 +24,7 @@ public sealed class PlanHistory(string directory)
         var nav = draft.Plan.Navigation;
         var timestamp = DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
         var key = $"{timestamp}-{nav.Origin!.ToUpperInvariant()}-{nav.Destination!.ToUpperInvariant()}-{Guid.NewGuid():N}.json";
-        var data = JsonSerializer.SerializeToUtf8Bytes(draft);
+        var data = JsonSerializer.SerializeToUtf8Bytes(new Snapshot(1, Revision(draft), draft));
         if (data.Length > PlanDraft.MaxBytes) throw new InvalidDataException("快照过大。");
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, key);
@@ -40,7 +44,18 @@ public sealed class PlanHistory(string directory)
         if (!ValidKey(key)) throw new ArgumentException("快照编号不可用。");
         await using var source = File.OpenRead(Path.Combine(directory, key));
         var text = await PlanDraft.ReadLimitedAsync(source, token).ConfigureAwait(false);
-        var draft = JsonSerializer.Deserialize<PlanDraft>(text) ?? throw new InvalidDataException();
+        using var document = JsonDocument.Parse(text);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object) throw new InvalidDataException();
+        PlanDraft draft;
+        if (root.TryGetProperty("Schema", out _) || root.TryGetProperty("Draft", out _))
+        {
+            var snapshot = root.Deserialize<Snapshot>();
+            if (snapshot is not { Schema: 1, Draft: not null } || snapshot.Revision != Revision(snapshot.Draft))
+                throw new InvalidDataException("快照版本不支持或内容损坏。");
+            draft = snapshot.Draft;
+        }
+        else draft = root.Deserialize<PlanDraft>() ?? throw new InvalidDataException(); // Legacy plain draft.
         Validate(draft);
         return draft;
     }

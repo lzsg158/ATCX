@@ -79,9 +79,16 @@ public partial class PlanWindow : Window
         Detail.Text = "正在读取 SimBrief…";
         await RunAsync(async token =>
         {
-            var loaded = await Task.Run(() => new SimBriefReader().FetchAsync(kind, account, id, token), token);
+            var result = await new SimBriefReader().RefreshAsync(draft, kind, account, id, token);
             token.ThrowIfCancellationRequested();
-            ShowDraft(loaded);
+            if (result.Failure == RefreshFailure.None) ShowDraft(result.Draft!);
+            else Detail.Text = (result.Failure switch
+            {
+                RefreshFailure.Account => "账号、授权或历史编号不可用。",
+                RefreshFailure.Network => "网络或服务异常。",
+                RefreshFailure.Timeout => "读取超时。",
+                _ => "返回计划不完整或损坏。"
+            }) + "保留原内容，可重试、打开本机快照或手输航路。";
         });
     }
 
