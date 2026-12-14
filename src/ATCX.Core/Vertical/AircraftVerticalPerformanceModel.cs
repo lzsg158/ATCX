@@ -39,7 +39,7 @@ public sealed record AircraftVerticalPerformanceEstimate(
     AircraftPerformanceStatus Status,
     double? EstimatedVerticalSpeedFpm,
     double? EstimatedMinutesToTargetAltitude,
-    double? EstimatedTopOfDescentNm,
+    double? EstimatedDescentDistanceNm,
     double? EstimatedMinutesToTod,
     double? AlongTrackGroundSpeedKnots,
     bool IsClearance,
@@ -212,6 +212,6 @@ public sealed class AircraftVerticalPerformanceModel
 
     private static AircraftVerticalPerformanceEstimate Result(
         string callsign, string aircraft, AircraftPerformanceStatus status,
-        double? rate, double? minutes, double? tod, double? minutesToTod, double? gs, string message) =>
-        new(callsign, aircraft, status, rate, minutes, tod, minutesToTod, gs, false, message);
+        double? rate, double? minutes, double? descentDistance, double? minutesToTod, double? gs, string message) =>
+        new(callsign, aircraft, status, rate, minutes, descentDistance, minutesToTod, gs, false, message);
 }
