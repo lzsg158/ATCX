@@ -220,7 +220,7 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 ### Repository and CI state verified
 
 - `main` remains `6b53e416df8b9ed7e6619d12256af4f1998a7760`; PR #30 candidate is 224 commits ahead of main. No code from the joint candidate has been merged into main.
-- PR #1–#30: all 30 remain open Draft; 0 merged.
+- All 25 PRs currently listed by GitHub remain open Draft; 0 merged.
 - Current sections 1–9: 68 checklist items have code/CI evidence, 63 remain open (131 total). This is not a product-completion percentage.
 - PR #30 CI passed: Release 1215/1215, 0 warnings / 0 errors; voice scorer 6/6, installer policy 5/5, packaging 8/8; Windows WPF smoke and Windows Runner installer lifecycle passed.
 - PR #13 latest head is `1450d027`, but PR #30/report still pins Work Traffic `34aa1d49`; the latest Work commit is not in the joint candidate.
