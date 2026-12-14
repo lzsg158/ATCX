@@ -5,13 +5,23 @@ namespace ATCX.Core.Traffic;
 /// <summary>Link only when a trusted adapter has an explicit object association for this session.</summary>
 public sealed record TrafficSample(AccRadarTrack Track, string? AircraftModel = null, uint? LinkedSimObjectId = null)
 {
+    public static bool KnownAiState(string? state) => state?.Trim().ToLowerInvariant() is
+        "init" or "sleep" or "flt plan" or "startup" or "preflight support" or "clearance" or
+        "push back 1" or "push back 2" or "pre taxi out" or "taxi out" or "takeoff 1" or "takeoff 2" or
+        "t&g depart" or "enroute" or "pattern" or "landing" or "rollout" or "go around" or "taxi in" or
+        "shutdown" or "postflight support" or "waypoint" or "takeoff" or "taxi";
+
+    internal bool MotionSuspect { get; init; }
     public string? AiTrafficState { get; init; }
 }
 public enum OriginConfidence { Own, Unverified, ProviderReported, Corroborated, Conflicting }
 public enum TrafficLoss { Withdrawn, Expired }
 public sealed record InactiveTraffic(string TrackId, DateTimeOffset LastSeenUtc, TrafficLoss Reason);
 public sealed record TrafficTarget(AccRadarTrack Track, string? AircraftModel, string PositionProvider,
-    OriginConfidence Confidence, IReadOnlyList<string> OriginProviders, DateTimeOffset? RecoveredAtUtc);
+    OriginConfidence Confidence, IReadOnlyList<string> OriginProviders, DateTimeOffset? RecoveredAtUtc)
+{
+    public bool MotionSuspect { get; init; }
+}
 
 public sealed class TrafficSnapshot
 {
@@ -196,11 +206,28 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
                      (retained.AircraftModel != null && sample.AircraftModel != null &&
                       !Ids.Equals(retained.AircraftModel, sample.AircraftModel))))
                     identityFloor[id] = t.UpdatedAtUtc;
-                next[id] = sample with { Track = t with { TrackId = id, Callsign = t.Callsign.Trim() } };
+                next[id] = sample with
+                {
+                    Track = t with { TrackId = id, Callsign = t.Callsign.Trim() },
+                    MotionSuspect = retained != null && Discontinuous(retained, t)
+                };
             }
             feeds[provider] = new(stamp, next);
             Reconcile(now, stamp);
         }
+    }
+
+    // Generous simulation bounds. A jump stays visible but cannot produce a
+    // warning until a later consistent fix. Repeated metadata is not a new fix.
+    private static bool Discontinuous(TrafficSample prior, AccRadarTrack next)
+    {
+        var previous = prior.Track;
+        var seconds = (next.UpdatedAtUtc - previous.UpdatedAtUtc).TotalSeconds;
+        return (seconds <= 0 && prior.MotionSuspect) ||
+            !Ids.Equals(previous.Callsign, next.Callsign.Trim()) ||
+            AccConflictDetector.DistanceNm(previous.Position, next.Position) > .2 + seconds * 1500 / 3600 ||
+            Math.Abs(previous.AltitudeFeet - next.AltitudeFeet) > 200 + seconds * 500 ||
+            Math.Abs((previous.GroundSpeedKnots ?? 0) - (next.GroundSpeedKnots ?? 0)) > 40 + seconds * 30;
     }
 
     private static bool ValidRate(double? rate) => rate == null || double.IsFinite(rate.Value);
@@ -270,7 +297,7 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
             var winners = rows.Select(g => g.OrderByDescending(x => x.Sample.Track.UpdatedAtUtc)
                 .ThenByDescending(x => x.Provider == Native).ThenBy(x => x.Provider, Ids).First()).ToArray();
             var nativeProofs = rows.SelectMany(g => g).Where(x => x.Provider == Native &&
-                    !string.IsNullOrWhiteSpace(x.Sample.AiTrafficState))
+                    TrafficSample.KnownAiState(x.Sample.AiTrafficState))
                 .Select(x => new TrafficEvidence(x.Sample.Track.TrackId, x.Sample.Track.Callsign,
                     AccTrafficSource.AiAircraft, "SimConnect.AI", x.Sample.Track.UpdatedAtUtc));
             var proofs = evidence.Concat(nativeProofs).Concat(rows.SelectMany(g => g)
@@ -298,7 +325,10 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
                     _ => sources.Length > 1 ? OriginConfidence.Corroborated : OriginConfidence.ProviderReported
                 };
                 return new TrafficTarget(track, x.Sample.AircraftModel, x.Provider, confidence,
-                    Array.AsReadOnly(sources), history[id].Recovery);
+                    Array.AsReadOnly(sources), history[id].Recovery)
+                {
+                    MotionSuspect = x.Sample.MotionSuspect
+                };
             }).ToArray();
             var inactive = history.Where(x => x.Value.Loss != null)
                 .Select(x => new InactiveTraffic(x.Key, x.Value.Seen, x.Value.Loss!.Value)).ToArray();

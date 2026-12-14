@@ -51,6 +51,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     private (string Label, string Model, DateTimeOffset Stamp)? userIdentity;
     private uint nextEntry = 1;
     private bool completeSequence;
+    private bool positionsComplete, metadataChanged;
     private const uint SimConnectObjectTypeAircraft = 2;
     private const uint TrafficSearchRadiusMeters = 200_000;
     private const uint TrafficRefreshMilliseconds = 2_000;
@@ -250,6 +251,11 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
                 var dispatchHr = native.SimConnect_CallDispatch(handle, DispatchCallback, IntPtr.Zero);
                 if (dispatchHr < HResultOk)
                     Marshal.ThrowExceptionForHR(dispatchHr);
+                if (positionsComplete && metadataChanged)
+                {
+                    metadataChanged = false;
+                    TrafficUpdated?.Invoke(this, trafficSnapshot.Values.ToArray());
+                }
                 if (DateTimeOffset.UtcNow >= nextTrafficRequestUtc)
                 {
                     if (traffic) TryOptional(() => RequestTrafficSnapshot(handle), "AI");
@@ -535,6 +541,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         foreach (var (id, row) in trafficSnapshot.ToArray())
             if (!ATCX.Core.Acc.TrafficAttribution.Fresh(row.ReceivedAtUtc, requestedAt)) trafficSnapshot.Remove(id);
         trafficRequest = trafficRequest >= uint.MaxValue - 5 ? 100 : trafficRequest + 3;
+        positionsComplete = metadataChanged = false;
         reportedObjects.Clear();
         models.Clear();
         states.Clear();
@@ -578,7 +585,10 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         if (id == UserObjectId || model.Length == 0) return;
         models[id] = (label, model);
         if (trafficSnapshot.TryGetValue(id, out var row) && row.ReceivedAtUtc == requestedAt && row.Callsign == label)
+        {
             trafficSnapshot[id] = row with { AircraftModel = model };
+            metadataChanged = true;
+        }
     }
 
     // Optional, sweep-local evidence. Neither an object number nor an ATC label
@@ -592,14 +602,13 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         if (id == UserObjectId || label.Length == 0 || !KnownAiState(state)) return;
         states[id] = (label, state);
         if (trafficSnapshot.TryGetValue(id, out var row) && row.ReceivedAtUtc == requestedAt && row.Callsign == label)
+        {
             trafficSnapshot[id] = row with { AiTrafficState = state };
+            metadataChanged = true;
+        }
     }
 
-    internal static bool KnownAiState(string state) => state.Trim().ToLowerInvariant() is
-        "init" or "sleep" or "flt plan" or "startup" or "preflight support" or "clearance" or
-        "push back 1" or "push back 2" or "pre taxi out" or "taxi out" or "takeoff 1" or "takeoff 2" or
-        "t&g depart" or "enroute" or "pattern" or "landing" or "rollout" or "go around" or "taxi in" or
-        "shutdown" or "postflight support" or "waypoint" or "takeoff" or "taxi";
+    internal static bool KnownAiState(string state) => ATCX.Core.Traffic.TrafficSample.KnownAiState(state);
 
     private void DispatchTrafficData(IntPtr data, uint size)
     {
@@ -625,6 +634,8 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             trafficSnapshot[id] = row;
         }
         if (entry != total) return;
+        positionsComplete = true;
+        metadataChanged = false;
         if (completeSequence)
             foreach (var missing in trafficSnapshot.Keys.Where(k => !reportedObjects.Contains(k)).ToArray())
                 trafficSnapshot.Remove(missing);

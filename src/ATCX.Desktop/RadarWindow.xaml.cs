@@ -11,7 +11,8 @@ public partial class RadarWindow : Window
     private readonly Dictionary<string, AccRadarTrack> tracks = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<GeoPoint> routePath = [];
     private double rangeNm = 80;
-    private AccRadarAutomationMonitor? automationMonitor;
+    private AccRadarAutomationMonitor? automationMonitor = new(new AccSectorDirectory([]));
+    private bool hasSweep;
     private AccRouteTracker? routeTracker;
     private string? ownAircraftAssignedRoute;
     private readonly Dictionary<string, string> sectorByTrack = new(StringComparer.OrdinalIgnoreCase);
@@ -133,11 +134,12 @@ public partial class RadarWindow : Window
     internal void RefreshPicture()
     {
         var snapshot = picture.Read();
-        if (usePicture && rendered.Count == snapshot.Targets.Count &&
+        if (usePicture && hasSweep == snapshot.HasRecentSweep && rendered.Count == snapshot.Targets.Count &&
             rendered.Zip(snapshot.Targets).All(pair => pair.First.Track == pair.Second.Track &&
-                pair.First.AircraftModel == pair.Second.AircraftModel)) return;
+                pair.First.AircraftModel == pair.Second.AircraftModel && pair.First.MotionSuspect == pair.Second.MotionSuspect)) return;
         usePicture = true;
         rendered = snapshot.Targets;
+        hasSweep = snapshot.HasRecentSweep;
         var hadOwn = tracks.Values.Any(t => t.Source == AccTrafficSource.OwnAircraft);
         foreach (var t in tracks.Values.Where(t => t.Source != AccTrafficSource.TrainingTarget).ToArray())
             tracks.Remove(t.TrackId);
@@ -240,11 +242,19 @@ public partial class RadarWindow : Window
             return;
         }
 
-        var orderedTracks = tracks.Values.ToArray();
-        var now = DateTimeOffset.UtcNow;
-        // Ownship and nearby callbacks are asynchronous. Attribution identifies individual
-        // targets, not full coverage; even a fresh display cache cannot certify this frame.
-        var snapshot = automationMonitor.Evaluate(orderedTracks, now, coverage: null);
+        var instant = DateTimeOffset.UtcNow;
+        var own = tracks.Values.FirstOrDefault(t => t.Source == AccTrafficSource.OwnAircraft);
+        var eligible = rendered.Where(t => SeatTraffic.Eligible(t, instant)).Select(t => t.Track.TrackId)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var orderedTracks = tracks.Values.Where(t => usePicture
+                ? eligible.Contains(t.TrackId) || t.Source == AccTrafficSource.TrainingTarget
+                : t.Source == AccTrafficSource.TrainingTarget)
+            .OrderBy(t => t.Source == AccTrafficSource.OwnAircraft ? -1 :
+                own == null ? 0 : AccConflictDetector.DistanceNm(own.Position, t.Position))
+            .Take(SeatTraffic.MaxPredictionTracks).ToArray();
+        var degraded = usePicture && (!hasSweep || own == null || tracks.Count != orderedTracks.Length);
+        // A native sweep is not an independent full-coverage authorization.
+        var snapshot = automationMonitor.Evaluate(orderedTracks, instant, coverage: null);
         for (var i = 0; i < snapshot.Assignments.Count && i < orderedTracks.Length; i++)
         {
             var assignment = snapshot.Assignments[i];
@@ -261,14 +271,20 @@ public partial class RadarWindow : Window
         var pending = handoffs.Count(x => x.Status == AccHandoffStatus.Pending);
         AutomationText.Text = $"扇区归属 {snapshot.Assignments.Count(x => x.SectorId is not null)}/{tracks.Count} · 移交建议 {snapshot.Handoffs.Count}";
         ConflictStatusText.Text = $"冲突：紧急 {emergency} · 警告 {warnings} · 注意 {cautions} · 信息 {information}";
+        if (degraded) ConflictStatusText.Text += " · 降级，仅显示可信局部交通";
         ConflictStatusText.Foreground = emergency > 0 || warnings > 0
             ? new SolidColorBrush(Color.FromRgb(248, 113, 113))
-            : cautions > 0 ? new SolidColorBrush(Color.FromRgb(251, 191, 36))
+            : cautions > 0 || degraded ? new SolidColorBrush(Color.FromRgb(251, 191, 36))
             : new SolidColorBrush(Color.FromRgb(134, 239, 172));
         HandoffStatusText.Text = pending == 0 ? "移交：无待处理项目" :
             "待移交：" + string.Join("；", handoffs.Where(x => x.Status == AccHandoffStatus.Pending)
                 .Select(x => $"{x.Callsign} #{x.TrackId} → {x.ToSectorId} ({x.Frequency})").Take(3));
         EvaluateRouteTracking();
+        if (degraded)
+        {
+            ControlAdvisoryText.Text = "冲突建议暂停：覆盖未核实，请人工复核。";
+            return;
+        }
         var review = automationMonitor.Resolution;
         ControlAdvisoryText.Text = review is null ||
             (review.Status == AccResolutionStatus.CandidateForReview && !automationMonitor.IsCurrentForReview(review, DateTimeOffset.UtcNow))
@@ -328,7 +344,7 @@ public partial class RadarWindow : Window
             }
         }
 
-        foreach (var alert in conflictAlerts)
+        foreach (var alert in conflictAlerts.OrderByDescending(x => x.Level).Take(32))
         {
             if (alert.TrackIdA is null || alert.TrackIdB is null ||
                 !tracks.TryGetValue(alert.TrackIdA, out var a) || !tracks.TryGetValue(alert.TrackIdB, out var b)) continue;

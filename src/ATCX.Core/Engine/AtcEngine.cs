@@ -11,7 +11,7 @@ public sealed class AtcEngine
         var traffic = SeatTraffic.Read(picture, request.Position, now);
         return Process(request, aircraft, context with
         {
-            TrafficPictureFresh = context.TrafficPictureFresh && !traffic.Degraded
+            TrafficPictureFresh = context.TrafficPictureFresh && !traffic.Degraded && traffic.Alerts.Count == 0
         });
     }
 
