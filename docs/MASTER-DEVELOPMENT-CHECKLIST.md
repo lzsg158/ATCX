@@ -41,7 +41,8 @@
 - [x] Stale route/position/traffic/weather guards in baseline vertical engine — `parallel/i-integration`.
 - [x] Cruise altitude deviation monitor implemented with 8 regression tests on the controlled feature branch (CI passed).
 - [ ] Integrate the reviewed cruise altitude monitor into the canonical integration branch through an approved PR.
-- [ ] Explicit cleared-altitude capture, revision and expiry semantics.
+- [x] Explicit cleared-altitude lifecycle manager implemented on the controlled feature branch: issue, amend, revoke, expiry, revision conflict protection and audit history (17 focused test cases; CI passed).
+- [ ] Integrate the clearance lifecycle manager with ATC Core / Vertical Management and persistent storage through an approved integration change.
 - [ ] Aircraft-aware climb/descent performance model; do not treat generic 3:1 as aircraft guidance.
 - [ ] TOD recomputation on route, wind, speed, altitude or destination changes.
 - [ ] Published STAR/approach altitude and speed constraints.
@@ -146,8 +147,8 @@
 ## Current execution focus
 
 1. Cruise altitude monitor implemented and CI-verified on the controlled feature branch; canonical integration remains pending review.
-2. Next: explicit cleared-altitude capture, revision and expiry semantics.
-3. Then: vertical safety/edge-case tests and ACC/Approach handoff integration.
+2. Clearance lifecycle manager implemented and CI-verified; ATC Core integration and durable persistence remain pending.
+3. Next: integrate active clearance lookup with Vertical Management and add clearance-to-advisory safety tests.
 4. Then: voice diagnostics and text fallback.
 5. Then: traffic/ground integration and full-flight acceptance.
 
@@ -156,3 +157,5 @@
 - 2026-12-14: Initial consolidated checklist based on repository/branch/PR/CI inspection. Completed marks indicate code foundations only unless explicitly stated; all live MSFS/provider acceptance remains open.
 
 - 2026-12-14: CruiseAltitudeMonitor implemented on `feature/atcx-master-roadmap-vertical`; 8 focused tests added; GitHub Actions run #49295781161 succeeded. Not yet merged into canonical integration.
+
+- 2026-12-14: AltitudeClearanceManager implemented with issue/amend/revoke/expiry, revision-based stale-write protection, concurrency lock and immutable revision history. Added 17 focused test cases. GitHub Actions run #49299462777 succeeded; 341 total tests passed. Two initial xUnit analyzer warnings were fixed and the final run completed without build/test warnings.
