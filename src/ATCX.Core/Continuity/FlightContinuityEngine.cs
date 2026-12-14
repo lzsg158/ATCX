@@ -50,7 +50,13 @@ public sealed class FlightContinuityEngine
         var observation = Inputs.Observe(now);
         var mode = (observation.Mode, Navigation.Compare(Flight), language, NearTarget(observation));
         if (evidenceSource != observation.Mode || observation.Sample is null)
+        {
             ResetEvidence();
+            // Each source has its own timestamp stream. Never require a replacement
+            // adapter's clock/sample sequence to be newer than the failed source's last frame.
+            // The phase-entry timestamp still rejects evidence predating the current phase.
+            lastSample = null;
+        }
         evidenceSource = observation.Mode;
         var changed = observation.Sample is { } sample && AutoAdvance(sample, now);
         if (!changed && mode == previous && lastContact is { } last && now >= last &&
