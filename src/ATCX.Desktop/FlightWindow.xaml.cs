@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using ATCX.Audio.Windows;
 using ATCX.Core.Continuity;
+using ATCX.Core.Vertical;
 using ATCX.Core.Engine;
 using ATCX.Speech.Audio;
 using ATCX.Speech.Doubao;
@@ -26,6 +27,8 @@ public partial class FlightWindow : Window
     private ISimulationController? controller;
     private ISimulationRunwayProvider? runwayProvider;
     private SimulationControllerDriver? driver;
+    private IVerticalSimulationSource? verticalEvidenceSource;
+    private byte[]? lastAltitudeAudit;
     private FlightSample? latest;
     private FlightSample? latestAircraftAdapter;
     private readonly List<IAircraftTelemetryAdapter> aircraftAdapters = new();
@@ -58,6 +61,15 @@ public partial class FlightWindow : Window
         ArgumentNullException.ThrowIfNull(provider);
         if (session is not null) throw new InvalidOperationException("Register the runway provider before starting a flight.");
         runwayProvider = provider;
+    }
+
+    /// <summary>Optional verified simulation telemetry and route-data adapter.
+    /// This provider cannot issue controller instructions.</summary>
+    public void RegisterVerticalEvidence(IVerticalSimulationSource source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (session is not null) throw new InvalidOperationException("Register the vertical evidence source before starting.");
+        verticalEvidenceSource = source;
     }
 
     public void Publish(FlightSample? sample)
@@ -114,6 +126,7 @@ public partial class FlightWindow : Window
         checkpoint = null;
         ResumeButton.IsEnabled = false;
         driver = new SimulationControllerDriver(session, controller, runwayGate, resumedAt: sender == ResumeButton ? now : null);
+        lastAltitudeAudit = null;
         var bindingFailed = runwayProvider is not null && !driver.BindRunwayRecovery(runwayProvider, now);
         if (aircraftAdapters.Count > 0)
         {
@@ -150,6 +163,11 @@ public partial class FlightWindow : Window
         var now = DateTimeOffset.UtcNow;
         // Ending a session withdraws authority; unconfirmed runway motion remains protected.
         driver?.Close(now);
+        if (driver is { } closing && closing.Automation.Clearances.AltitudeAudit.Count > 0)
+        {
+            try { lastAltitudeAudit = closing.Automation.Clearances.ExportAltitudeAudit(now); }
+            catch (InvalidOperationException) { lastAltitudeAudit = null; }
+        }
         var pending = driver?.Automation.Clearances.RunwayRecoveryPending == true;
         if (session is { Phase: not FlightPhase.Parked })
         {
@@ -164,6 +182,7 @@ public partial class FlightWindow : Window
         adapterCoordinator = null;
         session = null;
         driver = null;
+        VerticalStatus.Text = "垂直监控待机 / Vertical advisory standby";
         if (coordinator is not null)
         {
             try { await coordinator.DisposeAsync(); }
@@ -174,6 +193,42 @@ public partial class FlightWindow : Window
         Summary.Text = pending
             ? "会话已结束，未核验的遗留跑道仍锁定  /  SESSION ENDED: UNVERIFIED RUNWAY HOLD REMAINS"
             : "会话已结束  /  SESSION ENDED";
+    }
+
+    /// <summary>Explicit host-controlled restore, from the trusted archive for
+    /// this simulator scenario only; not a UI/pilot file import. Restores history and
+    /// replay floor, not a controller's active authority.</summary>
+    public bool TryRestoreTrustedAltitudeAudit(ReadOnlySpan<byte> archive, bool confirmed) =>
+        controller is not null && driver is not null &&
+        driver.Automation.Clearances.TryRestoreAltitudeAudit(archive, DateTimeOffset.UtcNow, confirmed);
+
+    private async void SaveAltitudeAudit(object sender, RoutedEventArgs e)
+    {
+        var cn = Selected == AtcLanguage.ChineseMandarin;
+        if (driver?.Automation.Clearances.AltitudeAudit.Count is not (> 0) && lastAltitudeAudit is null)
+        {
+            Feedback.Text = cn ? "没有可保存的高度审计。" : "No altitude audit to save.";
+            return;
+        }
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            FileName = "ATCX-Altitude-Audit.json", Filter = "JSON (*.json)|*.json",
+            AddExtension = true, OverwritePrompt = true
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            var bytes = driver?.Automation.Clearances.ExportAltitudeAudit(DateTimeOffset.UtcNow) ?? lastAltitudeAudit;
+            if (bytes is null) return;
+            await System.IO.File.WriteAllBytesAsync(dialog.FileName, bytes);
+            Feedback.Text = cn ? "已保存历史审计，不含可恢复的有效许可。" :
+                "Historical audit saved; no active clearance can be restored.";
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Feedback.Text = cn ? "无法保存高度审计，请核对时间及文件位置。" :
+                "Could not save the altitude audit. Check the clock and file location.";
+        }
     }
 
     private void SwitchLanguage(object sender, SelectionChangedEventArgs e)
@@ -227,7 +282,37 @@ public partial class FlightWindow : Window
     {
         if (session is null || driver is null) return;
         session.Navigation = CurrentPlan();
-        if (driver.Tick(DateTimeOffset.UtcNow, Selected) is { } call) Display(call);
+        var now = DateTimeOffset.UtcNow;
+        if (driver.Tick(now, Selected) is { } call) Display(call);
+        ShowVertical(now);
+    }
+
+    private void ShowVertical(DateTimeOffset now)
+    {
+        if (driver is null) return;
+        var vertical = driver.Automation.EvaluateVertical(now, verticalEvidenceSource);
+        var zh = Selected == AtcLanguage.ChineseMandarin;
+        var label = zh ? "垂直监控（仅供模拟参考，非许可）：" : "Vertical advisory (simulation only, not a clearance): ";
+        var state = vertical.AwaitingReentry
+            ? (zh ? "复飞后等待重新协调。" : "Awaiting coordination after go-around.")
+            : vertical.Compliance.Plan.Status switch
+            {
+                VerticalAdvisoryStatus.Ready => zh ? "已核对当前数据。" : "Current inputs reviewed.",
+                VerticalAdvisoryStatus.HoldCurrentClearance => zh ? "没有适用许可；继续报告与协调。" : "No applicable clearance; continue reporting and coordination.",
+                VerticalAdvisoryStatus.NotApplicable => zh ? "当前阶段不适用。" : "Not applicable at this phase.",
+                _ => zh ? "数据未核验；继续报告与协调。" : "Unverified data; continue reporting and coordination."
+            };
+        if (vertical.Compliance.Cruise?.DeviationFeet is { } deviation)
+            state += zh ? $" 巡航偏差 {deviation:+0.#;-0.#;0} ft。" : $" Cruise deviation {deviation:+0.#;-0.#;0} ft.";
+        if (vertical.Tod?.EstimatedTopOfDescentNm is { } nm)
+        {
+            state += zh ? $" 估算 TOD 距目的地 {nm:0.#} NM。" : $" Estimated TOD {nm:0.#} NM from destination.";
+            if (vertical.Tod.EstimatedMinutesToTod is { } minutes)
+                state += zh ? $" 预计 {minutes:0.#} 分钟。" : $" Estimated in {minutes:0.#} min.";
+        }
+        if ((int)vertical.Compliance.Alerts != 0)
+            state += zh ? " 存在高度或速度事项，需复核。" : " Review altitude or speed observations.";
+        VerticalStatus.Text = label + state;
     }
 
     private void PilotKey(object sender, KeyEventArgs e)
@@ -248,7 +333,9 @@ public partial class FlightWindow : Window
         Feedback.Text = "";
         Write("PILOT", input);
         session.Navigation = CurrentPlan();
-        Display(driver.Receive(input, Selected, DateTimeOffset.UtcNow));
+        var now = DateTimeOffset.UtcNow;
+        Display(driver.Receive(input, Selected, now));
+        ShowVertical(now);
     }
 
     private void Write(string source, string text)

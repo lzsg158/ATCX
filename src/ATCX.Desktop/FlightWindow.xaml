@@ -59,12 +59,17 @@
     <Button Content="开始航班" x:Name="StartButton" Click="StartFlight"/>
     <Button Content="确认恢复" x:Name="ResumeButton" IsEnabled="False" Click="StartFlight" ToolTip="恢复本窗口上一次结束的同一航班阶段，不恢复旧遥测或许可。"/>
     <Button x:Name="EndButton" Content="结束训练" Click="EndFlight"/>
+    <Button Content="保存高度审计 / Save audit" Click="SaveAltitudeAudit"/>
     <CheckBox x:Name="Speak" Content="豆包播报（发送管制文本，可能收费）" Unchecked="Mute"/>
     <TextBlock x:Name="AudioInfo" Margin="12,0" Foreground="#67E8F9" Text="仅文字"/>
    </WrapPanel>
   </StackPanel>
   <Border Grid.Row="2" Padding="10" Background="#1B3447" CornerRadius="5">
+   <StackPanel>
    <TextBlock x:Name="Summary" Text="等待开始  /  STANDBY" TextWrapping="Wrap" Foreground="#A5F3FC" FontWeight="SemiBold"/>
+    <TextBlock x:Name="VerticalStatus" Text="垂直监控待机 / Vertical advisory standby" TextWrapping="Wrap"
+      Margin="0,4,0,0" Foreground="#FCD48A"/>
+   </StackPanel>
   </Border>
   <TextBox x:Name="Transcript" Grid.Row="3" Margin="0,8" IsReadOnly="True" TextWrapping="Wrap"
    VerticalScrollBarVisibility="Auto" FontSize="14" Padding="12" Background="#101B2C"/>
