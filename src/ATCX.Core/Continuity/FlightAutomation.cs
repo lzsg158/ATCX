@@ -10,11 +10,12 @@ namespace ATCX.Core.Continuity;
 public enum FlightMilestoneKind
 {
     PushbackStarted, PushbackStopped, TaxiOutStarted, HoldingPoint, TakeoffRoll,
-    RejectedTakeoff, ApproachEstablished, FinalEstablished, GoAround, RunwayVacated, ParkedAtStand
+    RejectedTakeoff, ApproachEstablished, FinalEstablished, GoAround, RunwayVacated, ParkedAtStand,
+    CrossingStarted, CrossingCompleted
 }
 
 public sealed record FlightMilestone(FlightIdentity Flight, long Sequence, FlightObservation Observation,
-    FlightMilestoneKind Kind);
+    FlightMilestoneKind Kind, string? Airport = null, string? Runway = null);
 
 /// <summary>
 /// One simulation flight event loop. Call Tick even while idle. FlightContact.Seat
@@ -49,7 +50,7 @@ public sealed partial class FlightAutomation
         Runway = runway ?? new();
         Handoffs = resumedAt is { } at ? SeatHandoff.Restore(session, at) : new(session.Flight);
         Clearances = new(session, () => Handoffs.Owner,
-            () => Handoffs.IsPending || SectorTransferPending, () => Handoffs.Id, routeVerified);
+            () => Handoffs.IsPending || SectorTransferPending, () => Handoffs.Id, routeVerified, Runway);
         lastEvent = lastMilestone = resumedAt;
     }
 
@@ -98,6 +99,7 @@ public sealed partial class FlightAutomation
         if (!InOrder(now)) return null;
         var before = Session.Phase;
         var report = Session.Tick(now, language);
+        ObserveRunway(before, null, now, language, ref report);
         return Coordinate(report, before != Session.Phase, now, language);
     }
 
@@ -106,7 +108,7 @@ public sealed partial class FlightAutomation
         if (!InOrder(now))
             return Session.Contact(lastEvent ?? now, language, "本次报告已忽略。", "Report ignored.");
         var before = Session.Capture(now);
-        if (Clearances.Current is { Status: ClearanceStatus.AwaitingReadback or ClearanceStatus.Active } current)
+        if (Clearances.Current is { Status: ClearanceStatus.AwaitingReadback or ClearanceStatus.Active or ClearanceStatus.Executing } current)
         {
             var id = Session.Flight.Callsign;
             var words = PilotSpeech.Recognize(text, 1f, language, id);
@@ -116,6 +118,7 @@ public sealed partial class FlightAutomation
         var call = dialogue.Receive(text ?? string.Empty, language, now);
         var proposal = before.Phase != Session.Phase ||
             (!before.AtHoldingPoint && Session.Capture(now).AtHoldingPoint);
+        ReportRunway(before.Phase, now, language, ref call);
         return Coordinate(call, proposal, now, language)!;
     }
 
@@ -145,7 +148,8 @@ public sealed partial class FlightAutomation
         var moving = sample.GroundSpeedKnots > 1;
         FlightContact? call = null;
         if ((!before.IsHolding && !before.Unable) ||
-            e.Kind is FlightMilestoneKind.GoAround or FlightMilestoneKind.RejectedTakeoff)
+            e.Kind is FlightMilestoneKind.GoAround or FlightMilestoneKind.RejectedTakeoff
+                or FlightMilestoneKind.TakeoffRoll or FlightMilestoneKind.RunwayVacated)
         {
             call = (before.Phase, e.Kind, sample.OnGround) switch
             {
@@ -159,7 +163,7 @@ public sealed partial class FlightAutomation
                 (FlightPhase.TaxiOut, FlightMilestoneKind.HoldingPoint, true) when !moving =>
                     Session.GroundReport(true, now, language),
                 (FlightPhase.TaxiOut, FlightMilestoneKind.TakeoffRoll, true)
-                    when before.AtHoldingPoint && moving =>
+                    when moving =>
                     Session.Report(FlightPhase.Takeoff, now, language),
                 (FlightPhase.Takeoff, FlightMilestoneKind.RejectedTakeoff, true) =>
                     Session.Report(FlightPhase.TaxiOut, now, language),
@@ -177,6 +181,7 @@ public sealed partial class FlightAutomation
                 _ => null
             };
         }
+        ObserveRunway(before.Phase, e, now, language, ref call);
         call ??= Session.Contact(now, language, "阶段证据不符，请核对。", "Verify phase evidence.");
         return Coordinate(call, before.Phase != Session.Phase ||
             (!before.AtHoldingPoint && Session.Capture(now).AtHoldingPoint), now, language);

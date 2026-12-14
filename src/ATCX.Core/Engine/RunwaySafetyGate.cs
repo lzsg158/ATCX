@@ -25,6 +25,7 @@ public sealed class RunwaySafetyGate
         public DateTimeOffset LastEvent;
         public DateTimeOffset? ClosedThrough;
         public object? Holder;
+        public int Occupants;
         public bool Crossing, Revoked;
 
         public void Close(DateTimeOffset now)
@@ -60,6 +61,8 @@ public sealed class RunwaySafetyGate
         return true;
     }
 
+    internal static bool Identified(string? airport, string? runway) => TryStrip(airport, runway, out _);
+
     public static bool SameStrip(string airport, string runway, string otherAirport, string otherRunway) =>
         TryStrip(airport, runway, out var left) && TryStrip(otherAirport, otherRunway, out var right) &&
         left == right;
@@ -90,6 +93,7 @@ public sealed class RunwaySafetyGate
         lock (sync)
         {
             if (!strips.TryGetValue(key, out var slot)) return RunwayStatus.Unknown;
+            if (slot.Occupants > 0) return RunwayStatus.Occupied;
             if (now < slot.LastEvent) return RunwayStatus.Stale;
             var status = Assess(airport, runway, slot.Latest, now);
             return status == RunwayStatus.Clear && slot.Holder != null ? RunwayStatus.Reserved : status;
@@ -125,7 +129,12 @@ public sealed class RunwaySafetyGate
             if (!Fresh(evidence, now)) { slot.Close(now); return false; }
             slot.LastEvent = now;
             slot.Latest = evidence;
-            if (!IsClear(key.Airport, c.ActiveRunway!, evidence, now) || (slot.Crossing && !c.TaxiRouteVerified))
+            // Occupancy is expected during movement. Loss of verification, traffic
+            // conflict or provider withdrawal still interrupts authorization.
+            var status = Assess(key.Airport, c.ActiveRunway!, evidence, now);
+            if ((status != RunwayStatus.Clear && !(status == RunwayStatus.Occupied &&
+                    slot.Occupants > 0 && evidence.ConflictingTraffic == false)) ||
+                (slot.Crossing && !c.TaxiRouteVerified))
                 slot.Revoked = true; // even if a new clear sample arrives before the next readback
             return true;
         }
@@ -143,7 +152,37 @@ public sealed class RunwaySafetyGate
     }
 
     internal sealed record Lease(OperationalContext Context, Func<bool> Reserve,
-        Func<DateTimeOffset, bool> Validate, Action<DateTimeOffset> Release);
+        Func<DateTimeOffset, bool> Validate, Func<DateTimeOffset, bool> Intact, Action<DateTimeOffset> Release);
+
+    // A physical hold is independent of the authorization. Even an unauthorized
+    // incursion must exclude competing aircraft; it cannot release another hold.
+    internal sealed record Occupation(bool Authorized, Action<DateTimeOffset> Vacate);
+
+    internal Occupation? Occupy(string airport, string runway, Lease? lease, DateTimeOffset now)
+    {
+        if (!TryStrip(airport, runway, out var key)) return null;
+        lock (sync)
+        {
+            if (!strips.TryGetValue(key, out var slot)) strips[key] = slot = new State();
+            var authorized = slot.Occupants == 0 && lease?.Context.AirportIcao == airport &&
+                lease.Context.ActiveRunway == runway && lease.Validate(now);
+            if (!authorized) slot.Revoked = true;
+            if (now > slot.LastEvent) slot.LastEvent = now;
+            slot.Occupants++;
+            var released = false;
+            void Vacate(DateTimeOffset at)
+            {
+                lock (sync)
+                {
+                    if (released) return;
+                    released = true;
+                    slot.Occupants--;
+                    slot.Close(at < slot.LastEvent ? slot.LastEvent : at);
+                }
+            }
+            return new(authorized, Vacate);
+        }
+    }
 
     internal Lease? Prepare(string airport, string runway, bool crossing, DateTimeOffset now)
     {
@@ -151,7 +190,8 @@ public sealed class RunwaySafetyGate
         lock (sync)
         {
             if (!strips.TryGetValue(key, out var slot) || slot.Latest is not { } initial ||
-                now < slot.LastEvent || slot.Holder != null || !IsClear(airport, runway, initial, now) ||
+                now < slot.LastEvent || slot.Holder != null || slot.Occupants > 0 ||
+                !IsClear(airport, runway, initial, now) ||
                 (crossing && !initial.Context.TaxiRouteVerified)) return null;
 
             // A private identity, not a callsign or a per-flight clearance number.
@@ -160,7 +200,8 @@ public sealed class RunwaySafetyGate
             {
                 lock (sync)
                 {
-                    if (slot.Holder != null || !ReferenceEquals(initial, slot.Latest) || now < slot.LastEvent)
+                    if (slot.Holder != null || slot.Occupants > 0 ||
+                        !ReferenceEquals(initial, slot.Latest) || now < slot.LastEvent)
                         return false;
                     slot.Holder = token;
                     slot.Crossing = crossing;
@@ -189,7 +230,19 @@ public sealed class RunwaySafetyGate
                     slot.Close(at < slot.LastEvent ? slot.LastEvent : at);
                 }
             }
-            return new(initial.Context, Reserve, Validate, Release);
+            bool Intact(DateTimeOffset at)
+            {
+                lock (sync)
+                {
+                    if (slot.Holder != token || slot.Revoked || at < slot.LastEvent) return false;
+                    slot.LastEvent = at;
+                    // Publish already latched every unsafe observation. A quiet
+                    // provider must not extend even an otherwise valid movement.
+                    if (slot.Latest is not { } latest || !Fresh(latest, at)) slot.Revoked = true;
+                    return !slot.Revoked;
+                }
+            }
+            return new(initial.Context, Reserve, Validate, Intact, Release);
         }
     }
 }

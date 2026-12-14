@@ -44,13 +44,15 @@ public sealed class ContinuousFlightTests
         var owners = new HashSet<ControllerPosition> { host.Handoffs.Owner };
         long seq = 0, instructionId = 0;
 
-        FlightContact? Frame(bool ground, int altitude, int rate, int speed, FlightMilestoneKind? kind = null)
+        FlightContact? Frame(bool ground, int altitude, int rate, int speed, FlightMilestoneKind? kind = null,
+            OperationalContext? strip = null)
         {
             now = now.AddSeconds(1);
             var frame = new FlightSample(now, ground, altitude, rate, speed);
             session.Inputs.Publish(FlightSource.Simulator, frame, now);
             var call = kind is { } milestone
-                ? host.Observe(new(Flight, ++seq, session.Inputs.Observe(now), milestone), now, Zh)
+                ? host.Observe(new(Flight, ++seq, session.Inputs.Observe(now), milestone,
+                    strip?.AirportIcao, strip?.ActiveRunway), now, Zh)
                 : host.Tick(now, En);
             if (call is not null)
             {
@@ -99,8 +101,11 @@ public sealed class ContinuousFlightTests
                 Assert.Contains("Correct readback", confirmation.Message);
                 Assert.DoesNotContain("Runway status unverified", confirmation.Message);
                 Assert.False(confirmation.IsOperationalClearance);
+                Assert.False(c.TryComplete(id, context, now));
+                Assert.Equal(ClearanceStatus.Active, c.Current!.Status);
+                Assert.Equal(RunwayStatus.Reserved, host.Runway.Inspect(context.AirportIcao!, instruction.Runway!, now));
             }
-            Assert.True(c.TryComplete(id, context, now));
+            else Assert.True(c.TryComplete(id, context, now));
             Assert.False(c.Current!.IsOperationalClearance);
         }
 
@@ -117,9 +122,13 @@ public sealed class ContinuousFlightTests
         Assert.True(host.Handoffs.IsPending);
         Transfer(ControllerPosition.Tower);
         Exercise(new(ClearanceKind.Takeoff, Runway: "17L"), Origin);
-        Frame(true, 0, 0, 110, FlightMilestoneKind.TakeoffRoll);
+        Frame(true, 0, 0, 110, FlightMilestoneKind.TakeoffRoll, Origin);
+        Assert.Equal(ClearanceStatus.Executing, host.Clearances.Current!.Status);
+        Assert.Equal(RunwayStatus.Occupied, host.Runway.Inspect("ZBAD", "17L", now));
         for (int i = 0; i < 3; i++) Frame(false, 500 + i * 20, 1200, 170);
         Assert.Equal(FlightPhase.Climb, session.Phase);
+        Assert.Equal(ClearanceStatus.Completed, host.Clearances.Current.Status);
+        Assert.Equal(RunwayStatus.Unknown, host.Runway.Inspect("ZBAD", "17L", now));
         Transfer(ControllerPosition.Departure);
         Exercise(new(ClearanceKind.Climb, AltitudeFeet: 18000), Origin);
 
@@ -151,7 +160,11 @@ public sealed class ContinuousFlightTests
         Exercise(new(ClearanceKind.Land, Runway: "19"), destination);
         for (int i = 0; i < 3; i++) Frame(true, 0, 0, 115 - 10 * i);
         Assert.Equal(FlightPhase.Landing, session.Phase);
-        Frame(true, 0, 0, 12, FlightMilestoneKind.RunwayVacated);
+        Assert.Equal(ClearanceStatus.Executing, host.Clearances.Current.Status);
+        Assert.Equal(RunwayStatus.Occupied, host.Runway.Inspect("ZSJN", "19", now));
+        Frame(true, 0, 0, 12, FlightMilestoneKind.RunwayVacated, destination);
+        Assert.Equal(ClearanceStatus.Completed, host.Clearances.Current.Status);
+        Assert.Equal(RunwayStatus.Unknown, host.Runway.Inspect("ZSJN", "19", now));
         Transfer(ControllerPosition.Ground);
         Exercise(new(ClearanceKind.Taxi, "A1"), destination);
         Frame(true, 0, 0, 0, FlightMilestoneKind.ParkedAtStand);

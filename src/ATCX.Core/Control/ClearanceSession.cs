@@ -5,7 +5,7 @@ using ATCX.Core.Engine;
 namespace ATCX.Core.Control;
 
 public enum ClearanceKind { Route, Pushback, Taxi, Cross, Takeoff, Climb, Maintain, Descend, Approach, Land, HoldPosition }
-public enum ClearanceStatus { AwaitingReadback, Active, Completed, Cancelled, Rejected, Expired, Interrupted }
+public enum ClearanceStatus { AwaitingReadback, Active, Completed, Cancelled, Rejected, Expired, Interrupted, Executing }
 public enum ClearanceFailure
 {
     None, OutOfOrder, Busy, WrongOwnerOrPhase, InsufficientEvidence, Unauthorized,
@@ -26,7 +26,7 @@ public sealed record ClearanceRecord(long Id, ClearanceInstruction Instruction, 
 /// <summary>
 /// One session per flight on the flight event loop. Only a trusted simulation controller calls
 /// TryIssue; pilot text, speech recognition, telemetry, plans and LLM output cannot issue anything.
-/// Readback matches immutable parameters. Consume once, before advancing the flight phase.
+/// Readback matches immutable parameters. Runway operations finish only on physical observations.
 /// Controller changes, loss of evidence or timeouts require a new instruction with a higher id.
 /// </summary>
 public sealed partial class ClearanceSession
@@ -36,6 +36,7 @@ public sealed partial class ClearanceSession
     private readonly Func<bool> handoffPending;
     private readonly Func<long> ownerRevision;
     private readonly Func<ClearanceInstruction, bool>? routeVerified;
+    private readonly RunwaySafetyGate? sharedGate;
     private NavigationEvidence? issuedNavigation;
     private (TrackingMode Mode, long Revision) observedSource;
     private Func<DateTimeOffset, bool>? validateReservation;
@@ -44,21 +45,22 @@ public sealed partial class ClearanceSession
 
     public ClearanceSession(FlightContinuityEngine flight, Func<ControllerPosition> owner,
         Func<bool> handoffPending, Func<long> ownerRevision,
-        Func<ClearanceInstruction, bool>? routeVerified = null)
+        Func<ClearanceInstruction, bool>? routeVerified = null, RunwaySafetyGate? gate = null)
     {
         this.flight = flight ?? throw new ArgumentNullException(nameof(flight));
         this.owner = owner ?? throw new ArgumentNullException(nameof(owner));
         this.handoffPending = handoffPending ?? throw new ArgumentNullException(nameof(handoffPending));
         this.ownerRevision = ownerRevision ?? throw new ArgumentNullException(nameof(ownerRevision));
         this.routeVerified = routeVerified;
+        sharedGate = gate;
     }
 
     public FlightIdentity Flight => flight.Flight;
     public ClearanceRecord? Current { get; private set; }
     public ClearanceFailure Failure { get; private set; }
     public bool Connected { get; private set; } = true;
-    public bool BlocksHandoff => !Connected || Open;
-    private bool Open => Current?.Status is ClearanceStatus.AwaitingReadback or ClearanceStatus.Active;
+    public bool BlocksHandoff => !Connected || Open || movement is not null;
+    private bool Open => Current?.Status is ClearanceStatus.AwaitingReadback or ClearanceStatus.Active or ClearanceStatus.Executing;
 
     public bool TryIssue(long id, ClearanceInstruction instruction, OperationalContext? context, DateTimeOffset now)
         => IssueCore(id, instruction, context, now);
@@ -70,7 +72,7 @@ public sealed partial class ClearanceSession
     {
         if (id <= (Current?.Id ?? 0) || IsLate(now) || now == DateTimeOffset.MaxValue) return Deny(ClearanceFailure.OutOfOrder);
         Advance(now);
-        if (Open) return Deny(ClearanceFailure.Busy);
+        if (Open || movement is not null) return Deny(ClearanceFailure.Busy);
         if (!Connected) return Deny(ClearanceFailure.Disconnected);
         if (instruction is null || !ValidShape(instruction)) return Deny(ClearanceFailure.InvalidParameters);
         var seat = owner();
@@ -109,6 +111,11 @@ public sealed partial class ClearanceSession
     {
         if (Current?.Id != id || Current.Status != ClearanceStatus.Active)
             return Deny(ClearanceFailure.OutOfOrder);
+        if (Current.Instruction.Runway is not null)
+        {
+            Refresh(now);
+            return Deny(ClearanceFailure.InsufficientEvidence);
+        }
         if (!Recheck(context, now)) return false;
         Finish(ClearanceStatus.Completed, now);
         return true;
@@ -160,8 +167,13 @@ public sealed partial class ClearanceSession
             return;
         }
         if (owner() != Current.Owner || ownerRevision() != Current.OwnerRevision || handoffPending() ||
-            flight.Phase != Current.Phase || flight.Unable || flight.IsHolding)
+            (Current.Status != ClearanceStatus.Executing && flight.Phase != Current.Phase) ||
+            flight.Unable || flight.IsHolding)
             Failure = ClearanceFailure.WrongOwnerOrPhase;
+        else if (Current.Status == ClearanceStatus.Executing)
+        {
+            if (!ExecutionValid(now)) Failure = ClearanceFailure.InsufficientEvidence;
+        }
         else if (!HasEvidence(Current.Instruction, now) || validateReservation?.Invoke(now) == false ||
             (issuedNavigation is not null && flight.Navigation != issuedNavigation))
             Failure = ClearanceFailure.InsufficientEvidence;
@@ -173,6 +185,7 @@ public sealed partial class ClearanceSession
         Current = Current! with { Status = status, UpdatedAt = now };
         var release = releaseReservation;
         releaseReservation = null;
+        runwayLease = null;
         validateReservation = null;
         issuedNavigation = null;
         release?.Invoke(now);

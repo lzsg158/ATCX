@@ -98,7 +98,11 @@ public sealed class FlightContinuityEngine
         }
         evidenceSource = observation.Mode;
         evidenceRevision = observation.SourceRevision;
-        var changed = !IsHolding && !Unable && !InGoAround && observation.Sample is { } sample && AutoAdvance(sample, now);
+        // A hold or "unable" blocks normal advance, but must not hide observed liftoff
+        // or touchdown. These transitions record motion; they never authorize it.
+        var runwayObservation = Phase is FlightPhase.Takeoff or FlightPhase.Approach or FlightPhase.Final;
+        var changed = !InGoAround && (runwayObservation || (!IsHolding && !Unable)) &&
+            observation.Sample is { } sample && AutoAdvance(sample, now);
         // A stream of repeated "roger" or malformed reports must not postpone
         // the progress reminder. Only a real milestone or the reminder resets it.
         if (!changed && progressReminder is { } since && now - since >= ReminderInterval)

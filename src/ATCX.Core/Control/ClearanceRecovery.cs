@@ -92,6 +92,8 @@ public sealed partial class ClearanceSession
         return item.Status switch
         {
             ClearanceStatus.Active => Say("复诵正确，仅在模拟中生效。", "Correct readback. Simulation only."),
+            ClearanceStatus.Executing => Say("已观测到跑道操作，跑道仍占用。",
+                "Runway movement observed. Runway remains occupied."),
             ClearanceStatus.Rejected => Say("收到无法执行，原指令失效，请报告意向。",
                 "Unable received. Instruction void. Advise intentions."),
             ClearanceStatus.Expired => Say("指令已超时，请重新联系核实。",

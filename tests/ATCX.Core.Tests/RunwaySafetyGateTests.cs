@@ -34,7 +34,7 @@ public sealed class RunwaySafetyGateTests
     [InlineData(FlightPhase.TaxiIn, ClearanceKind.Cross, "ZSJN")]
     [InlineData(FlightPhase.TaxiOut, ClearanceKind.Takeoff, "ZBAD")]
     [InlineData(FlightPhase.Final, ClearanceKind.Land, "ZSJN")]
-    public void OnlyExplicitTowerOperationCanReserveAndConsume(FlightPhase phase, ClearanceKind kind, string airport)
+    public void TowerReadbackReservesButCannotCompleteRunwayMovement(FlightPhase phase, ClearanceKind kind, string airport)
     {
         var gate = new RunwaySafetyGate();
         var session = Session(phase);
@@ -48,10 +48,13 @@ public sealed class RunwaySafetyGateTests
         Assert.Equal(RunwayStatus.Reserved, gate.Inspect(airport, "17L", Now));
         Assert.False(session.TryReadback(1, "CCA1234", instruction with { Runway = "17R" }, clear.Context, Now));
         Assert.True(session.TryReadback(1, "CCA1234", instruction, clear.Context, Now));
-        Assert.True(session.TryComplete(1, clear.Context, Now));
+        Assert.False(session.TryComplete(1, clear.Context, Now));
+        Assert.Equal(ClearanceStatus.Active, session.Current.Status);
+        Assert.Equal(RunwayStatus.Reserved, gate.Inspect(airport, "17L", Now));
+        Assert.True(session.TryCancel(1, Now));
         Assert.False(session.TryComplete(1, clear.Context, Now));
         Assert.Equal(RunwayStatus.Unknown, gate.Inspect(airport, "17L", Now));
-        Assert.False(gate.Publish(clear, Now)); // completion does not mean vacated
+        Assert.False(gate.Publish(clear, Now)); // cancellation does not mean vacated
         Assert.True(gate.Publish(Snapshot(1, airport), Now.AddSeconds(1)));
     }
 
@@ -162,6 +165,8 @@ public sealed class RunwaySafetyGateTests
         Assert.True(session.TryReadback(1, "CCA1234", session.Current!.Instruction, clear.Context, Now));
         gate.Withdraw("ZBAD", "17L", Now.AddSeconds(1));
         Assert.False(session.TryComplete(1, clear.Context, Now.AddSeconds(1)));
+        session.Refresh(Now.AddSeconds(1));
+        Assert.Equal(ClearanceStatus.Interrupted, session.Current.Status);
         Assert.False(gate.Publish(clear, Now.AddSeconds(2)));
         Assert.False(gate.Publish(Snapshot(2) with { TrafficAt = Now }, Now.AddSeconds(2)));
         Assert.True(gate.Publish(Snapshot(2), Now.AddSeconds(2)));
