@@ -68,6 +68,13 @@ public sealed class GroundGuidanceTests
     }
 
     [Fact]
+    public void OfficialDatasetWithoutExpiryIsNotOperationallyTrusted()
+    {
+        Assert.False(Dataset(AirportDataTrust.VerifiedOfficial).IsOperationallyTrusted(Now));
+        Assert.True(Dataset(AirportDataTrust.VerifiedOfficial, Now.AddDays(30)).IsOperationallyTrusted(Now));
+    }
+
+    [Fact]
     public void RestrictedAreaOccupancyRaisesCriticalAlert()
     {
         var aircraft = Aircraft() with { Position = new GeoPoint(39.510, 116.401) };
