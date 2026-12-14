@@ -28,3 +28,15 @@
 5. Windows x64 + MSFS 2024 实飞另验。至少记录模拟器版本、机模及版本、实际周期、飞行计划来源、各阶段 UTC 和通信日志、麦克风识别与播放时延、停止单源后的恢复、重连、复飞和到位。四地区分别进行机场与语言覆盖抽样，扩展其他机模和 2020 回归。未经验证的跑道、程序、扇区、频率和高度限制不可用于实际运行。真实程序支持、第三方机模专用读取和多人接入须另行核实接口和数据授权。
 
 本计划只涉及模拟训练。测试用频率、航路、扇区、虚拟高度和距离均为训练数据。地面报告不证明跑道可用，航班进度不代表合规许可。未经检查不合并。
+
+## 阶段 10 · 本地飞行计划格式兼容（2026-12-14）
+
+新增 `FlightPlanCompatibility`，本地导入 SimBrief OFP JSON/XML，不访问 SimBrief 网络服务。解析起讫机场 ICAO 标签、Params AIRAC、呼号、机型和航路点标识。JSON 兼容常见 JSON v2 `params.airac`、`navlog: []` 以及旧式大小写/包装字段；XML 兼容 `<OFP>`、`<params>`、`<origin>`、`<destination>`、`<navlog><fix>` 结构。WPF 导入选择器支持 .json 与 .xml。
+
+解析失败、navlog 缺失/为空、计划字段不全、超过 8 MB 或含危险 DTD 的 XML 均不会终止飞行训练会话。解析器只提供元数据证据；不使用计划中的航路、跑道、SID/STAR、频率或高度约束作为许可来源。周期相同仅代表标签相同，不代表数据内容或程序有效。
+
+格式依据：
+- [SimBrief OFP](https://simbrief.mrlm.net/docs/ofp/) 描述 JSON v2 的 Params/AIRAC、Origin、Destination、NavLog 结构及 JSON/XML 差异。
+- [Navigraph：Fetching OFP Data](https://developers.navigraph.com/docs/simbrief/fetching-ofp-data) 说明 SimBrief fetcher 可返回 XML 或 JSON，并建议使用 JSON v2。当前 ATCX 不调用该 fetcher；只由用户手动选择本地文件。
+
+自动化验证：CI run 49196951450（165/165，0 warning、0 error）覆盖首次 JSON/XML 解析实现；增加输入大小上限后，需以最终提交对应 CI 复核。Windows 文件选择、真实 SimBrief 文件样本及 MSFS 实机仍待验证。
