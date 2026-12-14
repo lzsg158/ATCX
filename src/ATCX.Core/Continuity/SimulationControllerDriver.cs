@@ -1,4 +1,5 @@
 using ATCX.Core.Acc;
+using ATCX.Core.Recording;
 using ATCX.Core.Control;
 using ATCX.Core.Domain;
 using ATCX.Core.Engine;
@@ -70,9 +71,10 @@ public sealed class SimulationControllerDriver
     private bool recoveryBound, reportedPending, closed;
 
     public FlightAutomation Automation { get; }
+    public FlightRecorder Recorder { get; }
 
     public SimulationControllerDriver(FlightContinuityEngine session, ISimulationController? source = null,
-        RunwaySafetyGate? runway = null, DateTimeOffset? resumedAt = null)
+        RunwaySafetyGate? runway = null, DateTimeOffset? resumedAt = null, int recordingCapacity = 32768)
     {
         this.source = source;
         bool Verify(ClearanceInstruction instruction)
@@ -81,6 +83,8 @@ public sealed class SimulationControllerDriver
             catch (Exception) { verificationFailed = true; return false; }
         }
         Automation = new(session, Verify, runway, resumedAt);
+        Recorder = new(Automation, recordingCapacity);
+        Automation.Clearances.Recorder = Recorder;
     }
 
     public bool BindRunwayRecovery(ISimulationRunwayProvider provider, DateTimeOffset now)
@@ -100,6 +104,7 @@ public sealed class SimulationControllerDriver
         closed = true;
         Automation.SetConnected(false, now);
         Automation.Clearances.RetireRunwaySession(now);
+        Recorder.Observe(Automation, now, closing: true);
     }
 
     public FlightContact Receive(string text, Language language, DateTimeOffset now)
@@ -108,6 +113,7 @@ public sealed class SimulationControllerDriver
         var previous = Automation.Clearances.Current;
         var call = Automation.Receive(text, language, now);
         TrackReview(previous);
+        Recorder.Observe(Automation, now, call, pilot: true);
         return Explain(call);
     }
 
@@ -193,6 +199,7 @@ public sealed class SimulationControllerDriver
             call ??= session.Contact(now, language);
             call = call with { Message = call.Message + " " + notice };
         }
+        Recorder.Observe(Automation, now, call, input: input, accepted: accepted);
         return call is null ? null : Explain(call);
     }
 

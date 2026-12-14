@@ -61,6 +61,7 @@
     <Button Content="确认恢复" x:Name="ResumeButton" IsEnabled="False" Click="StartFlight" ToolTip="恢复本窗口上一次结束的同一航班阶段，不恢复旧遥测或许可。"/>
     <Button x:Name="EndButton" Content="结束训练" Click="EndFlight"/>
     <Button Content="保存高度审计 / Save audit" Click="SaveAltitudeAudit"/>
+    <Button Content="保存飞行记录 / Record" Click="SaveRecording" ToolTip="保存去标识化的事件时间线，不含通话内容和音频。"/>
     <CheckBox x:Name="Speak" Content="豆包播报（发送管制文本，可能收费）" Unchecked="Mute"/>
     <TextBlock x:Name="AudioInfo" Margin="12,0" Foreground="#67E8F9" Text="仅文字"/>
    </WrapPanel>
