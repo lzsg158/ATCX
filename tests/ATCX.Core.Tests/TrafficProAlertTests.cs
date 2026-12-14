@@ -20,10 +20,13 @@ public sealed class TrafficProAlertTests
 
     private readonly Clock clock = new();
     private readonly TrafficPicture picture;
+    private readonly TrafficRegistry registry;
+    private readonly TrafficPicture.SimConnectSession session;
     public TrafficProAlertTests()
     {
-        picture = new(clock);
-        picture.PublishOwn(SimConnectAccTrackAdapter.FromOwnAircraft(0, 0, 12000, 220, 90,
+        picture = new(out registry, clock);
+        session = picture.OpenSimConnectSession();
+        session.PublishOwn(SimConnectAccTrackAdapter.FromOwnAircraft(0, 0, 12000, 220, 90,
             clock.Now, "OWN", 0) with { GroundSpeedKnots = 250 });
     }
 
@@ -35,9 +38,10 @@ public sealed class TrafficProAlertTests
     [Fact]
     public void MixedPairAndOwnshipUseExistingCpaWithSeparateIds()
     {
-        picture.ReplaceNearby(clock.Now, [Ai()]);
+        session.ReplaceNearby(clock.Now, [Ai()]);
         var other = Ai(-.3).Track with { TrackDegrees = 90, Source = AccTrafficSource.MultiplayerAircraft };
-        picture.ReplaceProvider("network", clock.Now, [new(other)]);
+        var network = registry.Register("network", AccTrafficSource.MultiplayerAircraft, TrafficAccess.Positions);
+        Assert.True(picture.TryReplaceProvider(network, clock.Now, [new(other)]));
         var seat = View();
         Assert.Contains(seat.Alerts, a => a.CallsignA == "A1" && a.CallsignB == "A1" && a.TrackIdA != a.TrackIdB);
         Assert.Contains("预计冲突", seat.Describe(Language.ChineseMandarin));
@@ -47,11 +51,11 @@ public sealed class TrafficProAlertTests
     [Fact]
     public void ProximityDisappearsImmediatelyOnWithdrawalOrExpiryEvenForFrozenSnapshots()
     {
-        picture.ReplaceNearby(clock.Now, [Ai(.02)]);
+        session.ReplaceNearby(clock.Now, [Ai(.02)]);
         Assert.Contains("接近提示", View().Describe(Language.ChineseMandarin));
         var frozen = new Frozen(picture.Read());
         clock.Now = clock.Now.AddSeconds(1);
-        picture.ReplaceNearby(clock.Now, []);
+        session.ReplaceNearby(clock.Now, []);
         Assert.Empty(View().Alerts);
         clock.Now = clock.Now.AddSeconds(6);
         var old = SeatTraffic.Read(frozen, ControllerPosition.Tower, clock.Now);
@@ -65,26 +69,28 @@ public sealed class TrafficProAlertTests
     [InlineData(.3, 12000, 500)]
     public void PositionAltitudeOrSpeedJumpRequiresNewConsistentObservation(double lon, double altitude, double speed)
     {
-        picture.ReplaceNearby(clock.Now, [Ai()]);
+        session.ReplaceNearby(clock.Now, [Ai()]);
         clock.Now = clock.Now.AddSeconds(1);
-        picture.ReplaceNearby(clock.Now, [Ai(lon, altitude, speed)]);
+        session.ReplaceNearby(clock.Now, [Ai(lon, altitude, speed)]);
         Assert.True(View().Degraded);
         Assert.Empty(View().Alerts);
         clock.Now = clock.Now.AddSeconds(1);
-        picture.ReplaceNearby(clock.Now, [Ai(lon, altitude, speed)]);
+        session.ReplaceNearby(clock.Now, [Ai(lon, altitude, speed)]);
         Assert.False(View().Degraded);
     }
 
     [Fact]
     public void UnknownOrConflictingSourcesRemainVisibleWithoutDefinitiveWarnings()
     {
-        picture.ReplaceNearby(clock.Now, [Ai() with { AiTrafficState = "unrecognized" }]);
+        session.ReplaceNearby(clock.Now, [Ai() with { AiTrafficState = "unrecognized" }]);
         Assert.Equal(1, View().Observed);
         Assert.Empty(View().Alerts);
         Assert.True(View().Degraded);
         clock.Now = clock.Now.AddSeconds(1);
-        picture.ReplaceNearby(clock.Now, [Ai()]);
-        picture.ReplaceEvidence([new("SIM-1", "A1", AccTrafficSource.MultiplayerAircraft, "online", clock.Now)]);
+        session.ReplaceNearby(clock.Now, [Ai()]);
+        var provider = registry.Register("online", AccTrafficSource.MultiplayerAircraft, TrafficAccess.Evidence);
+        Assert.True(picture.TryPublishEvidence(provider, session.Capture(provider, "SIM-1"),
+            new("SIM-1", "A1", AccTrafficSource.MultiplayerAircraft, "online", clock.Now)));
         Assert.True(View().Degraded);
         Assert.Empty(View().Alerts);
     }
@@ -92,7 +98,7 @@ public sealed class TrafficProAlertTests
     [Fact]
     public void HighDensityBoundsPredictionAndDisclosesOmittedTraffic()
     {
-        picture.ReplaceNearby(clock.Now, Enumerable.Range(1, 1024)
+        session.ReplaceNearby(clock.Now, Enumerable.Range(1, 1024)
             .Select(i => Ai(i / 1000d, id: (uint)i)).ToArray());
         var seat = View();
         Assert.True(seat.Degraded);

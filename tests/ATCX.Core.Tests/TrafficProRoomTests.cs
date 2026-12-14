@@ -24,10 +24,10 @@ public sealed class TrafficProRoomTests : IDisposable
     [Fact]
     public async Task RealFileExchangePreservesIdentityAndRejectsLateSessionAfterReconnect()
     {
-        var a = new TrafficPicture(clock);
-        var b = new TrafficPicture(clock);
-        var sender = new MultiplayerRoom(a, path, "A", ["B"], clock);
-        var receiver = new MultiplayerRoom(b, path, "B", ["A", "B"], clock);
+        var a = new TrafficPicture(out var aRegistry, clock);
+        var b = new TrafficPicture(out var bRegistry, clock);
+        var sender = new MultiplayerRoom(aRegistry, path, "A", ["B"], clock);
+        var receiver = new MultiplayerRoom(bRegistry, path, "B", ["A", "B"], clock);
         Publish(a);
         await sender.ExchangeAsync(true);
         var previous = File.ReadAllText(FileA);
@@ -57,11 +57,11 @@ public sealed class TrafficProRoomTests : IDisposable
     [Fact]
     public async Task RepeatedReadsMalformedFilesAndNetworkLossCannotRenewOrRemoveOtherSources()
     {
-        var a = new TrafficPicture(clock);
-        var b = new TrafficPicture(clock);
+        var a = new TrafficPicture(out var aRegistry, clock);
+        var b = new TrafficPicture(out var bRegistry, clock);
         Publish(a);
-        await new MultiplayerRoom(a, path, "A", ["B"], clock).ExchangeAsync(true);
-        var receiver = new MultiplayerRoom(b, path, "B", ["A"], clock);
+        await new MultiplayerRoom(aRegistry, path, "A", ["B"], clock).ExchangeAsync(true);
+        var receiver = new MultiplayerRoom(bRegistry, path, "B", ["A"], clock);
         clock.Now = clock.Now.AddSeconds(4);
         await receiver.ExchangeAsync(false);
         Assert.Equal(DateTimeOffset.UnixEpoch, Assert.Single(b.Read().Targets).Track.UpdatedAtUtc);
@@ -78,16 +78,20 @@ public sealed class TrafficProRoomTests : IDisposable
     [Fact]
     public async Task IndependentPeersWithSameCallsignCannotImpersonateAnotherPeer()
     {
-        var p = new TrafficPicture(clock);
+        var p = new TrafficPicture(out var pRegistry, clock);
         Publish(p);
-        var receiver = new MultiplayerRoom(p, path, "B", ["A", "C"], clock);
-        await new MultiplayerRoom(p, path, "A", ["B"], clock).ExchangeAsync(true);
+        var receiver = new MultiplayerRoom(pRegistry, path, "B", ["A", "C"], clock);
+        var sender = new TrafficPicture(out var senderRegistry, clock);
+        Publish(sender);
+        await new MultiplayerRoom(senderRegistry, path, "A", ["B"], clock).ExchangeAsync(true);
         File.Copy(FileA, Path.Combine(path,"atcx-C.json"));
         Assert.Equal(1, await receiver.ExchangeAsync(false));
         Assert.Equal(2, p.Read().Targets.Count);
-        await new MultiplayerRoom(p, path, "C", ["B"], clock).ExchangeAsync(true);
+        var second = new TrafficPicture(out var secondRegistry, clock);
+        Publish(second);
+        await new MultiplayerRoom(secondRegistry, path, "C", ["B"], clock).ExchangeAsync(true);
         Assert.Equal(0, await receiver.ExchangeAsync(false));
         Assert.Equal(3, p.Read().Targets.Count);
-        Assert.Throws<ArgumentException>(() => new MultiplayerRoom(p, path, "B", ["../A"], clock));
+        Assert.Throws<ArgumentException>(() => new MultiplayerRoom(pRegistry, path, "B", ["../A"], clock));
     }
 }

@@ -6,13 +6,27 @@ namespace ATCX.Desktop;
 
 public partial class MainWindow
 {
-    private readonly TrafficPicture trafficPicture = new();
-    public ITrafficPicture Traffic => trafficPicture;
+    // Keep registration and the native session private. The exposed view cannot
+    // be downcast to a mutable TrafficPicture.
+    private sealed class TrafficView(TrafficPicture picture) : ITrafficPicture
+    {
+        public TrafficSnapshot Read() => picture.Read();
+    }
 
-    public void UpdateTrafficEvidence(IReadOnlyList<TrafficEvidence> evidence) =>
+    private readonly TrafficPicture trafficPicture;
+    private readonly TrafficRegistry trafficRegistry;
+    public ITrafficPicture Traffic { get; }
+
+    public bool UpdateTrafficEvidence(TrafficProvider provider, TrafficObservation observation, TrafficEvidence claim) =>
+        trafficPicture.TryPublishEvidence(provider, observation, claim);
+
+    public bool UpdateTrafficProvider(TrafficProvider provider, DateTimeOffset capturedAt, IReadOnlyList<TrafficSample> rows) =>
+        trafficPicture.TryReplaceProvider(provider, capturedAt, rows);
+
+    public bool UpdateTrafficEvidence(IReadOnlyList<TrafficEvidence> evidence) =>
         trafficPicture.ReplaceEvidence(evidence);
 
-    public void UpdateTrafficProvider(string provider, DateTimeOffset capturedAt, IReadOnlyList<TrafficSample> rows) =>
+    public bool UpdateTrafficProvider(string provider, DateTimeOffset capturedAt, IReadOnlyList<TrafficSample> rows) =>
         trafficPicture.ReplaceProvider(provider, capturedAt, rows);
 
     private readonly CancellationTokenSource roomLifetime = new();
@@ -51,7 +65,7 @@ public partial class MainWindow
         var token = roomLifetime.Token;
         try
         {
-            var room = new MultiplayerRoom(trafficPicture, directory, local,
+            var room = new MultiplayerRoom(trafficRegistry, directory, local,
                 peers.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
             _ = Task.Run(async () =>
             {

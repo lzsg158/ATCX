@@ -318,7 +318,15 @@ public partial class MainWindow : Window
         finally { previewCancellation = null; }
     }
 
-    public MainWindow() { InitializeComponent(); VoiceResults.ItemsSource = voiceResults; StartRunLog(); StartMultiplayer(); }
+    public MainWindow()
+    {
+        trafficPicture = new TrafficPicture(out trafficRegistry);
+        Traffic = new TrafficView(trafficPicture);
+        InitializeComponent();
+        VoiceResults.ItemsSource = voiceResults;
+        StartRunLog();
+        StartMultiplayer();
+    }
 
     private async void LoadSettings(object sender, RoutedEventArgs e)
     {

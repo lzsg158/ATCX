@@ -119,11 +119,9 @@ public partial class RadarWindow : Window
         RefreshPicture();
     }
 
-    public void UpdateTrafficEvidence(IReadOnlyList<TrafficEvidence> evidence)
-    {
+    // A display has no registration or native observation authority.
+    public bool UpdateTrafficEvidence(IReadOnlyList<TrafficEvidence> evidence) =>
         picture.ReplaceEvidence(evidence);
-        RefreshPicture();
-    }
 
     public void ResetSimulatorTracks()
     {

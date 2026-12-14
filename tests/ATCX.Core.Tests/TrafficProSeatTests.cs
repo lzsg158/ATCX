@@ -12,14 +12,17 @@ public sealed class TrafficProSeatTests
     private readonly DateTimeOffset now = DateTimeOffset.UtcNow.AddMilliseconds(-100);
     private TrafficPicture Picture()
     {
-        var p = new TrafficPicture();
-        p.PublishOwn(SimConnectAccTrackAdapter.FromOwnAircraft(0, 0, 12000, 230, 90, now, "CCA1234", 0)
+        var p = new TrafficPicture(out var registry);
+        var session = p.OpenSimConnectSession();
+        var stamp = DateTimeOffset.UtcNow;
+        session.PublishOwn(SimConnectAccTrackAdapter.FromOwnAircraft(0, 0, 12000, 230, 90, stamp, "CCA1234", 0)
             with { GroundSpeedKnots = 250 });
-        p.ReplaceNearby(now, [new(SimConnectAccTrackAdapter.FromNearbyAircraft(1, "AI1",
-            0, .02, 12000, 210, 270, now, 0)) { AiTrafficState = "enroute" }]);
+        session.ReplaceNearby(stamp, [new(SimConnectAccTrackAdapter.FromNearbyAircraft(1, "AI1",
+            0, .02, 12000, 210, 270, stamp, 0)) { AiTrafficState = "enroute" }]);
         var online = SimConnectAccTrackAdapter.FromAiAircraft("P", "PLAYER", 0, .5, 12000, 210, 270, now, 0)
             with { Source = AccTrafficSource.MultiplayerAircraft };
-        p.ReplaceProvider("other", now, [new(online)]);
+        var provider = registry.Register("other", AccTrafficSource.MultiplayerAircraft, TrafficAccess.Positions);
+        Assert.True(p.TryReplaceProvider(provider, now, [new(online)]));
         return p;
     }
 

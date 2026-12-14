@@ -17,8 +17,10 @@ jobs:
         run: dotnet restore ATCX.sln -p:Configuration=Release
       - name: Build Release
         run: dotnet build ATCX.sln -c Release --no-restore
-      - name: Traffic and attribution
-        run: dotnet test tests/ATCX.Core.Tests -c Release --no-build --filter "FullyQualifiedName~TrafficPro|FullyQualifiedName~TrafficCoordinationTests" --verbosity normal
+      - name: Source authentication
+        run: dotnet test tests/ATCX.Core.Tests -c Release --no-build --filter "FullyQualifiedName~TrafficProAuthenticationTests" --verbosity normal
+      - name: Traffic, attribution and radar
+        run: dotnet test tests/ATCX.Core.Tests -c Release --no-build --filter "FullyQualifiedName~TrafficPro|FullyQualifiedName~TrafficCoordinationTests|FullyQualifiedName~Radar" --verbosity normal
       - name: Full regression
         run: dotnet test ATCX.sln -c Release --no-build --verbosity normal
   radar:

@@ -11,6 +11,7 @@ public sealed record TrafficSample(AccRadarTrack Track, string? AircraftModel = 
         "t&g depart" or "enroute" or "pattern" or "landing" or "rollout" or "go around" or "taxi in" or
         "shutdown" or "postflight support" or "waypoint" or "takeoff" or "taxi";
 
+    public TrafficObservation? Binding { get; init; }
     internal string? ProviderLocalId { get; init; }
     internal bool MotionSuspect { get; init; }
     public string? AiTrafficState { get; init; }
@@ -51,7 +52,7 @@ public interface ITrafficPicture
 }
 
 /// <summary>One per simulator session. Feed snapshots replace only their own provider.</summary>
-public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
+public sealed partial class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
 {
     private const string Native = "SimConnect";
     private const string Own = "SimConnect.User";
@@ -63,8 +64,6 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
     private sealed record History(DateTimeOffset Seen, TrafficLoss? Loss, DateTimeOffset? Recovery, DateTimeOffset? RejectThrough = null);
     private readonly Dictionary<string, Feed> feeds = new(Ids);
     private readonly Dictionary<string, History> history = new(Ids);
-    private readonly Dictionary<string, DateTimeOffset> identityFloor = new(Ids);
-    private TrafficEvidence[] evidence = [];
     private DateTimeOffset sessionFloor = DateTimeOffset.MinValue;
 
     private SimConnectSession? currentSession;
@@ -81,9 +80,6 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
         lock (gate)
         {
             var now = time.GetUtcNow();
-            // Positions survive reconnect; the previous client's object-number
-            // associations do not. Re-key linked rows before accepting new native IDs.
-            DetachLinks();
             WithdrawSimConnect(now);
             return currentSession = new SimConnectSession(this, now);
         }
@@ -113,7 +109,7 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
                 var key = ExternalId(provider, row.ProviderLocalId);
                 if (feed.Rows.TryGetValue(key, out var other) && other.Track.UpdatedAtUtc > row.Track.UpdatedAtUtc)
                     return;
-                feed.Rows[key] = row with { LinkedSimObjectId = null, Track = row.Track with { TrackId = key } };
+                feed.Rows[key] = row with { LinkedSimObjectId = null, Binding = null, Track = row.Track with { TrackId = key } };
             }
         }
     }
@@ -135,6 +131,9 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
         public void ReplaceNearby(DateTimeOffset capturedAt, IReadOnlyList<TrafficSample> rows, bool complete = true) =>
             picture.Replace(Native, capturedAt, rows, this, complete);
 
+        public TrafficObservation? Capture(TrafficProvider provider, string trackId) =>
+            picture.Capture(this, provider, trackId);
+
         public void Disconnect()
         {
             lock (picture.gate)
@@ -149,6 +148,8 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
     // Caller holds gate. Reconcile only after both feeds are gone so shared IDs retain external evidence.
     private void WithdrawSimConnect(DateTimeOffset now)
     {
+        evidence.Clear();
+        DetachLinks();
         feeds.Remove(Own);
         feeds.Remove(Native);
         Reconcile(now, now);
@@ -166,25 +167,10 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
     public void ReplaceNearby(DateTimeOffset capturedAt, IReadOnlyList<TrafficSample> rows) =>
         Replace(Native, capturedAt, rows);
 
-    /// <summary>Provider-local IDs are isolated by default. Send an empty frame on disconnect.</summary>
-    public void ReplaceProvider(string provider, DateTimeOffset capturedAt, IReadOnlyList<TrafficSample> rows)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(provider);
-        provider = provider.Trim();
-        if (Ids.Equals(provider, Native) || Ids.Equals(provider, Own))
-            throw new ArgumentException("Reserved simulator provider.", nameof(provider));
-        Replace(provider, capturedAt, rows);
-    }
-
-    /// <summary>Full aggregate from trusted identity adapters. Does not refresh position timestamps.</summary>
-    public void ReplaceEvidence(IReadOnlyList<TrafficEvidence> rows)
-    {
-        lock (gate)
-        {
-            var now = time.GetUtcNow();
-            evidence = rows.Where(x => TrafficAttribution.Fresh(x.ObservedAt, now)).ToArray();
-        }
-    }
+    // Compatibility entry points cannot authenticate the caller. Even an empty
+    // anonymous batch must not erase evidence or withdraw a registered source.
+    public bool ReplaceProvider(string provider, DateTimeOffset capturedAt, IReadOnlyList<TrafficSample> rows) => false;
+    public bool ReplaceEvidence(IReadOnlyList<TrafficEvidence> rows) => false;
 
     /// <summary>Explicit global reset. Invalidates the current client and all providers.</summary>
     public void Reset()
@@ -195,23 +181,23 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
             sessionFloor = time.GetUtcNow();
             feeds.Clear();
             history.Clear();
-            identityFloor.Clear();
-            evidence = [];
+            registrations.Clear();
+            evidence.Clear();
         }
     }
 
-    private void Replace(string provider, DateTimeOffset stamp, IReadOnlyList<TrafficSample> rows,
+    private bool Replace(string provider, DateTimeOffset stamp, IReadOnlyList<TrafficSample> rows,
         SimConnectSession? session = null, bool complete = true)
     {
         lock (gate)
         {
             // Compare under the same lock as the write. Legacy standalone callers use no handle.
-            if ((provider is Native or Own) && !ReferenceEquals(session, currentSession)) return;
+            if ((provider is Native or Own) && !ReferenceEquals(session, currentSession)) return false;
             if (session != null && (stamp < session.StartedAt ||
-                (rows.Count > 0 && rows.All(row => row.Track.UpdatedAtUtc < session.StartedAt)))) return;
+                (rows.Count > 0 && rows.All(row => row.Track.UpdatedAtUtc < session.StartedAt)))) return false;
             var now = time.GetUtcNow();
             feeds.TryGetValue(provider, out var previous);
-            if (stamp <= sessionFloor || !TrafficAttribution.Fresh(stamp, now) || (previous != null && stamp <= previous.Stamp)) return;
+            if (stamp <= sessionFloor || !TrafficAttribution.Fresh(stamp, now) || (previous != null && stamp <= previous.Stamp)) return false;
             Reconcile(now);
             var next = new Dictionary<string, TrafficSample>(Ids);
             foreach (var sample in rows)
@@ -230,10 +216,7 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
                     else
                     {
                         if (sample.LinkedSimObjectId == 0) continue;
-                        id = sample.LinkedSimObjectId is uint obj &&
-                            (currentSession == null || t.UpdatedAtUtc >= currentSession.StartedAt) &&
-                            (!identityFloor.TryGetValue($"SIM-{obj}", out var minimum) || t.UpdatedAtUtc >= minimum)
-                            ? $"SIM-{obj}" : ExternalId(provider, id);
+                        id = sample.LinkedSimObjectId is uint obj ? $"SIM-{obj}" : ExternalId(provider, id);
                     }
                 }
 
@@ -245,24 +228,26 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
                     !TrafficAttribution.Fresh(t.UpdatedAtUtc, now) || t.UpdatedAtUtc > stamp ||
                     (retained != null && retained.Track.UpdatedAtUtc > t.UpdatedAtUtc) ||
                     (history.TryGetValue(id, out var prior) && t.UpdatedAtUtc <= prior.RejectThrough)) continue;
+                var jump = retained != null && Discontinuous(retained, t);
                 if (provider == Native && retained != null &&
-                    (!Ids.Equals(retained.Track.Callsign, t.Callsign.Trim()) ||
-                     (retained.AircraftModel != null && sample.AircraftModel != null &&
-                      !Ids.Equals(retained.AircraftModel, sample.AircraftModel))))
-                {
-                    identityFloor[id] = t.UpdatedAtUtc;
-                    DetachLinks(id);
-                }
+                    (jump || !Ids.Equals(retained.AircraftModel, sample.AircraftModel)))
+                    RetireIdentity(id);
                 next[id] = sample with
                 {
                     Track = t with { TrackId = id, Callsign = t.Callsign.Trim() },
+                    AiTrafficState = session != null && provider == Native ? sample.AiTrafficState : null,
+                    Binding = null,
                     ProviderLocalId = provider is Native or Own ? null : t.TrackId.Trim(),
                     LinkedSimObjectId = id.StartsWith("EXT/", StringComparison.Ordinal) ? null : sample.LinkedSimObjectId,
-                    MotionSuspect = retained != null && Discontinuous(retained, t)
+                    MotionSuspect = jump
                 };
             }
+            if (provider == Native && previous != null)
+                foreach (var id in previous.Rows.Keys)
+                    if (!next.ContainsKey(id)) RetireIdentity(id);
             feeds[provider] = new(stamp, next, complete);
             Reconcile(now, stamp);
+            return true;
         }
     }
 
@@ -291,6 +276,10 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
 
     private void Reconcile(DateTimeOffset now, DateTimeOffset? withdrawalStamp = null)
     {
+        // Retire native identities first, even if an external backup is still fresh.
+        if (feeds.TryGetValue(Native, out var native))
+            foreach (var (id, row) in native.Rows)
+                if (!TrafficAttribution.Fresh(row.Track.UpdatedAtUtc, now)) RetireIdentity(id);
         var active = new HashSet<string>(Ids);
         foreach (var (provider, feed) in feeds.ToArray())
         {
@@ -327,14 +316,12 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
                 };
             }
         }
-        foreach (var id in identityFloor.Keys.Where(id => !history.ContainsKey(id)).ToArray())
-            identityFloor.Remove(id);
-        evidence = evidence.Where(x => !string.IsNullOrWhiteSpace(x.TrackId) && x.ObservedAt > sessionFloor &&
-            (currentSession == null || !x.TrackId.StartsWith("SIM-", StringComparison.OrdinalIgnoreCase) ||
-                x.ObservedAt >= currentSession.StartedAt) &&
-            (!identityFloor.TryGetValue(x.TrackId, out var floor) || x.ObservedAt >= floor) &&
-            TrafficAttribution.Fresh(x.ObservedAt, now) && (!history.TryGetValue(x.TrackId, out var h) ||
-                (h.Loss == null && (h.RejectThrough == null || x.ObservedAt > h.RejectThrough)))).ToArray();
+        foreach (var (id, byProvider) in evidence.ToArray())
+        {
+            foreach (var (source, proof) in byProvider.ToArray())
+                if (!TrafficAttribution.Fresh(proof.ObservedAt, now)) byProvider.Remove(source);
+            if (byProvider.Count == 0) evidence.Remove(id);
+        }
     }
 
     public TrafficSnapshot Read()
@@ -351,7 +338,7 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
                     TrafficSample.KnownAiState(x.Sample.AiTrafficState))
                 .Select(x => new TrafficEvidence(x.Sample.Track.TrackId, x.Sample.Track.Callsign,
                     AccTrafficSource.AiAircraft, "SimConnect.AI", x.Sample.Track.UpdatedAtUtc));
-            var proofs = evidence.Concat(nativeProofs).Concat(rows.SelectMany(g => g)
+            var proofs = evidence.Values.SelectMany(group => group.Values).Concat(nativeProofs).Concat(rows.SelectMany(g => g)
                 .Where(x => x.Provider != Native && x.Sample.Track.Source is
                     AccTrafficSource.AiAircraft or AccTrafficSource.MultiplayerAircraft)
                 .Select(x => new TrafficEvidence(x.Sample.Track.TrackId, x.Sample.Track.Callsign,
