@@ -72,6 +72,8 @@ public partial class AirportGroundMapWindow : Window
         }
         var pointList = dataset.Features.SelectMany(f => f.Geometry).ToList();
         if (route is not null) pointList.AddRange(route.Nodes.Select(n => n.Position));
+        if (aircraft is not null) pointList.Add(aircraft.Position);
+        pointList.AddRange(liveTrail);
         var points = pointList.ToArray();
         if (points.Length == 0) return;
         var minLat = points.Min(p => p.Latitude); var maxLat = points.Max(p => p.Latitude);
@@ -117,6 +119,17 @@ public partial class AirportGroundMapWindow : Window
             MapCanvas.Children.Add(new Polyline { Points = new PointCollection(routePoints),
                 Stroke = Brushes.DeepSkyBlue, StrokeThickness = 4, StrokeDashArray = new DoubleCollection { 7, 3 } });
             for (var i = 0; i < routePoints.Length - 1; i++) DrawArrow(routePoints[i], routePoints[i + 1]);
+        }
+        if (liveTrail.Count >= 2)
+        {
+            MapCanvas.Children.Add(new Polyline
+            {
+                Points = new PointCollection(liveTrail.Select(Project)),
+                Stroke = Brushes.DeepSkyBlue,
+                StrokeThickness = 2,
+                StrokeDashArray = new DoubleCollection { 4, 3 },
+                Opacity = 0.65
+            });
         }
         if (aircraft is not null)
         {
