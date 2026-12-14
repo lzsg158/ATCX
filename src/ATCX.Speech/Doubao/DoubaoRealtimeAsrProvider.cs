@@ -106,10 +106,8 @@ public sealed class DoubaoRealtimeAsrProvider : IAsrProvider
             while (true)
             {
                 receiveTask = ReceiveJsonAsync(socket, sessionCancellation.Token);
-                var completedTask = await Task.WhenAny(receiveTask, sendTask).ConfigureAwait(false);
-                if (completedTask == sendTask && sendTask.IsFaulted)
-                    await sendTask.ConfigureAwait(false);
-                if (completedTask == sendTask && sendTask.IsCanceled)
+                await Task.WhenAny(receiveTask, sendTask).ConfigureAwait(false);
+                if (sendTask.IsFaulted || sendTask.IsCanceled)
                     await sendTask.ConfigureAwait(false);
 
                 var message = await receiveTask.ConfigureAwait(false);
