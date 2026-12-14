@@ -24,6 +24,17 @@ public sealed record RouteComparisonResult(
 public static class RouteCompatibility
 {
     public static RouteComparisonResult Compare(
+        FlightPlanImportResult? importedPlan,
+        IEnumerable<string>? aircraftFixes)
+    {
+        if (importedPlan is not { IsValid: true })
+            return new(RouteComparisonStatus.Unavailable, 0, 0,
+                Array.Empty<string>(), Array.Empty<string>(), false,
+                "Imported flight plan is unavailable or invalid.");
+        return Compare(importedPlan.FixIdents, aircraftFixes);
+    }
+
+    public static RouteComparisonResult Compare(
         IEnumerable<string>? planFixes,
         IEnumerable<string>? aircraftFixes)
     {
