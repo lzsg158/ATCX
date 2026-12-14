@@ -20,7 +20,7 @@ The following existing components remain the single TTS/voice implementation:
 - `IAsrProvider`: provider-neutral streaming ASR contract. It accepts timestamped audio chunks and yields provider-native partial/final updates.
 - `DoubaoRealtimeAsrProvider`: real Volcengine Realtime ASR 2.0 WebSocket adapter. It uses the documented `session.create`, `input_audio_buffer.append`, and `session.close` events and yields only provider-returned partial/final transcripts.
 - `AsrResultNormalizer`: canonicalizes Mandarin/English locale tags, trims empty transcripts, validates confidence, and never guesses an unknown language.
-- `ContinuousSpeechSession`: single-session ownership, session identity, monotonic event sequence, chunk validation, cancellation and stop/dispose handling.
+- `ContinuousSpeechSession`: single-session ownership, session identity, monotonic event sequence and chunk validation. `StopAsync` ends microphone input gracefully and lets the ASR provider flush the final utterance; disposal or caller cancellation aborts the session.
 
 The ASR endpoint is `wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime`. It requires an account with the Realtime ASR 2.0 service enabled and an API Key supplied via environment variable `ATCX_SPEECH_DOUBAO_ASR_API_KEY`. Never commit API keys. The adapter requests mono 16 kHz PCM, high-accuracy delay by default, server VAD and optional callsign/domain keyword hints (up to 100 unique terms). Microphone buffering is bounded; if capture falls behind, the stream fails explicitly instead of silently dropping speech. The service's documented supported recognition languages include Mandarin and English; it does not promise that every aviation callsign or clearance will be transcribed correctly.
 
@@ -34,7 +34,7 @@ The ASR endpoint is `wss://openspeech.bytedance.com/api/v3/speech-to-text/realti
 - Register `WindowsMicrophoneCapture` as `IAudioInput`.
 - Register `DoubaoRealtimeAsrProvider` as `IAsrProvider`.
 - Construct `ContinuousSpeechSession(asrProvider)` and `LiveVoiceRecognitionService(audioInput, session)`; consume `RecognizeMicrophoneAsync(new AudioCaptureOptions(), new AsrRequestOptions(CallsignHint: "CCA1234"), ct)`.
-- Consume `SpeechRecognitionResult` events. Partial events are provisional; only final events should enter downstream phrase/readback validation.
+- Consume `SpeechRecognitionResult` events. Partial events are provisional; only final events should enter downstream phrase/readback validation. Call `StopAsync` to stop microphone capture while preserving the final ASR flush; use the caller cancellation token or dispose the session for a hard abort.
 - Use `SpeechPlaybackService.SpeakAsync` for synthesized output and `StopAsync` for urgent interruption or user cancellation.
 - Language and confidence remain nullable if the provider does not return them. Do not infer them from transcript text.
 - The ASR provider must not be used as a source of ATC clearance authority. A downstream ATC state machine must validate callsign, phrase, readback and operational context before taking action.
