@@ -16,9 +16,11 @@ public static class RouteIdentityCompatibility
         FlightPlanImportResult? importedPlan,
         IReadOnlyList<RouteFixEvidence>? aircraftFixes)
     {
-        if (importedPlan is not { IsValid: true } ||
+        if (importedPlan is not { IsValid: true, Navigation.MissingFix: false } ||
             importedPlan.FixEvidence is not { Count: > 0 } planFixes ||
-            aircraftFixes is not { Count: > 0 })
+            aircraftFixes is not { Count: > 0 } ||
+            RouteCompatibility.Compare(importedPlan.FixIdents, planFixes.Select(f => f?.Ident ?? ""))
+                .Status != RouteComparisonStatus.Matching)
             return new(RouteComparisonStatus.Unavailable, 0, Array.Empty<FixIdentityResult>(),
                 "Coordinate route comparison unavailable: one or both structured fix snapshots are missing.");
 
@@ -31,7 +33,7 @@ public static class RouteIdentityCompatibility
         var allSame = sameLength && results.All(x => x.Status == FixIdentityStatus.VerifiedSame);
         var anyDifferent = results.Any(x => x.Status == FixIdentityStatus.Different);
         var status = allSame ? RouteComparisonStatus.Matching
-            : anyDifferent ? RouteComparisonStatus.PartialMatch
+            : !sameLength || anyDifferent ? RouteComparisonStatus.PartialMatch
             : RouteComparisonStatus.Unavailable;
         var summary = status switch
         {
