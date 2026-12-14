@@ -20,14 +20,17 @@ public sealed partial class ClearanceSession
 
     /// <summary>A refusal invalidates the pending or active instruction, not the entire flight.</summary>
     public bool TryReject(long id, string callsign, DateTimeOffset now) =>
-        Targets(id, callsign) && Close(id, ClearanceStatus.Rejected, now);
+        TrackAltitude(AltitudeAction.Reject, id, null, now,
+            Targets(id, callsign) ? Close(id, ClearanceStatus.Rejected, now) : Deny(ClearanceFailure.OutOfOrder));
 
     /// <summary>Request another transmission, never a replacement id or extended validity.</summary>
     public bool TryRequestRepeat(long id, string callsign, DateTimeOffset now)
     {
-        if (!Connected || !Open || !Targets(id, callsign) || IsLate(now) || now == lastRepeat) return false;
+        if (!Connected || !Open || !Targets(id, callsign) || IsLate(now) || now == lastRepeat)
+            return TrackAltitude(AltitudeAction.Repeat, id, null, now, false, failure: ClearanceFailure.OutOfOrder);
         Advance(now);
         if (!Open) return false;
+        if (IsAltitude(Current!.Instruction)) Journal(AltitudeAction.Repeat, id, Current.Instruction, now);
         lastRepeat = now;
         notice = Notice.Repeat;
         return true;
@@ -44,8 +47,8 @@ public sealed partial class ClearanceSession
         lastPrompt = null;
         if (!connected)
         {
-            if (Open) Finish(ClearanceStatus.Interrupted, now);
             Failure = ClearanceFailure.Disconnected;
+            if (Open) Finish(ClearanceStatus.Interrupted, now);
         }
         notice = connected ? Notice.Restored : Notice.Lost;
     }

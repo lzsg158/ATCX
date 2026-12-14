@@ -47,6 +47,9 @@ public sealed class AltitudeClearanceManager
     private const double MinimumAltitudeFeet = -2000;
     private const double MaximumAltitudeFeet = 60000;
 
+    // Valid observations as well as writes advance a per-flight high-water mark.
+    // An old lookup cannot expose a future revision or revive expired authority.
+    private readonly Dictionary<string, DateTimeOffset> _asOf = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _gate = new();
     private readonly Dictionary<Guid, AltitudeClearance> _records = new();
     private readonly Dictionary<Guid, List<AltitudeClearance>> _history = new();
@@ -69,6 +72,8 @@ public sealed class AltitudeClearanceManager
         lock (_gate)
         {
             var key = NormalizeCallsign(callsign);
+            if (Backdated(key, issuedAtUtc))
+                return Failure(AltitudeClearanceOperationStatus.InvalidInput, "签发时间过早。");
             if (_currentByCallsign.TryGetValue(key, out var currentId) &&
                 _records.TryGetValue(currentId, out var current) &&
                 current.State == AltitudeClearanceState.Active &&
@@ -80,15 +85,14 @@ public sealed class AltitudeClearanceManager
                 _records.TryGetValue(currentId, out current) &&
                 current.State == AltitudeClearanceState.Active)
             {
-                current = current with { State = AltitudeClearanceState.Expired };
-                _records[currentId] = current;
-                _history[currentId].Add(current);
+                Expire(key, current);
             }
 
             var clearance = new AltitudeClearance(
                 Guid.NewGuid(), callsign.Trim(), controllerPosition.Trim(),
                 clearedAltitudeFeet, 1, issuedAtUtc.ToUniversalTime(),
                 expiresAtUtc.ToUniversalTime(), null, AltitudeClearanceState.Active);
+            _asOf[key] = issuedAtUtc;
             _records.Add(clearance.Id, clearance);
             _history.Add(clearance.Id, new List<AltitudeClearance> { clearance });
             _currentByCallsign[key] = clearance.Id;
@@ -116,15 +120,14 @@ public sealed class AltitudeClearanceManager
             if (current.Revision != expectedRevision)
                 return Result(AltitudeClearanceOperationStatus.VersionConflict, current,
                     "许可版本已变化；拒绝使用旧版本覆盖当前许可。");
-            if (current.State != AltitudeClearanceState.Active ||
-                current.ExpiresAtUtc <= amendedAtUtc)
+            var key = NormalizeCallsign(current.Callsign);
+            if (Backdated(key, amendedAtUtc))
+                return Failure(AltitudeClearanceOperationStatus.InvalidInput, "拒绝回拨旧记录。");
+            if (current.State == AltitudeClearanceState.Active) _asOf[key] = amendedAtUtc;
+            if (current.State != AltitudeClearanceState.Active || current.ExpiresAtUtc <= amendedAtUtc)
             {
                 if (current.State == AltitudeClearanceState.Active)
-                {
-                    current = current with { State = AltitudeClearanceState.Expired };
-                    _records[clearanceId] = current;
-                    _history[clearanceId].Add(current);
-                }
+                    current = Expire(key, current);
                 return Result(AltitudeClearanceOperationStatus.NotActive, current,
                     "许可已撤销或过期，不能修改。");
             }
@@ -160,14 +163,14 @@ public sealed class AltitudeClearanceManager
             if (current.Revision != expectedRevision)
                 return Result(AltitudeClearanceOperationStatus.VersionConflict, current,
                     "许可版本已变化；拒绝使用旧版本撤销当前许可。");
-            if (current.State != AltitudeClearanceState.Active ||
-                current.ExpiresAtUtc <= revokedAtUtc)
+            var key = NormalizeCallsign(current.Callsign);
+            if (Backdated(key, revokedAtUtc))
+                return Failure(AltitudeClearanceOperationStatus.InvalidInput, "拒绝回拨旧记录。");
+            if (current.State == AltitudeClearanceState.Active) _asOf[key] = revokedAtUtc;
+            if (current.State != AltitudeClearanceState.Active || current.ExpiresAtUtc <= revokedAtUtc)
             {
                 if (current.State == AltitudeClearanceState.Active)
-                {
-                    current = current with { State = AltitudeClearanceState.Expired };
-                    _records[clearanceId] = current;
-                }
+                    current = Expire(key, current);
                 return Result(AltitudeClearanceOperationStatus.NotActive, current,
                     "许可已撤销或过期，无需再次撤销。");
             }
@@ -196,17 +199,14 @@ public sealed class AltitudeClearanceManager
         lock (_gate)
         {
             var key = NormalizeCallsign(callsign);
-            if (!_currentByCallsign.TryGetValue(key, out var id) ||
+            if (Backdated(key, atUtc) || !_currentByCallsign.TryGetValue(key, out var id) ||
                 !_records.TryGetValue(id, out var current))
                 return null;
 
-            if (current.State == AltitudeClearanceState.Active &&
-                current.ExpiresAtUtc <= atUtc)
+            _asOf[key] = atUtc;
+            if (current.State == AltitudeClearanceState.Active && current.ExpiresAtUtc <= atUtc)
             {
-                current = current with { State = AltitudeClearanceState.Expired };
-                _records[id] = current;
-                _history[id].Add(current);
-                _currentByCallsign.Remove(key);
+                Expire(key, current);
                 return null;
             }
 
@@ -228,6 +228,18 @@ public sealed class AltitudeClearanceManager
                 .ThenBy(x => x.Revision)
                 .ToArray();
         }
+    }
+
+    private bool Backdated(string key, DateTimeOffset at) =>
+        _asOf.TryGetValue(key, out var last) && at < last;
+
+    private AltitudeClearance Expire(string key, AltitudeClearance current)
+    {
+        var expired = current with { State = AltitudeClearanceState.Expired };
+        _records[current.Id] = expired;
+        _history[current.Id].Add(expired);
+        _currentByCallsign.Remove(key);
+        return expired;
     }
 
     private static bool ValidIdentity(string callsign, string controller) =>

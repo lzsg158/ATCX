@@ -1,3 +1,4 @@
+using ATCX.Core.Control;
 using ATCX.Core.Domain;
 using ATCX.Core.Radio;
 
@@ -23,13 +24,16 @@ public sealed class FlightContinuityEngine
     public bool Unable { get; private set; }
     public bool InGoAround { get; private set; }
     public DateTimeOffset? LastGoAroundAt { get; private set; }
+    internal AltitudeJournal AltitudeHistory { get; set; } = AltitudeJournal.Empty;
+    internal Guid AltitudeSession { get; set; }
     public TrainingLevels? Levels { get; init; }
+    private TrainingLevels? ApplicableLevels => LastGoAroundAt.HasValue ? null : Levels;
     public FlightInputs Inputs { get; } = new();
     public NavigationEvidence Navigation { get; set; } = new();
     private readonly CallsignPronunciation callsign;
     private DateTimeOffset? lastContact, lastSample, entered, lastTick, progressReminder;
     private static readonly TimeSpan ReminderInterval = TimeSpan.FromMinutes(1);
-    internal bool IsLate(DateTimeOffset now) => now < lastContact || now < entered || now < lastTick;
+    internal bool IsLate(DateTimeOffset now) => now < lastContact || now < entered || now < lastTick || now < AltitudeHistory.AsOf;
     internal bool PredatesPhase(FlightSample sample) => sample.At <= entered;
     private (TrackingMode, NavigationMode, Language, bool)? previous;
     private FlightPhase? candidate;
@@ -50,7 +54,8 @@ public sealed class FlightContinuityEngine
     {
         if (IsLate(now) || now < lastSample)
             throw new ArgumentOutOfRangeException(nameof(now), "Cannot backdate a flight checkpoint.");
-        return new(Flight, Phase, now, IsHolding, Unable, InGoAround, holdingPoint, pushbackComplete);
+        return new(Flight, Phase, now, IsHolding, Unable, InGoAround, holdingPoint, pushbackComplete,
+            LastGoAroundAt, AltitudeHistory);
     }
 
     // Resume only on explicit confirmation, into a fresh engine. An active flight cannot be rewound.
@@ -58,7 +63,7 @@ public sealed class FlightContinuityEngine
     {
         if (!confirmed || checkpoint is null || checkpoint.Flight != Flight ||
             now < checkpoint.CapturedAt || checkpoint.Phase == FlightPhase.Parked ||
-            lastContact.HasValue || entered.HasValue) return false;
+            lastContact.HasValue || entered.HasValue || AltitudeSession != Guid.Empty) return false;
         var observation = Inputs.Observe(now);
         if (observation.Mode == TrackingMode.Conflicting ||
             (observation.Sample is { } live && live.OnGround == Airborne(checkpoint.Phase)))
@@ -67,7 +72,9 @@ public sealed class FlightContinuityEngine
         IsHolding = checkpoint.IsHolding;
         Unable = checkpoint.Unable;
         InGoAround = checkpoint.InGoAround;
-        if (InGoAround) LastGoAroundAt = now;
+        // Reentry requires new evidence even if the saved phase had returned to Approach.
+        if (checkpoint.LastGoAroundAt.HasValue) LastGoAroundAt = now;
+        AltitudeHistory = checkpoint.AltitudeHistory with { AsOf = now };
         holdingPoint = checkpoint.AtHoldingPoint;
         pushbackComplete = checkpoint.PushbackComplete;
         return true;
@@ -77,7 +84,7 @@ public sealed class FlightContinuityEngine
         phase is FlightPhase.Climb or FlightPhase.Cruise or FlightPhase.Descent or FlightPhase.Approach or FlightPhase.Final;
 
     private bool NearTarget(FlightObservation observation) =>
-        Levels is { Valid: true } levels && observation.Sample is { } sample &&
+        ApplicableLevels is { Valid: true } levels && observation.Sample is { } sample &&
         Phase is FlightPhase.Climb or FlightPhase.Descent &&
         Math.Abs(sample.AltitudeFeet - (Phase == FlightPhase.Climb ? levels.CruiseFeet : levels.DescentFeet)) <= 100;
 
@@ -123,7 +130,7 @@ public sealed class FlightContinuityEngine
         FlightPhase? next = Phase switch
         {
             FlightPhase.Takeoff when !sample.OnGround && sample.VerticalSpeedFpm > 250 => FlightPhase.Climb,
-            FlightPhase.Climb when !sample.OnGround && Levels is { Valid: true } levels &&
+            FlightPhase.Climb when !sample.OnGround && ApplicableLevels is { Valid: true } levels &&
                 Math.Abs(sample.AltitudeFeet - levels.CruiseFeet) <= 100 &&
                 Math.Abs(sample.VerticalSpeedFpm) <= 100 => FlightPhase.Cruise,
             FlightPhase.Cruise when !sample.OnGround && sample.VerticalSpeedFpm < -300 => FlightPhase.Descent,
@@ -251,15 +258,15 @@ public sealed class FlightContinuityEngine
             caution += cn ? "导航资料不一致，不指定程序。" : "Navigation mismatch. No procedure assigned. ";
         else if (nav is NavigationMode.Partial or NavigationMode.Unavailable)
             caution += cn ? "导航资料缺失或不完整，不指定程序。" : "Navigation missing or incomplete. No procedure assigned. ";
-        if (Levels is { } levels && levels.Valid && Phase is FlightPhase.Climb or FlightPhase.Descent)
+        if (ApplicableLevels is { } levels && levels.Valid && Phase is FlightPhase.Climb or FlightPhase.Descent)
         {
             var target = Phase == FlightPhase.Climb ? levels.CruiseFeet : levels.DescentFeet;
             var height = observation.Sample?.AltitudeFeet;
             var climb = Phase == FlightPhase.Climb;
             if (height.HasValue && (climb ? height + 100 < target : height - 100 > target))
             {
-                chinese = $"模拟{(climb ? "爬升" : "下降")}目标{target}英尺，报告到达。";
-                english = $"Simulated {(climb ? "climb" : "descent")} target {target} feet. Report reaching.";
+                chinese = $"模拟{(climb ? "爬升" : "下降")}目标{target}英尺，仅供计划，不是许可，请报告当前高度。";
+                english = $"Simulated {(climb ? "climb" : "descent")} target {target} feet. Planning only, not a clearance. Report current altitude.";
             }
             else if (height.HasValue && Math.Abs(height.Value - target) <= 100)
             {
@@ -268,17 +275,17 @@ public sealed class FlightContinuityEngine
             }
         }
         // Brief the next vertical exercise in advance, without asserting the aircraft has started it.
-        if (Levels is { Valid: true } briefing && observation.Sample is { } live)
+        if (ApplicableLevels is { Valid: true } briefing && observation.Sample is { } live)
         {
             if (Phase == FlightPhase.Takeoff && live.AltitudeFeet < briefing.CruiseFeet)
             {
-                chinese = $"离地后模拟爬升目标{briefing.CruiseFeet}英尺，报告离地。";
-                english = $"After departure, simulated climb target {briefing.CruiseFeet} feet. Report airborne.";
+                chinese = $"离地后模拟爬升目标{briefing.CruiseFeet}英尺，仅供计划，不是许可，报告离地。";
+                english = $"After departure, simulated climb target {briefing.CruiseFeet} feet. Planning only, not a clearance. Report airborne.";
             }
             if (Phase == FlightPhase.Cruise && live.AltitudeFeet > briefing.DescentFeet)
             {
-                chinese = $"预计模拟下降目标{briefing.DescentFeet}英尺，报告下降准备情况。";
-                english = $"Expect simulated descent target {briefing.DescentFeet} feet. Advise ready for descent.";
+                chinese = $"预计模拟下降目标{briefing.DescentFeet}英尺，仅供计划，不是许可，报告下降准备情况。";
+                english = $"Expect simulated descent target {briefing.DescentFeet} feet. Planning only, not a clearance. Advise ready for descent.";
             }
         }
         // A go-around must not replay the original departure climb target.
