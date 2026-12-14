@@ -19,7 +19,7 @@ public sealed class AccRadarAutomationMonitor
     {
         ArgumentNullException.ThrowIfNull(radarTracks);
         var eligibleTracks = radarTracks
-            .Where(x => x.Source is AccTrafficSource.OwnAircraft or AccTrafficSource.AiAircraft or AccTrafficSource.MultiplayerAircraft or AccTrafficSource.TrainingTarget)
+            .Where(x => x.Source is AccTrafficSource.OwnAircraft or AccTrafficSource.AiAircraft or AccTrafficSource.MultiplayerAircraft or AccTrafficSource.TrainingTarget or AccTrafficSource.UnclassifiedAircraft)
             .ToArray();
         var tracks = eligibleTracks
             .Select(x => new AccAircraftTrack(
@@ -27,7 +27,7 @@ public sealed class AccRadarAutomationMonitor
                 x.GroundSpeedKnots ?? x.IndicatedAirspeedKnots,
                 NormalizeHeading(x.TrackDegrees),
                 null, CurrentSectorFor(x.TrackId), x.VerticalSpeedFpm,
-                turnRateEstimator.Update(x.TrackId, NormalizeHeading(x.TrackDegrees), x.UpdatedAtUtc)))
+                turnRateEstimator.Update(x.TrackId, NormalizeHeading(x.TrackDegrees), x.UpdatedAtUtc)) { TrackId = x.TrackId })
             .ToArray();
 
         var snapshot = engine.Evaluate(tracks);
@@ -47,6 +47,7 @@ public sealed class AccRadarAutomationMonitor
         var nowUtc = eligibleTracks.Length == 0 ? DateTimeOffset.UtcNow : eligibleTracks.Max(x => x.UpdatedAtUtc).ToUniversalTime();
         var conflictEvents = conflictLifecycle.Update(snapshot.Conflicts, nowUtc);
         var activeConflicts = conflictLifecycle.GetActive(nowUtc);
+        handoffCoordinator.Reconcile(eligibleTracks, currentSectors);
         var handoffWorkflows = handoffCoordinator.UpdateRecommendations(snapshot.Handoffs, nowUtc);
         return snapshot with
         {

@@ -34,7 +34,7 @@ public sealed class AccAutomationEngine
                 handoffs.Add(new HandoffRecommendation(track.Callsign, from, target.Id, target.Frequency,
                     from is null
                         ? $"{track.Callsign}: assign to {target.Name}; monitor frequency {target.Frequency}."
-                        : $"{track.Callsign}: recommend handoff {from} → {target.Id}, frequency {target.Frequency}."));
+                        : $"{track.Callsign}: recommend handoff {from} → {target.Id}, frequency {target.Frequency}.") { TrackId = track.TrackId });
             }
             if (target is null)
                 advisories.Add($"{track.Callsign}: no configured simulated sector covers this position/altitude.");

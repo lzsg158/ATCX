@@ -16,9 +16,16 @@ public partial class RadarWindow : Window
     private readonly Dictionary<string, string> sectorByTrack = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<ConflictAlert> conflictAlerts = [];
 
+    private readonly System.Windows.Threading.DispatcherTimer expiry = new() { Interval = TimeSpan.FromSeconds(1) };
+    private IReadOnlyList<TrafficEvidence> attribution = [];
+    private IReadOnlyList<AccRadarTrack> nearby = [];
+
     public RadarWindow()
     {
         InitializeComponent();
+        expiry.Tick += (_, _) => ExpireTracks();
+        Closed += (_, _) => expiry.Stop();
+        expiry.Start();
         DrawRadar();
     }
 
@@ -96,13 +103,67 @@ public partial class RadarWindow : Window
         DrawRadar();
     }
 
+    public void UpdateNearbyAircraft(IReadOnlyList<AccRadarTrack> snapshot)
+    {
+        nearby = snapshot.ToArray();
+        UpdateTrafficTracks(TrafficAttribution.Resolve(nearby, attribution, DateTimeOffset.UtcNow));
+    }
+
+    /// <summary>On the dispatcher, supply a trusted provider's full snapshot, or empty on disconnect.</summary>
+    public void UpdateTrafficEvidence(IReadOnlyList<TrafficEvidence> evidence)
+    {
+        attribution = evidence.ToArray();
+        UpdateTrafficTracks(TrafficAttribution.Resolve(nearby, attribution, DateTimeOffset.UtcNow));
+    }
+
+    public void ResetSimulatorTracks()
+    {
+        attribution = [];
+        nearby = [];
+        ClearOwnTrack();
+        UpdateTrafficTracks([]);
+    }
+
+    private void ClearOwnTrack()
+    {
+        foreach (var own in tracks.Values.Where(x => x.Source == AccTrafficSource.OwnAircraft).ToArray())
+            tracks.Remove(own.TrackId);
+        ConnectionStatus.Text = "本机遥测已失效";
+        ConnectionStatus.Foreground = Brushes.Gold;
+        CallsignText.Text = AltitudeText.Text = SpeedText.Text = HeadingText.Text = PositionText.Text = "—";
+        EvaluateRouteTracking();
+    }
+
+    private void ExpireTracks()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var stale = tracks.Values.Where(t => t.Source != AccTrafficSource.TrainingTarget &&
+            !TrafficAttribution.Fresh(t.UpdatedAtUtc, now)).ToArray();
+        if (stale.Any(t => t.Source == AccTrafficSource.OwnAircraft)) ClearOwnTrack();
+        if (attribution.Any(x => !TrafficAttribution.Fresh(x.ObservedAt, now)))
+        {
+            UpdateTrafficEvidence(attribution.Where(x => TrafficAttribution.Fresh(x.ObservedAt, now)).ToArray());
+            return;
+        }
+        if (stale.Length == 0) return;
+        foreach (var track in stale) tracks.Remove(track.TrackId);
+        RefreshTraffic();
+    }
+
     public void UpdateTrafficTracks(IEnumerable<AccRadarTrack> updatedTracks)
     {
         ArgumentNullException.ThrowIfNull(updatedTracks);
-        foreach (var key in tracks.Where(x => x.Value.Source is AccTrafficSource.AiAircraft or AccTrafficSource.MultiplayerAircraft).Select(x => x.Key).ToArray())
+        foreach (var key in tracks.Where(x => x.Value.Source is AccTrafficSource.AiAircraft or AccTrafficSource.MultiplayerAircraft or AccTrafficSource.UnclassifiedAircraft).Select(x => x.Key).ToArray())
             tracks.Remove(key);
         foreach (var track in updatedTracks)
             tracks[track.TrackId] = track;
+        RefreshTraffic();
+    }
+
+    private void RefreshTraffic()
+    {
+        int Count(AccTrafficSource source) => tracks.Values.Count(t => t.Source == source);
+        TrafficSources.Text = $"AI {Count(AccTrafficSource.AiAircraft)} · 多人 {Count(AccTrafficSource.MultiplayerAircraft)} · 未确认 {Count(AccTrafficSource.UnclassifiedAircraft)}";
         TrafficCountText.Text = $"{tracks.Count} TARGET{(tracks.Count == 1 ? "" : "S")}";
         EvaluateAutomation();
         DrawRadar();
@@ -143,13 +204,8 @@ public partial class RadarWindow : Window
             if (assignment.SectorId is not null)
                 sectorByTrack[orderedTracks[i].TrackId] = assignment.SectorId;
         }
-        conflictAlerts = snapshot.Conflicts.Select(alert =>
-        {
-            var lifecycle = snapshot.ConflictEvents?.FirstOrDefault(x =>
-                string.Equals(x.CallsignA, alert.CallsignA, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(x.CallsignB, alert.CallsignB, StringComparison.OrdinalIgnoreCase));
-            return lifecycle is null ? alert : alert with { Level = lifecycle.Level };
-        }).ToArray();
+        conflictAlerts = snapshot.ConflictEvents?.Where(x => x.Phase != AccConflictPhase.Cleared)
+            .Select(x => x.Latest).ToArray() ?? snapshot.Conflicts;
         var information = conflictAlerts.Count(x => x.Level == AccAlertLevel.Information);
         var emergency = conflictAlerts.Count(x => x.Level == AccAlertLevel.Emergency);
         var warnings = conflictAlerts.Count(x => x.Level == AccAlertLevel.Warning);
@@ -164,7 +220,7 @@ public partial class RadarWindow : Window
             : new SolidColorBrush(Color.FromRgb(134, 239, 172));
         HandoffStatusText.Text = pending == 0 ? "移交：无待处理项目" :
             "待移交：" + string.Join("；", handoffs.Where(x => x.Status == AccHandoffStatus.Pending)
-                .Select(x => $"{x.Callsign} → {x.ToSectorId} ({x.Frequency})").Take(3));
+                .Select(x => $"{x.Callsign} #{x.TrackId} → {x.ToSectorId} ({x.Frequency})").Take(3));
         EvaluateRouteTracking();
         var advisories = snapshot.ControlAdvisories ?? [];
         ControlAdvisoryText.Text = advisories.Count == 0 ? "管制建议：无" :
@@ -223,9 +279,8 @@ public partial class RadarWindow : Window
 
         foreach (var alert in conflictAlerts)
         {
-            var a = tracks.Values.FirstOrDefault(x => string.Equals(x.Callsign, alert.CallsignA, StringComparison.OrdinalIgnoreCase));
-            var b = tracks.Values.FirstOrDefault(x => string.Equals(x.Callsign, alert.CallsignB, StringComparison.OrdinalIgnoreCase));
-            if (a is null || b is null) continue;
+            if (alert.TrackIdA is null || alert.TrackIdB is null ||
+                !tracks.TryGetValue(alert.TrackIdA, out var a) || !tracks.TryGetValue(alert.TrackIdB, out var b)) continue;
             var pa = ToCanvas(projection.Project(a.Position), centerX, centerY, radius);
             var pb = ToCanvas(projection.Project(b.Position), centerX, centerY, radius);
             var alertBrush = alert.Level == AccAlertLevel.Emergency
@@ -258,7 +313,15 @@ public partial class RadarWindow : Window
             Canvas.SetLeft(marker, point.X);
             Canvas.SetTop(marker, point.Y);
             var sectorLabel = sectorByTrack.TryGetValue(track.TrackId, out var sectorId) ? $" [{sectorId}]" : "";
-            AddText(track.Callsign + sectorLabel, point.X + 12, point.Y - 8, isOwn ? "#67E8F9" : "#86EFAC");
+            var origin = track.Source switch
+            {
+                AccTrafficSource.UnclassifiedAircraft => "?",
+                AccTrafficSource.MultiplayerAircraft => "MP",
+                AccTrafficSource.AiAircraft => "AI",
+                AccTrafficSource.TrainingTarget => "TRAIN",
+                _ => "OWN"
+            };
+            AddText($"{track.Callsign} {origin} #{track.TrackId}" + sectorLabel, point.X + 12, point.Y - 8, isOwn ? "#67E8F9" : "#86EFAC");
             var speed = track.GroundSpeedKnots ?? track.IndicatedAirspeedKnots;
             AddText($"{track.AltitudeFeet / 100:000} · {speed:000} · V/S {track.VerticalSpeedFpm:+0;-0;0}", point.X + 12, point.Y + 5, "#E5EDF7");
         }
@@ -277,7 +340,7 @@ public partial class RadarWindow : Window
         }
         var callsign = HandoffCallsignInput.Text.Trim();
         var changed = automationMonitor.TrySetHandoffStatus(callsign, status, DateTimeOffset.UtcNow);
-        HandoffStatusText.Text = changed ? $"{callsign}：移交状态已更新为 {status}" : $"{callsign}：状态转换不允许或找不到移交记录";
+        HandoffStatusText.Text = changed ? $"{callsign}：移交状态已更新为 {status}" : $"{callsign}：记录不存在、状态不允许或呼号重复，请核对 #航迹ID";
     }
     private Point ToCanvas((double EastNm, double NorthNm) offset, double centerX, double centerY, double radius) =>
         new(centerX + offset.EastNm / rangeNm * radius,

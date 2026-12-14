@@ -213,12 +213,12 @@ public partial class MainWindow : Window
                 client.TrafficUpdated += (_, traffic) => Dispatcher.BeginInvoke(new Action(() =>
                 {
                     if (!ReferenceEquals(simConnectClient, client)) return;
-                    var tracks = traffic.Select(item => ATCX.Core.Acc.SimConnectAccTrackAdapter.FromAiAircraft(
-                        item.TrackId, item.Callsign, item.LatitudeDegrees, item.LongitudeDegrees,
+                    var tracks = traffic.Select(item => ATCX.Core.Acc.SimConnectAccTrackAdapter.FromNearbyAircraft(
+                        item.ObjectId, item.Callsign, item.LatitudeDegrees, item.LongitudeDegrees,
                         item.AltitudeFeet, item.GroundSpeedKnots, item.TrueHeadingDegrees,
                         item.ReceivedAtUtc, item.VerticalSpeedFpm)).ToArray();
-                    radarWindow?.UpdateTrafficTracks(tracks);
-                    Status.Text = $"已接收模拟器 AI 飞机目标：{tracks.Length} 架";
+                    radarWindow?.UpdateNearbyAircraft(tracks);
+                    Status.Text = $"已接收模拟器附近飞机目标（来源待核实）：{tracks.Length} 架";
                 }));
                 client.TelemetryUpdated += (_, telemetry) => Dispatcher.BeginInvoke(new Action(() =>
                 {
@@ -281,6 +281,7 @@ public partial class MainWindow : Window
         var client = simConnectClient;
         simConnectClient = null;
         if (client is null) return;
+        radarWindow?.ResetSimulatorTracks();
         try { await client.DisposeAsync(); }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); }
     }
