@@ -10,7 +10,12 @@ namespace ATCX.Core.Continuity;
 public sealed record SimulationFrame(FlightCheckpoint State, NavigationEvidence Navigation,
     FlightObservation Observation, ControllerPosition Owner, ControllerPosition? Target,
     long HandoffId, AccHandoffStatus? HandoffStatus, ClearanceRecord? Current,
-    bool Connected, ClearanceKind? AwaitingReview);
+    bool Connected, ClearanceKind? AwaitingReview)
+{
+    public long LastAltitudeId { get; init; }
+    public VerticalIssuer? VerticalOwner { get; init; }
+    public bool AwaitingVerticalReentry { get; init; }
+}
 
 /// <summary>Trusted, local simulation adapter only. Both methods must be nonblocking.
 /// Poll may return one explicit input for exactly this frame, or null when idle.
@@ -34,13 +39,17 @@ public interface ISimulationRunwayProvider : IRunwayExitProvider
 public abstract record SimulationInput(SimulationFrame Frame)
 {
     public sealed record Issue(SimulationFrame Frame, long Id, ClearanceInstruction Instruction,
-        OperationalContext? Context) : SimulationInput(Frame);
+        OperationalContext? Context, VerticalIssuer? By = null) : SimulationInput(Frame);
+    public sealed record AmendAltitude(SimulationFrame Frame, long ExpectedId, long NewId,
+        ClearanceInstruction Instruction, OperationalContext? Context, VerticalIssuer By) : SimulationInput(Frame);
+    public sealed record ReviewVertical(SimulationFrame Frame, VerticalIssuer By) : SimulationInput(Frame);
     public sealed record IssueRunway(SimulationFrame Frame, long Id, ClearanceKind Kind,
         string Runway) : SimulationInput(Frame);
     public sealed record Readback(SimulationFrame Frame, long Id, string Callsign,
         ClearanceInstruction Echo, OperationalContext? Context) : SimulationInput(Frame);
-    public sealed record Finish(SimulationFrame Frame, long Id, OperationalContext? Context) : SimulationInput(Frame);
-    public sealed record Cancel(SimulationFrame Frame, long Id) : SimulationInput(Frame);
+    public sealed record Finish(SimulationFrame Frame, long Id,
+        OperationalContext? Context, VerticalIssuer? By = null) : SimulationInput(Frame);
+    public sealed record Cancel(SimulationFrame Frame, long Id, VerticalIssuer? By = null) : SimulationInput(Frame);
     public sealed record Offer(SimulationFrame Frame, ControllerPosition To) : SimulationInput(Frame);
     public sealed record Respond(SimulationFrame Frame, long Id, ControllerPosition By,
         AccHandoffStatus Response) : SimulationInput(Frame);
@@ -113,7 +122,12 @@ public sealed class SimulationControllerDriver
         var seats = Automation.Handoffs;
         var frame = new SimulationFrame(session.Capture(now), session.Navigation, session.Inputs.Observe(now),
             seats.Owner, seats.Target, seats.Id, seats.Pending?.Status, control.Current,
-            control.Connected, awaitingReview);
+            control.Connected, awaitingReview)
+        {
+            LastAltitudeId = control.LastAltitudeId,
+            VerticalOwner = Automation.CurrentVerticalIssuer(now),
+            AwaitingVerticalReentry = Automation.AwaitingVerticalReentryAt(now)
+        };
         SimulationInput? input = null;
         verificationFailed = false;
         try { input = source?.Poll(frame); }
@@ -127,7 +141,8 @@ public sealed class SimulationControllerDriver
         var accepted = true;
         if (input is not null)
         {
-            if (!ReferenceEquals(input.Frame, frame)) accepted = false;
+            if (!ReferenceEquals(input.Frame, frame))
+                accepted = control.DeclineVerticalEnvelope(input, now, ClearanceFailure.OutOfOrder);
             else if (input is SimulationInput.Movement observation)
             {
                 movement = Automation.Observe(observation.Milestone, now, language);
@@ -223,14 +238,29 @@ public sealed class SimulationControllerDriver
     private bool Dispatch(SimulationInput input, DateTimeOffset now)
     {
         var control = Automation.Clearances;
+        // Frame identity rejects queued callbacks; attribution additionally rejects
+        // a command routed from an old seat or old sector on a fresh poll. Never
+        // stamp a delayed message with the current frame's owner in the adapter.
+        bool Signed(VerticalIssuer? by) =>
+            (by is not null && by == input.Frame.VerticalOwner && by == Automation.CurrentVerticalIssuer(now)) ||
+            control.DeclineVerticalEnvelope(input, now, ClearanceFailure.Unauthorized);
+        bool CanClose(VerticalIssuer? by) => control.Current?.Instruction.AltitudeFeet is null
+            ? by is null : Signed(by);
         switch (input)
         {
-            case SimulationInput.Issue x: return control.TryIssue(x.Id, x.Instruction, x.Context, now);
+            case SimulationInput.Issue x:
+                return (x.Instruction?.Kind is not (ClearanceKind.Climb or ClearanceKind.Maintain or ClearanceKind.Descend)
+                    || Signed(x.By)) && x.Instruction is not null && control.TryIssue(x.Id, x.Instruction, x.Context, now);
+            case SimulationInput.AmendAltitude x:
+                return Signed(x.By) && control.TryAmendAltitude(x.ExpectedId, x.NewId, x.Instruction, x.Context, now);
+            case SimulationInput.ReviewVertical x:
+                return Signed(x.By) && Automation.TryReenterVertical(x.By.Seat, x.By.SeatRevision,
+                    input.Frame.Observation, now);
             case SimulationInput.IssueRunway x:
                 return control.TryIssueRunway(x.Id, x.Kind, x.Runway, Automation.Runway, now);
             case SimulationInput.Readback x: return control.TryReadback(x.Id, x.Callsign, x.Echo, x.Context, now);
-            case SimulationInput.Finish x: return control.TryComplete(x.Id, x.Context, now);
-            case SimulationInput.Cancel x: return control.TryCancel(x.Id, now);
+            case SimulationInput.Finish x: return CanClose(x.By) && control.TryComplete(x.Id, x.Context, now);
+            case SimulationInput.Cancel x: return CanClose(x.By) && control.TryCancel(x.Id, now);
             case SimulationInput.Offer x: return Automation.Offer(x.To, now);
             case SimulationInput.Respond x:
                 return x.Response switch

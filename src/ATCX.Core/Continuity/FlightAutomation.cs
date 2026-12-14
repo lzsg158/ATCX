@@ -54,6 +54,7 @@ public sealed partial class FlightAutomation
         Handoffs = resumedAt is { } at ? SeatHandoff.Restore(session, at) : new(session.Flight);
         Clearances = new(session, () => Handoffs.Owner,
             () => Handoffs.IsPending || SectorTransferPending, () => Handoffs.Id, routeVerified, Runway);
+        Clearances.VerticalOwnerValid = VerticalOwnerValid;
         Clearances.VerticalReentryValid = VerticalReentryValid;
         lastEvent = lastMilestone = resumedAt;
     }
