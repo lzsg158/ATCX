@@ -290,3 +290,17 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 - 2026-12-14: AircraftVerticalPerformanceModel added with altitude/weight bilinear performance-grid interpolation, wind-adjusted along-track speed, clearance-target consistency checks, and stale/invalid telemetry guards. Added 12 focused tests. GitHub Actions run #49304212708 succeeded; 353 total tests passed. No real aircraft performance dataset or MSFS calibration has been claimed.
 
 - 2026-12-14 (Pacific time): Verified actual runner execution for three PR #20 workflows and roadmap CI, recorded current PR/branch inventory and #22 divergence, linked evidence and clarified expanded checklist counts and Work suspension. No checkbox changes in this verification update; no feature code or PR modified.
+
+## Total-development follow-up dispatch — 2026-12-15 (UTC+8)
+
+**Dispatch status:** formal follow-up instructions posted; implementation and independent re-review are pending. No existing checklist completion mark was changed by this dispatch.
+
+1. **P0 — Complete six-seat simulator ATC controller (Dot / Issue #14).** Follow-up instruction: [Issue #14 comment #7714991547](https://github.com/lzsg158/ATCX/issues/14#issuecomment-7714991547). The final audit verified that `MainWindow.OpenFlight` only registers the manual `InstructorSimulationController` when `ATCX_SUPERVISED_TRAINING=1`; the default host has no controller, and the instructor adapter is not a production automatic controller. Implement a deterministic controller through the existing Core authority and safety gates; fail closed on missing/untrusted data. Existing Issue #14 offline items are not to be re-counted as a completed automatic controller.
+
+2. **P1 — Traffic evidence provenance (Work / PR #13).** Follow-up instruction: [PR #13 comment #7714992473](https://github.com/lzsg158/ATCX/pull/13#issuecomment-7714992473). Require registered-provider capability and SimConnect session/generation binding, plus forged-current-evidence, replay, late-callback and object-reuse regression coverage. Work must only modify its Traffic Pro branch and hand off the API contract.
+
+3. **P1 — Joint-host integration and latest Traffic synchronization (Dot / PR #30).** Follow-up instruction: [PR #30 comment #7714993318](https://github.com/lzsg158/ATCX/pull/30#issuecomment-7714993318). GitHub compare verified that Work commit `1450d0270eb9bbf70fa20b5112587b0c914a3657` is exactly one commit ahead of the Traffic revision `34aa1d49bd61b82a774fc0ca4f00b9e7c17648be` currently pinned by PR #30. Cherry-pick only that commit into the joint candidate, wire the capability API after Work delivers it, and rerun fixed-SHA Release/Traffic/Radar/Windows WPF/CCA1234 CI. Do not modify the Work branch.
+
+4. **External acceptance gates remain open:** all 348 production aviation-data inventory checks currently have no valid production payload; real independent data-review service, licensed airport/procedure/sector packages, real Doubao + Windows microphone/speaker testing and 360 human-voice samples, MSFS 2020/2024 full-flight tests, authenticated true online multiplayer, clean Windows 10/11 client lifecycle, production signing and release approval remain unverified. No synthetic test, cross-compile or hosted runner result may be substituted for these.
+
+**Control:** all feature PRs remain Draft; do not modify `main`, do not merge any PR, and do not mark these gates complete until the fixed-SHA code review, actual CI and the relevant real-world evidence have been independently verified.
