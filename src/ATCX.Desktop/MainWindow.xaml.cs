@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.IO;
 using ATCX.Speech;
+using ATCX.Speech.Settings;
 using ATCX.Speech.Audio;
 using ATCX.Audio.Windows;
 using System.Windows;
@@ -13,7 +14,15 @@ namespace ATCX.Desktop;
 
 public partial class MainWindow : Window
 {
-    private readonly string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ATCX", "voices.json");
+    private ProfileLoad? loadedProfile;
+    private bool editingProfile;
+    private int initialRetry = 5;
+    private static UserProfileStore Profiles()
+    {
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(local)) throw new IOException("Local profile unavailable.");
+        return new UserProfileStore(Path.Combine(local, "ATCX"));
+    }
     private readonly List<SeatRow> rows = new();
     private readonly ObservableCollection<VoiceOption> voiceResults = new();
     private readonly List<VoiceOption> knownVoices =
@@ -193,7 +202,7 @@ public partial class MainWindow : Window
 
     private async Task RunSimulatorSupervisorAsync(CancellationToken cancellationToken)
     {
-        var retrySeconds = 5;
+        var retrySeconds = initialRetry;
         void IncreaseRetryDelay() => retrySeconds = Math.Min(retrySeconds * 2, 60);
         while (!cancellationToken.IsCancellationRequested)
         {
@@ -268,7 +277,7 @@ public partial class MainWindow : Window
                 if (!cancellationToken.IsCancellationRequested)
                 {
                     if ((DateTimeOffset.UtcNow - connectedAt).TotalSeconds >= 30)
-                        retrySeconds = 5;
+                        retrySeconds = initialRetry;
                     else
                         IncreaseRetryDelay();
                     Status.Text = $"SimConnect 已断开，{retrySeconds} 秒后自动重连。";
@@ -359,26 +368,56 @@ public partial class MainWindow : Window
 
     public MainWindow() { InitializeComponent(); VoiceResults.ItemsSource = voiceResults; }
 
+    private void SetProfileBusy(bool value)
+    {
+        editingProfile = value;
+        ProfilePicker.IsEnabled = !value;
+        LoadProfile.IsEnabled = !value;
+        SaveProfile.IsEnabled = !value && loadedProfile?.CanSave == true;
+        SettingsArea.IsEnabled = !value;
+    }
+
     private async void LoadSettings(object sender, RoutedEventArgs e)
     {
+        if (editingProfile) return;
+        if (flightWindow is not null || previewCancellation is not null)
+        { Status.Text = "请先关闭训练窗口并停止试听，再读取另一套设置。"; return; }
+        SetProfileBusy(true);
         try
         {
-            var settings = await ControllerVoiceStore.LoadAsync(path);
+            var loaded = await Profiles().LoadAsync(ProfilePicker.SelectedIndex + 1);
+            if (flightWindow is not null) { Status.Text = "训练窗口已打开，未切换配置。"; return; }
+            loadedProfile = loaded;
+            var profile = loaded.Profile;
             rows.Clear();
             foreach (var position in Enum.GetValues<ControllerPosition>())
             {
-                var saved = settings.Selections.FirstOrDefault(s => s.Position == position);
+                var saved = profile.Seats.FirstOrDefault(s => s.Position == position);
                 rows.Add(new SeatRow { Position = position, Chinese = saved?.ChineseVoiceId, English = saved?.EnglishVoiceId });
             }
             Seats.ItemsSource = rows;
+            Seats.Items.Refresh();
             TargetSeat.ItemsSource = rows;
-            TargetSeat.DisplayMemberPath = nameof(SeatRow.Name);
-            if (rows.Count > 0) TargetSeat.SelectedIndex = 0;
-            TargetLanguage.SelectedIndex = 0;
+            TargetSeat.Items.Refresh();
+            TargetSeat.SelectedIndex = 0;
+            TargetLanguage.SelectedIndex = profile.PreviewLanguage == SpeechLanguage.ChineseMandarin ? 0 : 1;
+            PreviewSpeed.Value = profile.PreviewSpeed;
+            RetrySeconds.Value = initialRetry = profile.RetrySeconds;
             RefreshVoiceResults();
-            Status.Text = "本地音色配置已读取；音色库仅显示已确认的候选 ID。";
+            ActiveProfile.Text = $"使用中：{profile.Slot}";
+            Status.Text = loaded.Source switch
+            {
+                ProfileSource.Legacy => "已载入旧音色，保存后写入新配置，保留原文件。",
+                ProfileSource.New => "新配置，音色尚未分配。首次保存后生效。",
+                ProfileSource.Backup => "主配置异常，已读取备份。保存可恢复，原备份保留。",
+                ProfileSource.Unsupported => "不支持的配置版本，保留原文件，临时使用默认值。",
+                ProfileSource.Damaged => "配置或备份无效，保留原文件。请使用其他配置。",
+                _ => "已读取本机设置；音色 ID 不是 API 密钥。"
+            };
         }
-        catch (Exception ex) { Status.Text = "读取失败：" + ex.Message; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        { Status.Text = "无法读取配置，请检查本机权限和可用空间。"; }
+        finally { SetProfileBusy(false); }
     }
 
     private void SearchVoicesChanged(object sender, TextChangedEventArgs e) => RefreshVoiceResults();
@@ -407,16 +446,31 @@ public partial class MainWindow : Window
 
     private async void SaveSettings(object sender, RoutedEventArgs e)
     {
-        if (rows.Count != 6) { Status.Text = "配置未加载，不能保存。"; return; }
+        if (editingProfile || loadedProfile is not { CanSave: true } loaded ||
+            rows.Count != 6 || ProfilePicker.SelectedIndex + 1 != loaded.Profile.Slot)
+        { Status.Text = "请先读取目标配置。读取将替换未经保存的修改。"; return; }
+        SetProfileBusy(true);
         try
         {
             var settings = new ControllerVoiceAssignments();
             foreach (var row in rows)
                 settings.SetSelection(new(row.Position, Clean(row.Chinese), Clean(row.English)));
-            await ControllerVoiceStore.SaveAsync(path, settings);
-            Status.Text = "配置已保存到本机";
+            var snapshot = loaded.Profile with
+            {
+                Seats = settings.Selections.ToArray(), PreviewSpeed = PreviewSpeed.Value,
+                PreviewLanguage = TargetLanguage.SelectedIndex == 0
+                    ? SpeechLanguage.ChineseMandarin : SpeechLanguage.InternationalEnglish,
+                RetrySeconds = (int)RetrySeconds.Value
+            };
+            loadedProfile = await Profiles().SaveAsync(loaded, snapshot);
+            initialRetry = snapshot.RetrySeconds;
+            Status.Text = $"本机配置 {snapshot.Slot} 已保存。模拟器重连参数在下次连接时使用。";
         }
-        catch (Exception ex) { Status.Text = "保存失败：" + ex.Message; }
+        catch (InvalidDataException) { Status.Text = "配置无效，请核对音色 ID 和运行参数，勿输入密钥。"; }
+        catch (InvalidOperationException) { Status.Text = "配置已变化，请先重新读取。"; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        { Status.Text = "未保存配置，请检查文件占用、权限和可用空间。"; }
+        finally { SetProfileBusy(false); }
     }
 
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
