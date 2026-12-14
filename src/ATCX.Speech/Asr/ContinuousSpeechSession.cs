@@ -9,7 +9,7 @@ namespace ATCX.Speech.Asr;
 public sealed class ContinuousSpeechSession(IAsrProvider provider) : IAsyncDisposable
 {
     private readonly object _gate = new();
-    private CancellationTokenSource? _active;
+    private AsyncCancellationScope? _active;
     private string? _activeId;
     private bool _disposed;
 
@@ -25,15 +25,15 @@ public sealed class ContinuousSpeechSession(IAsrProvider provider) : IAsyncDispo
     {
         ArgumentNullException.ThrowIfNull(audio);
         ArgumentNullException.ThrowIfNull(provider);
-        CancellationTokenSource linked;
+        AsyncCancellationScope scope;
         string sessionId;
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_active is not null) throw new InvalidOperationException("A recognition session is already active.");
             sessionId = options?.SessionId is { Length: > 0 } supplied ? supplied : Guid.NewGuid().ToString("N");
-            linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            _active = linked;
+            scope = new AsyncCancellationScope(cancellationToken);
+            _active = scope;
             _activeId = sessionId;
         }
 
@@ -42,8 +42,8 @@ public sealed class ContinuousSpeechSession(IAsrProvider provider) : IAsyncDispo
         {
             var providerOptions = (options ?? new AsrRequestOptions()) with { SessionId = sessionId };
             await foreach (var update in provider.RecognizeAsync(
-                ValidateAudio(audio, linked.Token), providerOptions, linked.Token)
-                .WithCancellation(linked.Token).ConfigureAwait(false))
+                ValidateAudio(audio, scope.Token), providerOptions, scope.Token)
+                .WithCancellation(scope.Token).ConfigureAwait(false))
             {
                 var normalized = AsrResultNormalizer.Normalize(update, sessionId, sequence++, DateTimeOffset.UtcNow);
                 if (normalized is not null) yield return normalized;
@@ -53,27 +53,26 @@ public sealed class ContinuousSpeechSession(IAsrProvider provider) : IAsyncDispo
         {
             lock (_gate)
             {
-                if (ReferenceEquals(_active, linked))
+                if (ReferenceEquals(_active, scope))
                 {
                     _active = null;
                     _activeId = null;
                 }
             }
-            linked.Dispose();
+            await scope.DisposeAsync().ConfigureAwait(false);
         }
     }
 
-    /// <summary>Requests cancellation of the current provider stream.</summary>
-    public async Task StopAsync()
+    public Task StopAsync()
     {
-        CancellationTokenSource? active;
+        AsyncCancellationScope? active;
         lock (_gate) active = _active;
-        if (active is not null) await active.CancelAsync().ConfigureAwait(false);
+        return active?.CancelAsync() ?? Task.CompletedTask;
     }
 
     public async ValueTask DisposeAsync()
     {
-        CancellationTokenSource? active;
+        AsyncCancellationScope? active;
         lock (_gate) { _disposed = true; active = _active; }
         if (active is not null) await active.CancelAsync().ConfigureAwait(false);
     }

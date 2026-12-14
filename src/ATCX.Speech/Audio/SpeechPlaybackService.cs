@@ -7,19 +7,19 @@ namespace ATCX.Speech.Audio;
 public sealed class SpeechPlaybackService(ITtsProvider provider, IAudioOutput output) : IAsyncDisposable
 {
     private readonly object _gate = new();
-    private CancellationTokenSource? _active;
+    private AsyncCancellationScope? _active;
     private bool _disposed;
 
     public async Task<bool> SpeakAsync(SpeechRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        CancellationTokenSource turn;
-        CancellationTokenSource? previous;
+        AsyncCancellationScope turn;
+        AsyncCancellationScope? previous;
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             previous = _active;
-            turn = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            turn = new AsyncCancellationScope(cancellationToken);
             _active = turn;
         }
 
@@ -36,20 +36,20 @@ public sealed class SpeechPlaybackService(ITtsProvider provider, IAudioOutput ou
             await output.PlayAsync(stream, audio.ContentType, turn.Token).ConfigureAwait(false);
             return true;
         }
-        catch (OperationCanceledException) when (turn.IsCancellationRequested)
+        catch (OperationCanceledException) when (turn.Token.IsCancellationRequested)
         {
             return false;
         }
         finally
         {
             lock (_gate) if (ReferenceEquals(_active, turn)) _active = null;
-            turn.Dispose();
+            await turn.DisposeAsync().ConfigureAwait(false);
         }
     }
 
     public async Task StopAsync(CancellationToken cancellationToken = default)
     {
-        CancellationTokenSource? active;
+        AsyncCancellationScope? active;
         lock (_gate) active = _active;
         if (active is not null) await active.CancelAsync().ConfigureAwait(false);
         await output.StopAsync(cancellationToken).ConfigureAwait(false);
@@ -57,7 +57,7 @@ public sealed class SpeechPlaybackService(ITtsProvider provider, IAudioOutput ou
 
     public async ValueTask DisposeAsync()
     {
-        CancellationTokenSource? active;
+        AsyncCancellationScope? active;
         lock (_gate) { _disposed = true; active = _active; }
         if (active is not null) await active.CancelAsync().ConfigureAwait(false);
         await output.StopAsync().ConfigureAwait(false);
