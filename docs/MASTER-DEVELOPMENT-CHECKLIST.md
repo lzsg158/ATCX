@@ -11,6 +11,13 @@
 - [ ] **Real-world acceptance**: requires live provider/device/MSFS validation and must remain unchecked until performed.
 - Draft PRs and unmerged branches are retained; no item is considered part of a released product solely because its PR CI passed.
 
+## Ownership and current task allocation — 2026-12-15
+
+- **Dot:** Item 4 AI Voice Pro review fixes; item 6 Airport Ground Guidance Pro; item 7 other product systems; item 8 aviation data governance; item 9 joint integration and final acceptance. Each module remains in its own Draft PR/branch where possible.
+- **Work:** Item 5 Traffic Pro only. Do not duplicate Dot's modules.
+- **Total-development window:** independent code/CI review, cross-branch trust-boundary review, integration oversight, master checklist maintenance and final merge approval. Do not duplicate feature implementation owned by Dot or Work.
+- **Cabin Pro:** PR #23 is a requirements proposal only. No implementation until the user approves its product decisions.
+
 ## 1. Core flight and ATC platform
 
 ### Flight lifecycle and operational state
@@ -67,118 +74,161 @@
 - [ ] Prove legacy aircraft/navigation data can complete a full flight without silent ATC stalls.
 - [ ] Live MSFS 2020 and MSFS 2024 telemetry validation.
 
-## 4. AI Voice Pro (Issue #21; code on `feature/dot-ai-voice-pro`, Draft PR #22)
+## 4. AI Voice Pro (Dot owner; Issue #21; Draft PR #22)
 
-> Status snapshot 2026-12-15. PR #22 head: `31a772e4155d511a4b92e6bbe7e29a658174af66`; base recorded by GitHub: `1d970c61ca01514bc0f71c38eaf54baaad154264`. Current integration branch has advanced to `53201cca5bf3137407d3370c5e059a1d75f63f2c`; PR #22 must be synchronized before joint acceptance. PR #22 remains Draft and is not merged. A checked code item below means code/tests exist on PR #22, not that the feature is integrated or live-accepted.
+> Snapshot 2026-12-15. PR #22 head `a59b815e2e514ccbbde2340a9d45b5c0e26b939f`, target `integration/core-vertical-navigation@53201cca`; 18 commits / 65 files. Draft, not merged.
 
-### Code and offline verification on Draft PR #22
+### Code delivered on the feature branch
 
 - [x] Bounded voice-session diagnostics, monotonic event sequence, health/fault classification and stage timing; no raw audio, transcript or credentials in diagnostic events — 6 focused tests; commit `ee68cbc9`.
 - [x] ASR, microphone, TTS and playback failure fallback to text; asynchronous timeout/cancellation and training heartbeat independent of voice — 11 focused tests; commit `adc984f6`.
 - [x] Session generation and unique recognition-session IDs; stale-final isolation; distinguish sent, played, heard and formally read back; recovery does not replay/revive expired clearances — 5 focused tests; commit `be9ccf96`.
-- [x] Mandarin / international aviation English half-duplex PTT, existing streaming ASR, per-seat TTS and text coordination in the training window — 14 synthetic joint-replay groups; commit `a5442d24`. Production trusted-controller wiring remains an integration blocker below.
-- [x] Aviation closed grammar for callsign, digits, feet, flight levels, frequency, runway and waypoint; partial/low/unknown-confidence input cannot drive the core — 75 focused cases; commit `772c9d05`.
-- [x] Parameter-level readback bound to the current displayed clearance, session, flight, seat, revision and validity; trusted host revalidation via `IVoiceReadbackController` — 33 focused cases; commit `35095a61`.
-- [x] Incorrect/incomplete readback produces a targeted repeat prompt; expired clearance only coordinates reissue and remains subject to Core validation — 12 focused cases; commit `294d64d4`.
-- [x] Emergency priority, interruption, deduplication and rate limiting; preserve pending readback state — 6 focused cases; commit `e5774aa3`.
-- [x] Six independent seat voices (Clearance, Ground, Tower, Departure, ACC, Approach), single radio-output arbitration and stale-generation cancellation on handoff — 9 focused cases; commit `0502f9d9`.
-- [x] Opt-in Windows/Doubao device probe and manual test instructions — 7 offline tests; Windows cross-compilation only; commit `7a765060`.
-- [x] Bilingual evaluation plan and fixed 360-trial corpus/scoring utility — 3 synthetic scorer self-tests; commit `d27e2f5d`. **Scorer safety defect remains open:** a positive trial with `final=0` or required parameter mismatch can still have `accepted=1` without being counted as a false accept. Do not use its safety metrics for acceptance until `unsafe_accept` handling and regression tests are added.
+- [x] Mandarin / international aviation English half-duplex PTT, streaming ASR, per-seat TTS and text coordination — 14 synthetic joint-replay groups; commit `a5442d24`.
+- [x] Closed aviation grammar for callsign, digits, feet, flight levels, frequency, runway and waypoint; partial/low/unknown-confidence input cannot drive Core — 75 focused cases; commit `772c9d05`.
+- [x] Parameter-level readback bound to current clearance, session, flight, seat, revision and validity; host revalidation via `IVoiceReadbackController` — 33 focused cases; commit `35095a61`.
+- [x] Incorrect/incomplete readback prompts targeted repeat; expired clearance only coordinates reissue and remains subject to Core validation — 12 focused cases; commit `294d64d4`.
+- [x] Emergency priority, interruption, deduplication and rate limiting — 6 focused cases; commit `e5774aa3`.
+- [x] Six independent seat voices, one radio-output arbiter and stale-generation cancellation on handoff — 9 focused cases; commit `0502f9d9`.
+- [x] Windows/Doubao device probe and manual instructions — 7 offline tests; no real audio device evidence; commit `7a765060`.
+- [x] Fixed scorer unsafe-accept accounting: accepted without final or with any required parameter mismatch is unsafe; regressions added — Python scorer 6/6; commit `992ee124`.
+- [x] Desktop **supervised-training** host registers `InstructorSimulationController` and `IVoiceReadbackController` when `ATCX_SUPERVISED_TRAINING=1`; default launch remains advisory. Instructor station independently rechecks evidence and Core validates exact readback — 13 focused tests; commit `e5f8ced6`.
+- [x] PR #22 synchronized to current integration base `53201cca` via `3aa5e7a4`; PR base now points to `integration/core-vertical-navigation`.
 
-### Reported offline / independent cloud results (not GitHub Actions)
+### Actual GitHub Actions evidence
 
-- [x] Dot Linux .NET 8.0.408 Release build on the fixed baseline: 0 warnings, 0 errors.
-- [x] Fixed-baseline full suite: 1025/1025 passed, 0 skipped; voice-specific suite: 178/178 passed. These are reported Dot cloud results, not evidence that GitHub Actions ran.
-- [x] CCA1234 / A320 / ZBAD→ZSJN bilingual synthetic full-flight replay: 14/14 across six-seat handoffs and seven navigation conditions; includes readback faults, emergency interruption and simulated text fallback/recovery.
-- [x] Windows WPF smoke and device-probe projects cross-compiled.
-- [ ] Windows WPF smoke actually executed on Windows — not completed. Linux attempt exited 150 because Microsoft.WindowsDesktop.App was unavailable.
-- [ ] Real Doubao account + Windows microphone/speaker live session — not completed; no authorized live account/device evidence.
-- [ ] Real Mandarin and international aviation-English accuracy/latency acceptance — not completed; human voice corpus is 0/360.
-- [ ] MSFS 2020/2024 live-flight validation — not completed.
+- [x] Actions run `49360363138` executed on assigned Linux and Windows runners: Release 1042/1042, 0 warnings / 0 errors; Python scorer 6/6; Windows WPF instructor/voice smoke passed.
+- [x] Dot-reported earlier full suite 1025/1025, voice 178/178 and CCA1234 synthetic replay 14/14 retained as historical independent evidence, not added to GitHub CI counts.
+- [ ] Real Doubao account + Windows microphone/speaker live session.
+- [ ] Real Mandarin / international aviation-English accuracy and latency evaluation; human voice corpus remains 0/360.
+- [ ] MSFS 2020/2024 live-flight validation.
 
-### Integration blockers / review actions
+### Remaining authority and acceptance boundaries
 
-- [ ] Sync PR #22 with current `integration/core-vertical-navigation` head `53201cca5bf3137407d3370c5e059a1d75f63f2c`; do not modify PR #20, the integration branch, or `main` from the voice branch.
-- [ ] Implement and register a trusted production controller in the Desktop host. Current `MainWindow.OpenFlight` creates `new FlightWindow(rows)` without registering `ISimulationController` / `IVoiceReadbackController`; with a null reviewer, the voice bridge cannot authorize a readback. The offline `ReadbackScenario` is a test fixture, not proof of production host wiring.
-- [ ] Fix scorer false-accept accounting: accepted without a final result must be unsafe; accepted with any required parameter mismatch must be unsafe. Add regression tests for both cases and ensure denominator/reporting includes these trials.
-- [ ] Run PR #22 GitHub Actions after runner/budget availability is confirmed. PR run `49336305954` completed as failure with no assigned runner/steps; it did not execute build/tests.
-- [ ] Run combined ATC Core + Voice + Vertical + Navigation regression after base synchronization and trusted-host integration.
-- [ ] Preserve explicit unknown-confidence behavior: current Doubao ASR final does not expose confidence; UI displays unverified transcript for human review/manual text confirmation. It must not count as automatic voice readback.
-## 5. Traffic Pro (code base on feature/traffic-pro, PR #13 Draft)
+- [ ] Automatic/production ATC controller backed by independent live runway, route, weather and traffic evidence. Current implementation is supervised training only; the environment variable is not authentication and deployment requires physical instructor/pilot separation.
+- [ ] Real voice/device and live ASR/TTS evidence. Current Doubao final may not expose confidence; unverified transcript remains manual-review-only and must not count as automatic readback.
+- [ ] Full integrated CCA1234 flight with real MSFS 2020/2024 and real voice devices.
 
-- [x] Unified traffic target model and snapshot service.
-- [x] SimConnect and external-provider feed separation.
-- [x] Stale target/source expiry and source trust foundations.
-- [x] Per-session SimConnect feed revocation and late-session protection.
-- [x] Snapshot-level regression tests for source isolation, reconnect and global reset.
-- [ ] Validate actual MSFS AI traffic identification and aircraft identity.
-- [ ] Validate actual online multiplayer identity and visibility.
-- [ ] Object-ID reuse and dense-traffic/reconnect stress testing.
-- [ ] Formal consumers in ACC, Departure, Approach and Tower.
-- [ ] Live conflict prediction and alert behavior with mixed AI/multiplayer traffic.
-- [ ] Long-duration MSFS 2020/2024 stability acceptance.
 
-## 6. Airport Ground Guidance Pro (code base on feature/airport-ground-guidance-pro, PR #10 Draft)
+## 5. Traffic Pro (Work owner; Draft PR #13)
 
-- [x] Airport ground graph/data model and route planning foundations.
-- [x] 2D ground-map and aircraft-position presentation foundations.
-- [x] Turn-by-turn taxi guidance foundations.
-- [x] Runway hold-short STOP/HOLD SHORT advisory and offline tests.
-- [x] GeoJSON import foundation and airport data metadata/validation foundation.
-- [ ] Complete real airport geometry dataset with traceable authoritative sources.
-- [ ] Airport data review, activation, version rollback and expiry workflow.
-- [ ] Ground controller taxi-clearance route assignment and amendment.
-- [ ] Tower runway occupancy / crossing / takeoff integration.
-- [ ] Stand/gate assignment, pushback and taxi-in/taxi-out workflow.
-- [ ] Real airport route validation in MSFS 2020/2024.
+> Snapshot 2026-12-15. PR #13 head `34aa1d49bd61b82a774fc0ca4f00b9e7c17648be`, branch `feature/traffic-pro`, target still `parallel/i-integration`; 9 commits / 24 files. Draft, not merged.
 
-## 7. Other product systems
+### Code and synthetic verification delivered
 
-- [ ] Cabin Pro scope, requirements and implementation.
-- [ ] Full flight event recorder (ATC events, clearances, readbacks, traffic and timeline).
-- [ ] Flight replay and diagnostic export.
-- [ ] Complete user settings, profiles and operational configuration.
-- [ ] Installer, upgrade, rollback and clean-machine installation validation.
-- [ ] Release packaging, versioning, signing and release notes.
+- [x] Unified traffic target model, immutable snapshots, SimConnect / external-provider feed separation, source-local expiry and reset.
+- [x] Native SimConnect AI-state evidence is sweep-bound; known state filtering, object reuse and stale identity protections added.
+- [x] Opt-in private shared-directory peer transport with explicit peers, per-peer frame identity, delayed-session rejection and independent send-share choice — 3 focused file-exchange tests. This is a cooperative file-sharing prototype, **not** MSFS public multiplayer or an authenticated online multiplayer service.
+- [x] Synthetic density/reconnect stress: 8 sources / 4,096 targets, 100 reconnect races and 14,400 simulated-time update cycles (simulated 8 hours, not 8 hours of real runtime).
+- [x] Six-seat traffic observation wired through FlightContinuityEngine, FlightDialogue, AtcEngine / existing SafetyGate and WPF flight window. Traffic can only tighten trusted conditions; it cannot issue clearances or bypass readback.
+- [x] Mixed-source CPA/proximity alerts, motion-jump quarantine, bounded 96-track prediction and explicit degraded state when coverage is incomplete; radar conflict lines bounded to 32.
+- [x] Opt-in `ATCX_TRAFFIC_LOG` endurance counters; incomplete scans and request failures cannot masquerade as complete coverage. No identity or coordinates logged.
 
-## 8. Data coverage and governance
+### Actual GitHub Actions evidence
 
-- [x] Airport/navigation data import and metadata foundations exist.
-- [ ] Verified mainland China airport coverage.
-- [ ] Verified Hong Kong, Macau and Taiwan airport coverage.
+- [x] Actions run `49362411465` executed on Linux/Windows: Traffic Release suite 357/357, traffic-specialized 52/52, 0 warnings / 0 errors; Windows WPF offline smoke passed.
+- [ ] Validate actual MSFS AI traffic identification and aircraft identity in MSFS 2020 and 2024.
+- [ ] Validate actual online multiplayer identity/visibility and cross-machine transport. Public MSFS lobby enumeration and player-account verification are not implemented.
+- [ ] Real high-density traffic, real 8-hour endurance, actual memory/frame-time profiling and disconnect/reconnect acceptance in both simulator versions.
+- [ ] Sync `feature/traffic-pro` to current `integration/core-vertical-navigation@53201cca` before final joint acceptance; do not modify PR #20 or `main`.
+
+
+## 6. Airport Ground Guidance Pro (Dot owner; Draft PR #10)
+
+> Snapshot 2026-12-15. PR #10 head `a12c50d267ba2924c178e51efc544f72f8973577`, target `integration/core-vertical-navigation@53201cca`; 32 commits / 20 files. Draft, not merged.
+
+### Code delivered
+
+- [x] Airport ground graph/data model, route planning, 2D map and aircraft-position presentation foundations.
+- [x] Turn-by-turn taxi guidance and explicit STOP/HOLD SHORT at runway holding points.
+- [x] GeoJSON import, topology validation, provenance metadata and fail-closed geometry boundary checks.
+- [x] `GroundDeployment` package lifecycle code: digest binding, expiry, independent review callback, activation, version conflict handling and re-reviewed in-process rollback.
+- [x] `GroundOperations.Assign/Revoke/Observe` code: Core-bound route assignment, cancel/reissue amendment path, source-generation checks and route withdrawal on stale/changed evidence — Ground focused tests reported 52/52.
+- [x] Pushback, taxi-out, hold-short and taxi-in route-guidance foundations. Route preview does not grant clearance.
+- [x] Read-only Tower display tied to existing Core runway state and shared `RunwaySafetyGate`; this is not a live runway occupancy data source.
+
+### Actual GitHub Actions evidence and remaining gaps
+
+- [x] Actions run `49360563470` executed: Release 868/868, 0 warnings / 0 errors.
+- [ ] Real authoritative airport geometry with traceable source, redistribution/simulation rights and complete runway/taxiway/stand/hold-short/restricted-area polygons. TEST/DEST and synthetic fixtures are not real airports.
+- [ ] Deploy and register the independent trusted `GroundReview` / aviation catalog service. `RegisterGroundDeployment` is currently only a composition seam; no production reviewer or real reviewed data package is registered.
+- [ ] Full Tower runway occupancy/crossing/takeoff evidence integration from independent trusted providers.
+- [ ] Stand/gate allocation and complete real airport pushback/taxi-in/taxi-out workflows.
+- [ ] MSFS 2020/2024 real airport route validation, including runway boundary, holding points, crossing, takeoff, arrival and taxi-in.
+
+
+## 7. Other product systems (Dot owner; independent Draft PRs)
+
+- [ ] **Cabin Pro:** PR #23 contains a detailed requirements proposal only; awaiting user approval of D1–D7, content review, languages and acceptance limits. No Cabin implementation is authorized or included in the joint candidate.
+- [x] **Flight Recorder:** PR #26 `26499a24`; bounded event/clearance/readback/traffic timeline, explicit export, privacy minimization, no raw audio or call transcript; focused 17/17, full CI 833/833.
+- [x] **Flight Replay:** PR #29 `02f39a99`; offline timeline, seek/step and anonymous diagnostic export; cannot restore or issue live authority; focused 6/6, full CI 839/839.
+- [x] **User Settings:** PR #28 `ee1baaaa`; local versioned profiles, atomic save, backup and stale-write protection; focused 25/25, full CI 841/841.
+- [x] **Installer:** PR #24 `d95c1e82`; versioned per-user install/repair/upgrade/rollback/uninstall lifecycle; Windows runner lifecycle workflow passed, Release 816/816 and Python 5/5. Clean Windows 10/11 client acceptance remains open.
+- [x] **Release Packaging:** PR #25 `8a94d062`; versioned manifest, SHA-256 inventory and unsigned candidate verification; Release 816/816, packaging 8/8, install 5/5. No production signing, certificate issuance or public release.
+
+All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacked on PR #26. Keep dependencies explicit; do not duplicate commits or merge stacked PRs independently without reviewing their base.
+
+
+## 8. Data coverage and governance (Dot owner; Draft PR #27)
+
+- [x] Airport/navigation import and metadata foundations exist.
+- [x] Governance catalog framework implemented on PR #27 `dabd3557`: provenance, rights/license reference, region/layer scope, AIRAC/effective dates, digest, expiry, independent review-source contract and fail-closed activation/revocation; governance tests 25/25, full CI 841/841.
+- [ ] Verified mainland China airport geometry/procedure coverage.
+- [ ] Verified Hong Kong, Macau and Taiwan airport geometry/procedure coverage.
 - [ ] Verified runway, taxiway, stand, hold-short and restricted-area datasets.
 - [ ] Verified airway, SID, STAR, approach and sector datasets.
-- [ ] Provenance, license, AIRAC/effective date, expiry and update policy for every dataset.
+- [ ] Deploy the actual independent review service and legally authorized data supply chain; current reviewer is an interface/test fixture, not a live approval service.
+- [ ] Provenance, license, AIRAC/effective date, expiry and update policy for every real dataset.
 - [ ] Missing, stale or conflicting data must cause explicit degraded mode, never fabricated clearances.
 
-## 9. Integration and acceptance gates
+**Coverage audit:** PR #27 reports 34 airport search seeds × 10 layers plus 4 regions × 2 layers = 348 inventory checks. All 348 currently have no valid production payload. These are missing-data checks, not 348 completed datasets and not a coverage percentage.
 
-- [x] Canonical integration candidate branch `integration/core-vertical-navigation` exists; current head `53201cca5bf3137407d3370c5e059a1d75f63f2c`; PR #20 remains Draft and unmerged.
-- [x] PR #20 candidate at `53201cca`: GitHub Actions run `49348564973` passed Linux Release build and 816/816 tests (including four IntegratedVerticalGenerationTests); Windows runner WPF smoke passed. This result applies to that PR #20 candidate only.
-- [ ] Reconcile PR #22 base: it still targets recorded base `1d970c61`, while integration head is `53201cca`; synchronize only the voice feature branch and review resulting conflicts.
-- [ ] Reconcile PR #9/#10/#11/#13 and subsequent feature branches without duplicate cherry-picks or merging the same base work twice.
-- [ ] Wire a trusted production `ISimulationController` / `IVoiceReadbackController` into the Desktop host before claiming end-to-end clearance/readback operation.
-- [ ] Fix and regression-test voice scorer unsafe-accept accounting before relying on voice safety metrics.
-- [ ] Obtain actual GitHub Actions execution for PR #22; run `49336305954` had no runner/steps and is not a test result.
-- [ ] Cross-module tests: ATC Core + Voice + Traffic + Ground + Vertical + Navigation.
-- [x] CCA1234 ZBAD–ZSJN bilingual synthetic full-flight replay 14/14 reported on PR #22; this is synthetic automation only, not MSFS live-flight acceptance.
-- [ ] CCA1234 full integrated scenario on the current synchronized integration candidate, including taxi, departure, climb, cruise, TOD, descent, approach, landing and taxi-in.
-- [ ] Fault injection: stale nav, stale telemetry, ASR outage, TTS outage, traffic loss, reconnect and app restart.
+
+## 9. Integration and acceptance gates (Dot owner for delivery; total-development window for independent review)
+
+- [x] Canonical integration candidate `integration/core-vertical-navigation@53201cca` exists; PR #20 remains Draft and unmerged.
+- [x] PR #20 candidate: GitHub Actions run `49348564973` passed Linux Release 816/816 and Windows WPF smoke.
+- [x] PR #22 synchronized to the canonical integration base; scorer unsafe-accept fix and supervised instructor host delivered. Actions `49360363138`: Release 1042/1042, scorer 6/6, Windows WPF smoke passed. Supervised training only; no real voice/device acceptance.
+- [x] PR #10 Ground candidate Actions `49360563470`: Release 868/868. External reviewer and real airport payload remain absent.
+- [x] PR #13 Work Traffic candidate Actions `49362411465`: Release 357/357, traffic-specialized 52/52, Windows WPF smoke passed. PR #13 itself still targets old `parallel/i-integration`; final synchronization remains open.
+- [x] PRs #23–#29 created as independent Draft module candidates/proposal: Cabin proposal, Recorder, Replay, Settings, Installer, Release Packaging and Aviation Data Governance. All remain unmerged.
+- [x] Joint candidate PR #30 `integration/dot-joint-acceptance@cff862b3`: 74 commits / 148 files. Actions `49362762158`: Release 1215/1215, 0 warnings / 0 errors; Python scorer 6/6, installer policy 5/5, packaging 8/8; Windows WPF offline smoke passed.
+- [ ] PR #30's separate Actions run `49362739797` Windows installer lifecycle job must finish successfully; the job was still running at the last check.
+- [ ] Review/fix external traffic evidence trust boundary: `JointTrafficIntake` strips `LinkedSimObjectId` from external samples, but `MainWindow.UpdateTrafficEvidence` / `TrafficPicture.ReplaceEvidence` still accepts evidence without a registered-provider capability or SimConnect-generation binding. Add a regression for forged/late evidence targeting a reused native `SIM-{objectId}`.
+- [ ] Reconcile PR #13 base and all remaining feature branches with `integration/core-vertical-navigation@53201cca` without duplicate cherry-picks or modifying PR #20.
+- [ ] Full production authority composition: trusted controller plus independent airport, runway, weather, navigation and traffic evidence. Current instructor host is supervised training only; Ground review/catalog is not deployed.
+- [ ] True online multiplayer service and authenticated player identity; current shared-directory peer transport is only a private cooperative prototype.
+- [x] CCA1234 / A320 / ZBAD→ZSJN bilingual synthetic full-flight replay 14/14 reported on PR #22; PR #30 joint candidate reports 16/16 integrated synthetic scenarios. Neither is an MSFS real-flight acceptance.
+- [ ] Full integrated CCA1234 scenario on the synchronized candidate, including real taxi, departure, climb, cruise, TOD, descent, approach, landing and taxi-in.
+- [ ] Fault injection: stale navigation, stale telemetry, ASR/TTS outage, traffic loss, reconnect and app restart across all integrated modules.
 - [ ] MSFS 2020 full-flight acceptance.
 - [ ] MSFS 2024 full-flight acceptance.
-- [ ] Real Windows voice-device and authorized Doubao service acceptance.
-- [ ] Release candidate passes clean install, upgrade and rollback tests.
+- [ ] Real Windows microphone/speaker and authorized Doubao service acceptance; human voice corpus 0/360.
+- [ ] Clean Windows 10/11 client install, upgrade, rollback and uninstall acceptance; Windows Server Runner tests are not clean-client acceptance.
+- [ ] Production code signing, release approval and public release.
+
 
 ## Current execution focus
 
-1. PR #20 candidate `53201cca` has a successful GitHub Actions Linux Release run (816/816) and Windows WPF smoke run; PR #20 remains Draft and is not merged.
-2. Issue #21 code is delivered on Draft PR #22; Dot reports Linux Release 1025/1025, voice-specific 178/178, CCA1234 synthetic replay 14/14, 0 warnings and 0 errors. These are independent cloud/offline results, not GitHub Actions execution or real-device acceptance.
-3. First review actions for PR #22: synchronize to integration head `53201cca`, fix voice evaluation scorer unsafe-accept accounting, and wire a trusted controller into the Desktop host.
-4. PR #22 GitHub Actions run `49336305954` had no runner/steps; re-run only after confirming Actions runner availability. Do not count it as passed or failed code tests.
-5. Real Doubao/Windows microphone-speaker tests, 360-trial human voice evaluation, Windows actual smoke, and MSFS 2020/2024 flight acceptance remain open.
-6. Continue integration of Traffic Pro, Ground Guidance and navigation compatibility only through reviewed Draft PRs; do not modify `main` or merge without approval.
+1. **Ownership:** Dot owns items 4, 6, 7, 8 and 9; Work owns item 5. The total-development window performs independent review, trust-boundary checks, integration oversight and final approval.
+2. PR #22: scorer fix and supervised instructor host are delivered; Actions `49360363138` passed 1042/1042 plus scorer 6/6 and Windows WPF smoke. Real voice/device/MSFS remains open.
+3. PR #10: Ground code and Actions 868/868 delivered; real airport geometry and independent catalog/reviewer service are missing.
+4. PR #13: Work delivered six code stages; Actions `49362411465` passed 357/357 and traffic 52/52 plus Windows WPF smoke. Private shared-folder transport is not public online multiplayer; PR base still needs canonical synchronization.
+5. PR #23–#29 contain separate product/system candidates. Cabin proposal awaits user approval; real aviation data payloads remain zero.
+6. PR #30: cross-module candidate `cff862b3`, Release 1215/1215 and Windows WPF smoke passed; Windows installer lifecycle job in run `49362739797` was still running. Review external evidence-channel trust binding before any approval.
+7. Keep all feature PRs Draft. Do not modify `main`, do not merge, and do not count CI/synthetic tests as real MSFS, live online multiplayer or real voice acceptance.
 
-## Verified repository snapshot — 2026-12-14 (Pacific time)
+## Verified repository snapshot — 2026-12-15 (UTC+8)
+
+- PR #10: `a12c50d2` → integration/core-vertical-navigation; Draft; CI 868/868.
+- PR #13: `34aa1d49` → parallel/i-integration; Draft; CI 357/357, traffic 52/52; still needs sync.
+- PR #20: `53201cca` → parallel/i-integration; Draft; canonical integration candidate.
+- PR #22: `a59b815e` → integration/core-vertical-navigation; Draft; CI 1042/1042, Python scorer 6/6, Windows WPF smoke.
+- PR #23: `da35c561` → integration/core-vertical-navigation; Cabin requirements only, awaiting user approval.
+- PR #24: `d95c1e82` Installer; PR #25: `8a94d062` Release Packaging; PR #26: `26499a24` Flight Recorder; PR #27: `dabd3557` Aviation Data Governance; PR #28: `ee1baaaa` User Settings; PR #29: `02f39a99` Flight Replay. All Draft, not merged.
+- PR #30: `cff862b3` → integration/core-vertical-navigation; 74 commits / 148 files; Release 1215/1215, Windows WPF smoke passed; separate Windows installer job still running at snapshot.
+- PRs #1–#30 remain Draft/open unless individually stated otherwise; none merged in this review. `main` unchanged. Historical snapshots below are retained for audit and are not current status.
+ 
+## Historical repository snapshot — 2026-12-14 (Pacific time)
 
 - Checklist scope expanded from 104 to 119 tracked module checkboxes (excluding status-definition examples): 46 checked, 73 open. Section 4 now 15/25 and section 9 now 3/15; the other sections retain their previous counts. These include offline evidence and integration sub-gates, not 46 released features.
 - PR #20 head `53201cca`: latest commit adjusts Windows smoke telemetry timestamps after the session barrier. Verified assigned runners and successful actual build/test and Windows smoke steps in [integration push](https://github.com/lzsg158/ATCX/actions/runs/49348564973), [regression](https://github.com/lzsg158/ATCX/actions/runs/49348586008), and [integration PR](https://github.com/lzsg158/ATCX/actions/runs/49348586158). The 816/816 count is from the preceding checklist record; job-step verification does not independently recount test logs. Roadmap head `a381412e` also has actual Restore/Build/Test success in [CI](https://github.com/lzsg158/ATCX/actions/runs/49355433203).
@@ -188,6 +238,8 @@
 - Next owners: lead developer reviews integration and voice safety evidence; Dot remains the voice feature owner pending authorized work; Work remains disabled until explicit user authorization. No new development instructions or merge approval issued.
 
 ## Change log
+
+- 2026-12-15: Updated ownership to Dot items 4/6/7/8/9 and Work item 5. Recorded current PR #10/#13/#22 and module PRs #23–#29; added PR #30 joint candidate `cff862b3` and verified Actions evidence (1215/1215, Windows WPF smoke, Python scorer/installer/package tests). Updated Traffic Pro to six-stage code delivery while preserving true online multiplayer and MSFS live acceptance as open. Updated Ground to fail-closed code delivery while preserving real geometry and trusted review service as open. Marked Recorder, Replay, Settings, Installer and Release Packaging code/CI deliveries; Cabin remains proposal awaiting user approval. Added external evidence-channel trust-boundary review on PR #30. No PR merged; main unchanged.
 
 - 2026-12-15: Updated AI Voice Pro status from Issue #21 handover and PR #22 (`31a772e4`). Recorded Dot-reported independent Release 1025/1025, voice suite 178/178, CCA1234 synthetic replay 14/14, Windows cross-compilation only, real voice 0/360; clarified PR #22 GitHub Actions had no runner/steps and must not be counted as executed. Added review blockers: synchronize PR #22 to integration head `53201cca`, production trusted-controller registration, and voice scorer unsafe-accept regression coverage. Recorded PR #20 candidate `53201cca` GitHub CI 816/816 plus Windows WPF smoke success. No code PR merged; main unchanged.
 
