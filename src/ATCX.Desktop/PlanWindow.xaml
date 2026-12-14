@@ -41,7 +41,7 @@
     <TextBox x:Name="FlightCall" Margin="0,0,8,0" MaxLength="10"/>
     <TextBox x:Name="Model" MaxLength="24"/>
    </UniformGrid>
-   <TextBlock Text="航路文本  ·  可手输或编辑导入结果，编辑航路或机场后不沿用原计划坐标与周期。" Margin="0,14,0,8"/>
+   <TextBlock Text="航路文本  ·  可手输或编辑导入结果，更改呼号、机型、机场或航路，或原计划身份不全时，按未核验手工计划应用。" Margin="0,14,0,8"/>
   </StackPanel>
   <StackPanel DockPanel.Dock="Bottom">
    <TextBlock x:Name="Detail" Margin="0,8" MinHeight="34" Foreground="#FCD48A"/>

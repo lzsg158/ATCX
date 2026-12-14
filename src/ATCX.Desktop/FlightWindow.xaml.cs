@@ -7,6 +7,8 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using ATCX.Audio.Windows;
 using ATCX.Core.Continuity;
+using ATCX.Core.Vertical;
+using ATCX.Core.Engine;
 using ATCX.Speech.Audio;
 using ATCX.Speech.Doubao;
 using AtcLanguage = ATCX.Core.Domain.Language;
@@ -20,7 +22,15 @@ public partial class FlightWindow : Window
     private readonly FlightVoice voice = new(new DoubaoTtsProvider(DoubaoTtsOptions.FromEnvironment()), new WindowsAudioOutput());
     private NavigationEvidence plan = new();
     private FlightContinuityEngine? session;
-    private FlightDialogue? dialogue;
+    // A single gate per host. Without a trusted provider, no runway evidence is published.
+    private static readonly RunwaySafetyGate runwayGate = new();
+    private ISimulationController? controller;
+    private ISimulationRunwayProvider? runwayProvider;
+    private SimulationControllerDriver? driver;
+    private FlightInputs standbyInputs = new();
+    private long observedRevision;
+    private IVerticalSimulationSource? verticalEvidenceSource;
+    private byte[]? lastAltitudeAudit;
     private FlightSample? latest;
     private FlightSample? latestAircraftAdapter;
     private readonly List<IAircraftTelemetryAdapter> aircraftAdapters = new();
@@ -37,10 +47,71 @@ public partial class FlightWindow : Window
         clock.Tick += (_, _) => Pulse();
     }
 
-    public void Publish(FlightSample? sample)
+    /// <summary>Attach a trusted, nonblocking training adapter before Start/Resume.
+    /// Without one, the same clock and pilot reports continue in advisory mode.</summary>
+    public void RegisterSimulationController(ISimulationController source)
     {
+        ArgumentNullException.ThrowIfNull(source);
+        if (session is not null) throw new InvalidOperationException("Register the controller before starting a flight.");
+        controller = source;
+    }
+
+    /// <summary>Optional independent simulator identity and exit source.
+    /// A new window must register the same trusted source before starting.</summary>
+    public void RegisterRunwayRecovery(ISimulationRunwayProvider provider)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        if (session is not null) throw new InvalidOperationException("Register the runway provider before starting a flight.");
+        runwayProvider = provider;
+    }
+
+    /// <summary>Optional verified simulation telemetry and route-data adapter.
+    /// This provider cannot issue controller instructions.</summary>
+    public void RegisterVerticalEvidence(IVerticalSimulationSource source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (session is not null) throw new InvalidOperationException("Register the vertical evidence source before starting.");
+        verticalEvidenceSource = source;
+    }
+
+    public void Publish(FlightSample? sample) => Publish(sample, null, false);
+
+    internal void Publish(FlightSample? sample, SimulatorNavigation? gps, bool phaseHint)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var inputs = session?.Inputs ?? standbyInputs;
+        inputs.Publish(FlightSource.Simulator, sample, now);
+        SyncSimulator(inputs, now);
+        if (sample is null || !ReferenceEquals(sample, latest)) return;
+        var source = sample.Simulator;
+        if (source?.CanCorrelate != true) return;
+        familySelected = source.Family != null;
+        latestGps = gps?.Fresh(now) == true ? gps : null;
+        latestPhaseHint = phaseHint && source.Family == "FBW_A32NX";
+    }
+
+    private void SyncSimulator(FlightInputs inputs, DateTimeOffset now)
+    {
+        var (revision, sample) = inputs.SimulatorState(now);
+        var changed = observedRevision != revision;
+        if (changed)
+        {
+            observedRevision = revision;
+            reviewNotBefore = sample?.At ?? now;
+            comparisonRequest++;
+            comparison = null;
+            comparedPlan = null;
+            ModelCycle.Clear();
+            latestGps = null;
+            familySelected = latestPhaseHint = false;
+        }
+        if (changed || !ReferenceEquals(sample, latest))
+        {
+            var source = sample?.Simulator;
+            adapterCoordinator?.ObserveModel(source?.CanCorrelate == true ? source.Family : null,
+                source?.Title, sample?.At ?? now, revision);
+        }
         latest = sample;
-        session?.Inputs.Publish(FlightSource.Simulator, sample, DateTimeOffset.UtcNow);
     }
 
     /// <summary>
@@ -82,20 +153,26 @@ public partial class FlightWindow : Window
         }
         var next = new FlightContinuityEngine(flight) { Levels = targets };
         var now = DateTimeOffset.UtcNow;
+        SyncSimulator(standbyInputs, now);
         next.Inputs.Publish(FlightSource.Simulator, latest, now);
         if (aircraftAdapters.Count == 0)
             next.Inputs.Publish(FlightSource.AircraftAdapter, latestAircraftAdapter, now);
         if (sender == ResumeButton && !next.TryResume(checkpoint, now, confirmed: true))
         { Feedback.Text = "无法恢复，请核对航班身份、时间与地空状态。"; return; }
         session = next;
+        observedRevision = next.Inputs.SimulatorState(now).Revision;
         checkpoint = null;
         ResumeButton.IsEnabled = false;
-        dialogue = new(session);
+        driver = new SimulationControllerDriver(session, controller, runwayGate, resumedAt: sender == ResumeButton ? now : null);
+        lastAltitudeAudit = null;
+        var bindingFailed = runwayProvider is not null && !driver.BindRunwayRecovery(runwayProvider, now);
         if (aircraftAdapters.Count > 0)
         {
             try
             {
                 adapterCoordinator = new AircraftAdapterCoordinator(session.Inputs, aircraftAdapters);
+                if (latest?.Simulator is { CanCorrelate: true } source)
+                    adapterCoordinator.ObserveModel(source.Family, source.Title, latest.At, observedRevision);
                 await adapterCoordinator.StartAsync();
             }
             catch (Exception ex)
@@ -107,6 +184,9 @@ public partial class FlightWindow : Window
         IdentityPanel.IsEnabled = Targets.IsEnabled = StartButton.IsEnabled = false;
         Feedback.Text = Pilot.Text = "";
         Transcript.Text = $"TRAINING  ·  {flight.Callsign}  /  {flight.Aircraft}  ·  {flight.Origin} → {flight.Destination}\n";
+        if (bindingFailed) Write("ATCX", Selected == AtcLanguage.ChineseMandarin
+            ? "未核验模拟场景和飞机身份，无法恢复遗留跑道占用。"
+            : "Scenario and aircraft identity unverified. Prior runway occupancy cannot be recovered.");
         if (sender == ResumeButton) Write("ATCX", "已按确认恢复训练阶段，重新核对导航及遥测。");
         clock.Start();
         Pulse();
@@ -120,9 +200,18 @@ public partial class FlightWindow : Window
         clock.Stop();
         playback?.Cancel();
         listening?.Cancel();
+        var now = DateTimeOffset.UtcNow;
+        // Ending a session withdraws authority; unconfirmed runway motion remains protected.
+        driver?.Close(now);
+        if (driver is { } closing && closing.Automation.Clearances.AltitudeAudit.Count > 0)
+        {
+            try { lastAltitudeAudit = closing.Automation.Clearances.ExportAltitudeAudit(now); }
+            catch (InvalidOperationException) { lastAltitudeAudit = null; }
+        }
+        var pending = driver?.Automation.Clearances.RunwayRecoveryPending == true;
         if (session is { Phase: not FlightPhase.Parked })
         {
-            try { checkpoint = session.Capture(DateTimeOffset.UtcNow); }
+            try { checkpoint = session.Capture(now); }
             catch (ArgumentOutOfRangeException) { checkpoint = null; }
         }
         comparisonRequest++;
@@ -132,7 +221,14 @@ public partial class FlightWindow : Window
         var coordinator = adapterCoordinator;
         adapterCoordinator = null;
         session = null;
-        dialogue = null;
+        standbyInputs = new();
+        observedRevision = 0;
+        latest = null;
+        latestGps = null;
+        familySelected = latestPhaseHint = false;
+        ModelCycle.Clear();
+        driver = null;
+        VerticalStatus.Text = "垂直监控待机 / Vertical advisory standby";
         if (coordinator is not null)
         {
             try { await coordinator.DisposeAsync(); }
@@ -140,7 +236,45 @@ public partial class FlightWindow : Window
         }
         IdentityPanel.IsEnabled = Targets.IsEnabled = StartButton.IsEnabled = true;
         ResumeButton.IsEnabled = checkpoint is not null;
-        Summary.Text = "会话已结束  /  SESSION ENDED";
+        Summary.Text = pending
+            ? "会话已结束，未核验的遗留跑道仍锁定  /  SESSION ENDED: UNVERIFIED RUNWAY HOLD REMAINS"
+            : "会话已结束  /  SESSION ENDED";
+    }
+
+    /// <summary>Explicit host-controlled restore, from the trusted archive for
+    /// this simulator scenario only; not a UI/pilot file import. Restores history and
+    /// replay floor, not a controller's active authority.</summary>
+    public bool TryRestoreTrustedAltitudeAudit(ReadOnlySpan<byte> archive, bool confirmed) =>
+        controller is not null && driver is not null &&
+        driver.Automation.Clearances.TryRestoreAltitudeAudit(archive, DateTimeOffset.UtcNow, confirmed);
+
+    private async void SaveAltitudeAudit(object sender, RoutedEventArgs e)
+    {
+        var cn = Selected == AtcLanguage.ChineseMandarin;
+        if (driver?.Automation.Clearances.AltitudeAudit.Count is not (> 0) && lastAltitudeAudit is null)
+        {
+            Feedback.Text = cn ? "没有可保存的高度审计。" : "No altitude audit to save.";
+            return;
+        }
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            FileName = "ATCX-Altitude-Audit.json", Filter = "JSON (*.json)|*.json",
+            AddExtension = true, OverwritePrompt = true
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            var bytes = driver?.Automation.Clearances.ExportAltitudeAudit(DateTimeOffset.UtcNow) ?? lastAltitudeAudit;
+            if (bytes is null) return;
+            await System.IO.File.WriteAllBytesAsync(dialog.FileName, bytes);
+            Feedback.Text = cn ? "已保存历史审计，不含可恢复的有效许可。" :
+                "Historical audit saved; no active clearance can be restored.";
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Feedback.Text = cn ? "无法保存高度审计，请核对时间及文件位置。" :
+                "Could not save the altitude audit. Check the clock and file location.";
+        }
     }
 
     private void SwitchLanguage(object sender, SelectionChangedEventArgs e)
@@ -156,6 +290,7 @@ public partial class FlightWindow : Window
     {
         planRevision++;
         activeDraft = null;
+        appliedRevision++;
         plan = new();
         PlanCycle.Text = "";
         PlanInfo.Text = "未加载计划，通用遥测及机组报告仍可用。";
@@ -175,7 +310,10 @@ public partial class FlightWindow : Window
             var token = timeout.Token;
             var draft = await Task.Run(() => PlanDraft.LoadAsync(path, token), token).WaitAsync(token);
             if (revision != planRevision) return;
+            if (!draft.HasEndpoints || draft.Plan.Navigation.MissingFix ||
+                draft.Route.Length is 0 or > 8192) throw new System.IO.InvalidDataException();
             activeDraft = draft;
+            appliedRevision++;
             var loaded = draft.Plan;
             plan = loaded.Navigation;
             PlanCycle.Text = plan.PlanCycle ?? "";
@@ -192,9 +330,40 @@ public partial class FlightWindow : Window
 
     private void Pulse()
     {
-        if (session is null) return;
+        if (session is null || driver is null) return;
         session.Navigation = CurrentPlan();
-        if (session.Tick(DateTimeOffset.UtcNow, Selected) is { } call) Display(call);
+        var now = DateTimeOffset.UtcNow;
+        if (driver.Tick(now, Selected) is { } call) Display(call);
+        ShowVertical(now);
+    }
+
+    private void ShowVertical(DateTimeOffset now)
+    {
+        if (driver is null) return;
+        var vertical = driver.Automation.EvaluateVertical(now, verticalEvidenceSource);
+        var zh = Selected == AtcLanguage.ChineseMandarin;
+        var label = zh ? "垂直监控（仅供模拟参考，非许可）：" : "Vertical advisory (simulation only, not a clearance): ";
+        var state = vertical.AwaitingReentry
+            ? (zh ? "复飞后进近下降待重新协调；新爬升或保持以当前席位核验为准。"
+                  : "After go-around, descent awaits approach review; any new climb or hold requires verification by the current controller.")
+            : vertical.Compliance.Plan.Status switch
+            {
+                VerticalAdvisoryStatus.Ready => zh ? "已核对当前数据。" : "Current inputs reviewed.",
+                VerticalAdvisoryStatus.HoldCurrentClearance => zh ? "不据此改变高度；核对当前限制并继续报告。" : "Do not change altitude based on this advisory; verify current restrictions and keep reporting.",
+                VerticalAdvisoryStatus.NotApplicable => zh ? "当前阶段不适用。" : "Not applicable at this phase.",
+                _ => zh ? "数据未核验；继续报告与协调。" : "Unverified data; continue reporting and coordination."
+            };
+        if (vertical.Compliance.Cruise?.DeviationFeet is { } deviation)
+            state += zh ? $" 巡航偏差 {deviation:+0.#;-0.#;0} ft。" : $" Cruise deviation {deviation:+0.#;-0.#;0} ft.";
+        if (vertical.Tod?.EstimatedTopOfDescentNm is { } nm)
+        {
+            state += zh ? $" 估算 TOD 距目的地 {nm:0.#} NM。" : $" Estimated TOD {nm:0.#} NM from destination.";
+            if (vertical.Tod.EstimatedMinutesToTod is { } minutes)
+                state += zh ? $" 预计 {minutes:0.#} 分钟。" : $" Estimated in {minutes:0.#} min.";
+        }
+        if ((int)vertical.Compliance.Alerts != 0)
+            state += zh ? " 存在高度或速度事项，需复核。" : " Review altitude or speed observations.";
+        VerticalStatus.Text = label + state;
     }
 
     private void PilotKey(object sender, KeyEventArgs e)
@@ -206,7 +375,7 @@ public partial class FlightWindow : Window
 
     private void Send(object sender, RoutedEventArgs e)
     {
-        if (session is null || dialogue is null) { Feedback.Text = "请先开始航班。"; return; }
+        if (session is null || driver is null) { Feedback.Text = "请先开始航班。"; return; }
         if (string.IsNullOrWhiteSpace(Pilot.Text)) return;
         listening?.Cancel();
         var input = Pilot.Text.Trim();
@@ -215,7 +384,9 @@ public partial class FlightWindow : Window
         Feedback.Text = "";
         Write("PILOT", input);
         session.Navigation = CurrentPlan();
-        Display(dialogue.Receive(input, Selected, DateTimeOffset.UtcNow));
+        var now = DateTimeOffset.UtcNow;
+        Display(driver.Receive(input, Selected, now));
+        ShowVertical(now);
     }
 
     private void Write(string source, string text)
@@ -238,6 +409,11 @@ public partial class FlightWindow : Window
         Summary.Text = $"{situation} {contact.Phase}   /   {contact.Seat}     ·     {contact.Tracking}     ·     NAV  {contact.Navigation}";
         Write(contact.Seat.ToString(), contact.Message);
         playback?.Cancel();
+        if (driver?.Automation.Clearances.Connected == false)
+        {
+            AudioInfo.Text = "通信中断，仅文字跟进";
+            return;
+        }
         if (Speak.IsChecked != true || listening is not null) return;
         var assignments = new ControllerVoiceAssignments();
         foreach (var row in seats)

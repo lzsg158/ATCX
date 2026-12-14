@@ -100,11 +100,13 @@ public class AccAutomationLifecycleTests
         var now = DateTimeOffset.UtcNow;
         var tracks = new[]
         {
-            SimConnectAccTrackAdapter.FromAiAircraft("AI-1", "CCA123", 5, 105, 30000, 300, 90, now),
-            SimConnectAccTrackAdapter.FromAiAircraft("AI-2", "CES456", 5, 105.03, 30000, 300, 270, now)
+            SimConnectAccTrackAdapter.FromOwnAircraft(5, 105, 30000, 300, 90, now, "CCA123", verticalSpeedFpm: 0)
+                with { GroundSpeedKnots = 300 },
+            SimConnectAccTrackAdapter.FromAiAircraft("AI-2", "CES456", 5, 105.03, 30000, 300, 270, now, verticalSpeedFpm: 0)
         };
 
-        var snapshot = monitor.Evaluate(tracks);
+        var snapshot = monitor.Evaluate(tracks, now, new AccTrafficCoverage(
+            "training", 1, 1, now, true, true, ["MSFS-USER-AIRCRAFT", "AI-2"]));
 
         Assert.Equal(2, snapshot.Assignments.Count(x => x.SectorId == "EAST"));
         Assert.NotEmpty(snapshot.ConflictEvents!);

@@ -3,19 +3,25 @@ using System.Text.RegularExpressions;
 namespace ATCX.Core.Continuity;
 
 public enum ProcedureKind { Sid, Star, Approach }
-public enum ProcedureComparisonStatus { Unavailable, MatchingLabelsOnly, PartialMatch, Mismatch }
+public enum ProcedureComparisonStatus { Unavailable, MatchingLabelsOnly, PartialMatch, Mismatch, MatchingLegEvidence }
 
 public sealed record ProcedureEvidence(
-    ProcedureKind Kind,
+    [property: System.Text.Json.Serialization.JsonRequired] ProcedureKind Kind,
     string? ProcedureIdent,
     string? Runway,
     string? NavigationCycle,
-    IReadOnlyList<string> TransitionFixes);
+    IReadOnlyList<string> TransitionFixes)
+{
+    public ProcedureDetail? Detail { get; init; }
+}
 
 public sealed record ProcedureComparisonResult(
     ProcedureComparisonStatus Status,
     string Summary,
-    IReadOnlyList<string> Differences);
+    IReadOnlyList<string> Differences)
+{
+    public ProcedureEvidenceV1? Handoff { get; init; }
+}
 
 /// <summary>
 /// Conservative comparison of procedure labels and transition fix identifiers.
@@ -56,7 +62,7 @@ public static class ProcedureCompatibility
     private static bool ValidCycle(string? cycle) =>
         cycle is not null && Regex.IsMatch(cycle.Trim(), @"\A[0-9]{2}(0[1-9]|1[0-3])\z");
 
-    private static bool SameRunway(string? a, string? b)
+    internal static bool SameRunway(string? a, string? b)
     {
         static string? Label(string? value)
         {

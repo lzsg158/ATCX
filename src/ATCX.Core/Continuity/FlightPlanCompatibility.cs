@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -20,7 +21,13 @@ public sealed record FlightPlanImportResult(
     bool HasNavlog,
     IReadOnlyList<string> FixIdents,
     string? Error = null,
-    IReadOnlyList<RouteFixEvidence>? FixEvidence = null);
+    IReadOnlyList<RouteFixEvidence>? FixEvidence = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DepartureRunway { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ArrivalRunway { get; init; }
+}
 
 public static class FlightPlanCompatibility
 {
@@ -66,7 +73,11 @@ public static class FlightPlanCompatibility
                 new NavigationEvidence(origin, destination, cycle, MissingFix: gap),
                 Text(atc, "callsign", "flight_number"),
                 Text(aircraft, "icao_code", "icao", "type"),
-                navlog.HasValue, fixes, FixEvidence: fixEvidence);
+                navlog.HasValue, fixes, FixEvidence: fixEvidence)
+            {
+                DepartureRunway = Text(Section(root, "origin"), "plan_rwy"),
+                ArrivalRunway = Text(Section(root, "destination"), "plan_rwy")
+            };
         }
         catch (JsonException)
         {
@@ -119,7 +130,11 @@ public static class FlightPlanCompatibility
                 new NavigationEvidence(origin, destination, cycle, MissingFix: gap),
                 ElementText(atc, "callsign", "flight_number"),
                 ElementText(aircraft, "icao_code", "icao", "type"),
-                navlog is not null, fixes, FixEvidence: fixEvidence);
+                navlog is not null, fixes, FixEvidence: fixEvidence)
+            {
+                DepartureRunway = ElementText(Child(root, "origin"), "plan_rwy"),
+                ArrivalRunway = ElementText(Child(root, "destination"), "plan_rwy")
+            };
         }
         catch (XmlException)
         {

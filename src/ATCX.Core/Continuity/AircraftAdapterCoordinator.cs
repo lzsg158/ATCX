@@ -10,6 +10,8 @@ public interface IAircraftTelemetryAdapter
     string Id { get; }
     string DisplayName { get; }
     int Priority { get; }
+    // Null for independent generic providers. Model-specific sources require a fresh host binding.
+    string? RequiredFamilyId => null;
     IAsyncEnumerable<FlightSample> ReadAsync(CancellationToken cancellationToken);
 }
 
@@ -30,6 +32,7 @@ public sealed class AircraftAdapterCoordinator : IAsyncDisposable
         public string Id { get; } = adapter.Id;
         public string Name { get; } = adapter.DisplayName;
         public int Priority { get; } = adapter.Priority;
+        public string? Family { get; } = adapter.RequiredFamilyId;
         public object Stream = new();
         public DateTimeOffset? LastSampleAt;
         public FlightSample? Latest;
@@ -48,6 +51,40 @@ public sealed class AircraftAdapterCoordinator : IAsyncDisposable
     private Task? disposal;
     private bool disposed;
     private string? selectedId;
+
+    private string? family, title;
+    private long modelRevision;
+    private DateTimeOffset? boundAt, lastIdentity;
+
+    public void ObserveModel(string? selectedFamily, string? aircraftTitle, DateTimeOffset at, long revision = 0)
+    {
+        lock (gate)
+        {
+            if (disposed || revision < modelRevision || at < lastIdentity || at > DateTimeOffset.UtcNow) return;
+            if (string.IsNullOrWhiteSpace(aircraftTitle)) selectedFamily = null;
+            if (revision != modelRevision || family != selectedFamily || title != aircraftTitle ||
+                lastIdentity.HasValue && at - lastIdentity.Value > freshness)
+            {
+                modelRevision = revision;
+                family = selectedFamily;
+                title = aircraftTitle;
+                boundAt = at;
+                foreach (var state in states.Where(s => s.Family is not null))
+                {
+                    state.Latest = null;
+                    state.Stream = new object();
+                    if (state.Id != selectedId) continue;
+                    inputs.PublishAdapter(null, null, DateTimeOffset.UtcNow);
+                    selectedId = null;
+                }
+            }
+            lastIdentity = at;
+        }
+    }
+
+    private bool Eligible(State state, FlightSample sample, DateTimeOffset now) =>
+        state.Family is null || state.Family == family && sample.At >= boundAt &&
+        now >= lastIdentity && now - lastIdentity <= freshness;
 
     public AircraftAdapterCoordinator(
         FlightInputs inputs,
@@ -126,6 +163,7 @@ public sealed class AircraftAdapterCoordinator : IAsyncDisposable
                     lock (gate)
                     {
                         if (disposed || token.IsCancellationRequested) return;
+                        if (!Eligible(state, sample, now)) continue;
                         if (state.Latest is null || sample.At > state.Latest.At)
                         {
                             state.Latest = sample;
@@ -171,9 +209,11 @@ public sealed class AircraftAdapterCoordinator : IAsyncDisposable
                     var now = DateTimeOffset.UtcNow;
                     var winner = states
                         .Where(x => x.Running && x.Latest is { } sample &&
-                            sample.IsUsable(now) && now - sample.At <= freshness)
+                            Eligible(x, sample, now) && sample.IsUsable(now) && now - sample.At <= freshness)
                         .OrderByDescending(x => x.Priority)
+                        .ThenByDescending(x => x.Family is not null)
                         .ThenByDescending(x => x.Latest!.At)
+                        .ThenBy(x => x.Id, StringComparer.Ordinal)
                         .FirstOrDefault();
                     inputs.PublishAdapter(winner?.Stream, winner?.Latest, now);
                     selectedId = winner?.Id;
