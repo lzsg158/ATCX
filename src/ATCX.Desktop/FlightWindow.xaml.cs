@@ -22,6 +22,7 @@ public partial class FlightWindow : Window
     private FlightContinuityEngine? session;
     private FlightDialogue? dialogue;
     private FlightSample? latest;
+    private FlightSample? latestAircraftAdapter;
     private CancellationTokenSource? playback, listening;
     private int planRevision;
     private AtcLanguage Selected => Locale.SelectedIndex == 0 ? AtcLanguage.ChineseMandarin : AtcLanguage.InternationalEnglish;
@@ -38,6 +39,16 @@ public partial class FlightWindow : Window
     {
         latest = sample;
         session?.Inputs.Publish(FlightSource.Simulator, sample, DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>
+    /// Integration seam for a future aircraft-specific FMS/telemetry adapter.
+    /// The adapter must publish normalized SI-independent ATCX flight units; it never grants clearances.
+    /// </summary>
+    public void PublishAircraftAdapter(FlightSample? sample)
+    {
+        latestAircraftAdapter = sample;
+        session?.Inputs.Publish(FlightSource.AircraftAdapter, sample, DateTimeOffset.UtcNow);
     }
 
     private void StartFlight(object sender, RoutedEventArgs e)
@@ -63,6 +74,7 @@ public partial class FlightWindow : Window
         Feedback.Text = Pilot.Text = "";
         Transcript.Text = $"TRAINING  ·  {flight.Callsign}  /  {flight.Aircraft}  ·  {flight.Origin} → {flight.Destination}\n";
         Publish(latest);
+        PublishAircraftAdapter(latestAircraftAdapter);
         clock.Start();
         Pulse();
     }
