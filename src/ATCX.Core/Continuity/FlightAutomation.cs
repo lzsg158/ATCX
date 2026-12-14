@@ -13,7 +13,7 @@ public enum FlightMilestoneKind
     RejectedTakeoff, ApproachEstablished, FinalEstablished, GoAround, RunwayVacated, ParkedAtStand
 }
 
-public sealed record FlightMilestone(FlightIdentity Flight, long Sequence, FlightSample Sample,
+public sealed record FlightMilestone(FlightIdentity Flight, long Sequence, FlightObservation Observation,
     FlightMilestoneKind Kind);
 
 /// <summary>
@@ -25,7 +25,7 @@ public sealed partial class FlightAutomation
 {
     private readonly FlightDialogue dialogue;
     private DateTimeOffset? lastEvent, lastMilestone;
-    private long sequence;
+    private readonly Dictionary<TrackingMode, (long Revision, long Last)> counters = new();
 
     public FlightContinuityEngine Session { get; }
     public SeatHandoff Handoffs { get; }
@@ -120,19 +120,26 @@ public sealed partial class FlightAutomation
     }
 
     /// <summary>
-    /// The adapter passes the actual frame it published, not a reconstructed
-    /// copy. A delayed callback cannot be rebound to a replacement source.
+    /// Capture Inputs.Observe at event production, not when dispatching a queued
+    /// callback. Counters restart per source revision. The mailbox binding prevents
+    /// old callbacks crossing a reconnect even if a sample instance is reused.
     /// Airborne, cruise, descent and touchdown use the existing multi-frame Tick.
     /// </summary>
     public FlightContact? Observe(FlightMilestone? e, DateTimeOffset now, Language language)
     {
-        if (e is null || e.Flight != Session.Flight || e.Sequence <= sequence ||
-            e.Sample is not { } sample || sample.At <= lastMilestone || !sample.IsUsable(now) ||
-            Session.PredatesPhase(sample) ||
-            !ReferenceEquals(Session.Inputs.Observe(now).Sample, sample) || !InOrder(now))
+        if (e is null || e.Flight != Session.Flight || e.Sequence <= 0 ||
+            e.Observation is not { Sample: { } sample, Binding: not null } observed ||
+            sample.At <= lastMilestone || !sample.IsUsable(now) || Session.PredatesPhase(sample))
             return null;
 
-        sequence = e.Sequence;
+        var live = Session.Inputs.Observe(now);
+        if (!ReferenceEquals(live.Binding, observed.Binding) || live.Mode != observed.Mode ||
+            live.SourceRevision != observed.SourceRevision || !ReferenceEquals(live.Sample, sample) ||
+            (counters.TryGetValue(live.Mode, out var previous) &&
+                previous.Revision == live.SourceRevision && e.Sequence <= previous.Last) || !InOrder(now))
+            return null;
+
+        counters[live.Mode] = (live.SourceRevision, e.Sequence);
         lastMilestone = sample.At;
         var before = Session.Capture(now);
         var moving = sample.GroundSpeedKnots > 1;

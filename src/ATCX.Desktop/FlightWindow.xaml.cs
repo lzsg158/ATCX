@@ -126,7 +126,7 @@ public partial class FlightWindow : Window
         listening?.Cancel();
         var now = DateTimeOffset.UtcNow;
         // Ending a session withdraws any pending simulation instruction and releases its lease.
-        automation?.Clearances.SetConnected(false, now);
+        automation?.SetConnected(false, now);
         if (session is { Phase: not FlightPhase.Parked })
         {
             try { checkpoint = session.Capture(now); }

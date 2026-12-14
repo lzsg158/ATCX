@@ -44,7 +44,9 @@ public sealed record FlightSample(DateTimeOffset At, bool OnGround, double Altit
 public enum TrackingMode { Simulator, AircraftAdapter, PilotReports, Conflicting }
 public sealed record FlightObservation(TrackingMode Mode, FlightSample? Sample)
 {
-    // Distinguishes different model adapters even when TrackingMode is unchanged.
+    // Source-specific generation plus an opaque per-mailbox stream binding.
+    // A→B→A can reuse the same sample object but not the same binding.
+    internal object? Binding { get; init; }
     public long SourceRevision { get; init; }
 }
 
@@ -55,6 +57,7 @@ public sealed class FlightInputs
     private readonly Dictionary<FlightSource, FlightSample> recent = new();
     private readonly HashSet<FlightSource> disputed = new();
 
+    private object binding = new();
     private object? adapterStream;
     private long adapterRevision, simulatorRevision;
     private DateTimeOffset? simulatorWithdrawal;
@@ -84,7 +87,7 @@ public sealed class FlightInputs
                 if (recent.TryGetValue(source, out var previous) && previous.At > now) return;
                 simulatorWithdrawal = now;
                 disputed.Remove(source);
-                if (recent.Remove(source)) simulatorRevision++;
+                if (recent.Remove(source)) { simulatorRevision++; binding = new(); }
                 return;
             }
         }
@@ -95,6 +98,7 @@ public sealed class FlightInputs
             {
                 adapterStream = next;
                 adapterRevision++;
+                binding = new();
                 disputed.Remove(source);
                 recent.Remove(source);
             }
@@ -108,6 +112,7 @@ public sealed class FlightInputs
         else if (last.At == value.At && last != value && disputed.Add(source))
         {
             // Do not resolve contradictory same-time frames by arrival order.
+            binding = new();
             if (source == FlightSource.Simulator) simulatorRevision++;
             else adapterRevision++;
         }
@@ -129,8 +134,8 @@ public sealed class FlightInputs
                  (Math.Sign(primary.VerticalSpeedFpm) != Math.Sign(backup.VerticalSpeedFpm) &&
                   Math.Min(Math.Abs(primary.VerticalSpeedFpm), Math.Abs(backup.VerticalSpeedFpm)) > 300)))
                 return new(TrackingMode.Conflicting, null);
-            if (primary is not null) return new(TrackingMode.Simulator, primary) { SourceRevision = simulatorRevision };
-            if (backup is not null) return new(TrackingMode.AircraftAdapter, backup) { SourceRevision = adapterRevision };
+            if (primary is not null) return new(TrackingMode.Simulator, primary) { SourceRevision = simulatorRevision, Binding = binding };
+            if (backup is not null) return new(TrackingMode.AircraftAdapter, backup) { SourceRevision = adapterRevision, Binding = binding };
             return new(TrackingMode.PilotReports, null);
         }
     }

@@ -50,7 +50,7 @@ public sealed class ContinuousFlightTests
             var frame = new FlightSample(now, ground, altitude, rate, speed);
             session.Inputs.Publish(FlightSource.Simulator, frame, now);
             var call = kind is { } milestone
-                ? host.Observe(new(Flight, ++seq, frame, milestone), now, Zh)
+                ? host.Observe(new(Flight, ++seq, session.Inputs.Observe(now), milestone), now, Zh)
                 : host.Tick(now, En);
             if (call is not null)
             {
@@ -210,7 +210,7 @@ public sealed class ContinuousFlightTests
         inputs.Publish(FlightSource.Simulator, sample with { OnGround = false }, Start);
         inputs.Publish(FlightSource.Simulator, sample, Start);
         Assert.Equal(TrackingMode.Conflicting, host.Tick(Start, En)!.Tracking);
-        Assert.Null(host.Observe(new(Flight, 1, sample, FlightMilestoneKind.PushbackStarted), Start, En));
+        Assert.Null(host.Observe(new(Flight, 1, inputs.Observe(Start), FlightMilestoneKind.PushbackStarted), Start, En));
         var next = sample with { At = Start.AddSeconds(1) };
         inputs.Publish(FlightSource.Simulator, next, next.At);
         Assert.Equal(TrackingMode.Simulator, host.Tick(next.At, En)!.Tracking);
@@ -223,21 +223,21 @@ public sealed class ContinuousFlightTests
         var host = new FlightAutomation(new(Flight));
         var inputs = host.Session.Inputs;
         var first = new FlightSample(Start, true, 0, 0, 2);
-        var e = new FlightMilestone(Flight, 1, first, FlightMilestoneKind.PushbackStarted);
         inputs.Publish(FlightSource.Simulator, first, Start);
+        var e = new FlightMilestone(Flight, 1, inputs.Observe(Start), FlightMilestoneKind.PushbackStarted);
         Assert.Null(host.Observe(e with { Flight = Flight with { Callsign = "CCA999" } }, Start, En));
-        Assert.Null(host.Observe(e with { Sample = first with { } }, Start, En));
+        Assert.Null(host.Observe(e with { Observation = e.Observation with { Sample = first with { } } }, Start, En));
         Assert.Null(host.Observe(e, Start.AddSeconds(6), En));
         var t = Start.AddSeconds(7);
         var next = first with { At = t };
         inputs.Publish(FlightSource.Simulator, next, t);
-        var live = e with { Sample = next, Sequence = 2 };
+        var live = e with { Observation = inputs.Observe(t), Sequence = 2 };
         Assert.Equal(FlightPhase.Pushback, host.Observe(live, t, En)!.Phase);
         Assert.Null(host.Observe(live, t, En));
         Assert.Null(host.Observe(e, t, En));
         var later = next with { At = t.AddSeconds(1) };
         inputs.Publish(FlightSource.Simulator, later, later.At);
-        var taxi = live with { Kind = FlightMilestoneKind.TaxiOutStarted, Sequence = 3, Sample = later };
+        var taxi = live with { Kind = FlightMilestoneKind.TaxiOutStarted, Sequence = 3, Observation = inputs.Observe(later.At) };
         Assert.Contains("Verify phase", host.Observe(taxi, later.At, En)!.Message);
         Assert.Equal(FlightPhase.Pushback, host.Session.Phase);
         Assert.Null(host.Clearances.Current);
@@ -310,5 +310,53 @@ public sealed class ContinuousFlightTests
         Assert.Null(resumed.Clearances.Current);
         Assert.False(resumed.Handoffs.IsPending);
         Assert.Equal(TrackingMode.PilotReports, resumed.Tick(t, En)!.Tracking);
+    }
+
+    [Theory]
+    [InlineData(FlightSource.Simulator)]
+    [InlineData(FlightSource.AircraftAdapter)]
+    public void ReconnectMayRestartTheCounterButCannotReplayAnOldMilestone(FlightSource source)
+    {
+        var host = new FlightAutomation(new(Flight));
+        var inputs = host.Session.Inputs;
+        inputs.Publish(source, new(Start, true, 0, 0, 3), Start);
+        Assert.Equal(FlightPhase.Pushback, host.Observe(new(Flight, 500,
+            inputs.Observe(Start), FlightMilestoneKind.PushbackStarted), Start, En)!.Phase);
+        var t = Start.AddSeconds(1);
+        var frame = new FlightSample(t, true, 0, 0, 0);
+        inputs.Publish(source, frame, t);
+        var delayed = new FlightMilestone(Flight, 501, inputs.Observe(t), FlightMilestoneKind.PushbackStopped);
+        inputs.Publish(source, null, t);
+        inputs.Publish(source, frame, t); // same object, different stream
+        Assert.Null(host.Observe(delayed, t, En));
+        Assert.False(host.Session.Capture(t).PushbackComplete);
+        Assert.NotNull(host.Observe(delayed with { Sequence = 1, Observation = inputs.Observe(t) }, t, En));
+        Assert.True(host.Session.Capture(t).PushbackComplete);
+
+        t = t.AddSeconds(1);
+        inputs.Publish(source, new(t, true, 0, 0, 5), t);
+        var taxi = new FlightMilestone(Flight, 1, inputs.Observe(t), FlightMilestoneKind.TaxiOutStarted);
+        Assert.Null(host.Observe(taxi, t, En));
+        Assert.Equal(FlightPhase.TaxiOut, host.Observe(taxi with { Sequence = 2 }, t, En)!.Phase);
+    }
+
+    [Fact]
+    public void BackupPrimaryBackupCannotRebindDelayedEventOrAnotherFlightSession()
+    {
+        var first = new FlightAutomation(new(Flight));
+        var second = new FlightAutomation(new(Flight));
+        var sample = new FlightSample(Start, true, 0, 0, 2);
+        var inputs = first.Session.Inputs;
+        inputs.Publish(FlightSource.AircraftAdapter, sample, Start);
+        second.Session.Inputs.Publish(FlightSource.AircraftAdapter, sample, Start);
+        var old = new FlightMilestone(Flight, 12, inputs.Observe(Start), FlightMilestoneKind.PushbackStarted);
+        Assert.Null(second.Observe(old, Start, En));
+        inputs.Publish(FlightSource.Simulator, sample, Start);
+        Assert.Null(first.Observe(old, Start, En));
+        inputs.Publish(FlightSource.Simulator, null, Start);
+        Assert.Equal(TrackingMode.AircraftAdapter, inputs.Observe(Start).Mode);
+        Assert.Null(first.Observe(old, Start, En));
+        Assert.Equal(FlightPhase.Pushback,
+            first.Observe(old with { Observation = inputs.Observe(Start) }, Start, En)!.Phase);
     }
 }
