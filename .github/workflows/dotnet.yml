@@ -2,7 +2,7 @@ name: .NET Core CI
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "feature/vertical-cruise-management" ]
   pull_request:
     branches: [ "main" ]
 
