@@ -14,6 +14,7 @@ The following existing components remain the single TTS/voice implementation:
 ## Streaming input and ASR
 
 - `IAudioInput`: platform-neutral live audio capture contract.
+- `LiveVoiceRecognitionService`: composes microphone capture, continuous session ownership and ASR provider into one live recognition entry point.
 - `AudioCaptureOptions`: validates PCM capture format and bounded buffer settings.
 - `WindowsMicrophoneCapture`: NAudio microphone capture for Windows. Defaults to mono 16 kHz, 16-bit PCM and exposes actual device enumeration.
 - `IAsrProvider`: provider-neutral streaming ASR contract. It accepts timestamped audio chunks and yields provider-native partial/final updates.
@@ -32,7 +33,7 @@ The ASR endpoint is `wss://openspeech.bytedance.com/api/v3/speech-to-text/realti
 
 - Register `WindowsMicrophoneCapture` as `IAudioInput`.
 - Register `DoubaoRealtimeAsrProvider` as `IAsrProvider`.
-- Feed `audioInput.CaptureAsync(new AudioCaptureOptions(), ct)` to `ContinuousSpeechSession.RecognizeAsync(...)`.
+- Construct `ContinuousSpeechSession(asrProvider)` and `LiveVoiceRecognitionService(audioInput, session)`; consume `RecognizeMicrophoneAsync(new AudioCaptureOptions(), new AsrRequestOptions(CallsignHint: "CCA1234"), ct)`.
 - Consume `SpeechRecognitionResult` events. Partial events are provisional; only final events should enter downstream phrase/readback validation.
 - Use `SpeechPlaybackService.SpeakAsync` for synthesized output and `StopAsync` for urgent interruption or user cancellation.
 - Language and confidence remain nullable if the provider does not return them. Do not infer them from transcript text.
