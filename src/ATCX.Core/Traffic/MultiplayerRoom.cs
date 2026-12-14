@@ -31,6 +31,7 @@ public sealed class MultiplayerRoom
         this.local = Token(local);
         this.peers = peers.Select(Token).Where(p => p != this.local).Distinct().ToArray();
         if (this.peers.Length is 0 or > 128) throw new ArgumentException("Specify 1–128 other peers.");
+        picture.ExpectPeers(this.peers);
     }
 
     private static string Token(string name) => name.Length is > 0 and <= 40 &&

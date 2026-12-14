@@ -28,6 +28,7 @@ public sealed class TrafficRunLog(ITrafficPicture picture)
             OwnCallbacks = Interlocked.Read(ref callbacks),
             TrafficCallbacks = Interlocked.Read(ref batches),
             frame.HasRecentSweep,
+            frame.MissingPeers,
             Own = Count(AccTrafficSource.OwnAircraft),
             Ai = Count(AccTrafficSource.AiAircraft),
             Peers = Count(AccTrafficSource.MultiplayerAircraft),
