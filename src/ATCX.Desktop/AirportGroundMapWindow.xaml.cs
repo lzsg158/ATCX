@@ -14,6 +14,7 @@ public partial class AirportGroundMapWindow : Window
     private GroundRoute? route;
     private AircraftGroundSnapshot? aircraft;
     private GroundGuidanceResult? guidance;
+    private readonly List<GeoPoint> liveTrail = new();
 
     public AirportGroundMapWindow() => InitializeComponent();
 
@@ -37,8 +38,26 @@ public partial class AirportGroundMapWindow : Window
         ProgressBar.Value = result?.RouteProgressPercent ?? 0;
         AlertsList.ItemsSource = result?.Alerts.Select(a => $"{a.Severity}: {a.MessageZh}\n{a.MessageEn}").ToArray()
             ?? Array.Empty<string>();
+        if (aircraftSnapshot is not null && aircraftSnapshot.OnGround)
+        {
+            liveTrail.Add(aircraftSnapshot.Position);
+            if (liveTrail.Count > 180) liveTrail.RemoveAt(0);
+        }
+        if (dataset is null)
+        {
+            AirportText.Text = "未加载机场地面数据";
+            DatasetText.Text = "当前只显示 SimConnect 实时位置与地面轨迹；未载入真实滑行道数据，不绘制机场示意图。";
+            InstructionText.Text = "等待经过核验的机场滑行道拓扑及管制分配路线。";
+        }
         DrawMap();
     }
+
+    public void UpdateAircraftSnapshot(AircraftGroundSnapshot? snapshot) =>
+        UpdateScene(dataset, route, snapshot, guidance);
+
+    public void ConfigureAirportScene(AirportGroundDataset? airportDataset, GroundRoute? activeRoute,
+        GroundGuidanceResult? result) =>
+        UpdateScene(airportDataset, activeRoute, aircraft, result);
 
     private void MapCanvas_SizeChanged(object sender, SizeChangedEventArgs e) => DrawMap();
 
@@ -46,10 +65,13 @@ public partial class AirportGroundMapWindow : Window
     {
         if (MapCanvas is null) return;
         MapCanvas.Children.Clear();
-        if (dataset is null || dataset.Features.Count == 0) return;
+        if (dataset is null || dataset.Features.Count == 0)
+        {
+            DrawLiveTrackOnly();
+            return;
+        }
         var pointList = dataset.Features.SelectMany(f => f.Geometry).ToList();
         if (route is not null) pointList.AddRange(route.Nodes.Select(n => n.Position));
-        if (aircraft is not null) pointList.Add(aircraft.Position);
         var points = pointList.ToArray();
         if (points.Length == 0) return;
         var minLat = points.Min(p => p.Latitude); var maxLat = points.Max(p => p.Latitude);
@@ -108,6 +130,52 @@ public partial class AirportGroundMapWindow : Window
         }
         if (dataset.Provenance.Trust != AirportDataTrust.VerifiedOfficial)
             AddLabel(new Point(18, Math.Max(22, MapCanvas.ActualHeight - 30)), "TRAINING / UNVERIFIED DATA");
+    }
+
+
+    // Without airport geometry, render only the real aircraft track in a local moving frame.
+    // No runway, taxiway, apron or synthetic airport backdrop is fabricated.
+    private void DrawLiveTrackOnly()
+    {
+        if (aircraft is null) return;
+        var width = Math.Max(1, MapCanvas.ActualWidth);
+        var height = Math.Max(1, MapCanvas.ActualHeight);
+        var center = new Point(width / 2, height / 2);
+        var latitudeScale = 111_320d;
+        var longitudeScale = latitudeScale * Math.Max(0.05, Math.Cos(aircraft.Position.Latitude * Math.PI / 180));
+        Point Project(GeoPoint point) => new(
+            center.X + (point.Longitude - aircraft.Position.Longitude) * longitudeScale,
+            center.Y - (point.Latitude - aircraft.Position.Latitude) * latitudeScale);
+
+        if (liveTrail.Count >= 2)
+        {
+            var trailPoints = liveTrail.Select(Project).ToArray();
+            MapCanvas.Children.Add(new Polyline
+            {
+                Points = new PointCollection(trailPoints),
+                Stroke = Brushes.DeepSkyBlue,
+                StrokeThickness = 3,
+                StrokeDashArray = new DoubleCollection { 5, 3 },
+                Opacity = 0.8
+            });
+        }
+
+        var plane = new Polygon
+        {
+            Points = new PointCollection([
+                new Point(center.X, center.Y - 16),
+                new Point(center.X - 9, center.Y + 11),
+                new Point(center.X, center.Y + 6),
+                new Point(center.X + 9, center.Y + 11)]),
+            Fill = Brushes.White,
+            Stroke = Brushes.DeepSkyBlue,
+            StrokeThickness = 2,
+            RenderTransform = new RotateTransform(aircraft.HeadingDegrees, center.X, center.Y)
+        };
+        MapCanvas.Children.Add(plane);
+        AddLabel(new Point(center.X + 16, center.Y + 12), aircraft.OnGround ? "OWN · GROUND" : "OWN · AIRBORNE");
+        AddLabel(new Point(16, 16), $"LIVE · {aircraft.Position.Latitude:F5}, {aircraft.Position.Longitude:F5}");
+        AddLabel(new Point(16, height - 28), "NO AIRPORT GEOMETRY — POSITION / TRACK ONLY");
     }
 
     private static Brush FeatureBrush(AirportFeatureKind kind) => kind switch
