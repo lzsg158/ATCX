@@ -1,0 +1,37 @@
+name: Dot ATC Core verification
+
+on:
+  push:
+    branches: [feature/dot-atc-core]
+  pull_request:
+    branches: [parallel/i-integration]
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - '.github/workflows/dot-atc-core.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  core-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet restore ATCX.sln
+      - run: dotnet build ATCX.sln -c Release --no-restore
+      - run: dotnet test ATCX.sln -c Release --no-build --logger "console;verbosity=normal"
+
+  desktop-offline:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet run --project tests/ATCX.Desktop.Smoke -c Release

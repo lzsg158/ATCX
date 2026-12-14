@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using ATCX.Audio.Windows;
 using ATCX.Core.Continuity;
+using ATCX.Core.Engine;
 using ATCX.Speech.Audio;
 using ATCX.Speech.Doubao;
 using AtcLanguage = ATCX.Core.Domain.Language;
@@ -20,7 +21,11 @@ public partial class FlightWindow : Window
     private readonly FlightVoice voice = new(new DoubaoTtsProvider(DoubaoTtsOptions.FromEnvironment()), new WindowsAudioOutput());
     private NavigationEvidence plan = new();
     private FlightContinuityEngine? session;
-    private FlightDialogue? dialogue;
+    // A single gate per host. Without a trusted provider, no runway evidence is published.
+    private static readonly RunwaySafetyGate runwayGate = new();
+    private ISimulationController? controller;
+    private ISimulationRunwayProvider? runwayProvider;
+    private SimulationControllerDriver? driver;
     private FlightSample? latest;
     private FlightSample? latestAircraftAdapter;
     private readonly List<IAircraftTelemetryAdapter> aircraftAdapters = new();
@@ -35,6 +40,24 @@ public partial class FlightWindow : Window
         InitializeComponent();
         Pilot.ItemsSource = FlightDialogue.Vocabulary(Selected);
         clock.Tick += (_, _) => Pulse();
+    }
+
+    /// <summary>Attach a trusted, nonblocking training adapter before Start/Resume.
+    /// Without one, the same clock and pilot reports continue in advisory mode.</summary>
+    public void RegisterSimulationController(ISimulationController source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (session is not null) throw new InvalidOperationException("Register the controller before starting a flight.");
+        controller = source;
+    }
+
+    /// <summary>Optional independent simulator identity and exit source.
+    /// A new window must register the same trusted source before starting.</summary>
+    public void RegisterRunwayRecovery(ISimulationRunwayProvider provider)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        if (session is not null) throw new InvalidOperationException("Register the runway provider before starting a flight.");
+        runwayProvider = provider;
     }
 
     public void Publish(FlightSample? sample)
@@ -90,7 +113,8 @@ public partial class FlightWindow : Window
         session = next;
         checkpoint = null;
         ResumeButton.IsEnabled = false;
-        dialogue = new(session);
+        driver = new SimulationControllerDriver(session, controller, runwayGate, resumedAt: sender == ResumeButton ? now : null);
+        var bindingFailed = runwayProvider is not null && !driver.BindRunwayRecovery(runwayProvider, now);
         if (aircraftAdapters.Count > 0)
         {
             try
@@ -107,6 +131,9 @@ public partial class FlightWindow : Window
         IdentityPanel.IsEnabled = Targets.IsEnabled = StartButton.IsEnabled = false;
         Feedback.Text = Pilot.Text = "";
         Transcript.Text = $"TRAINING  ·  {flight.Callsign}  /  {flight.Aircraft}  ·  {flight.Origin} → {flight.Destination}\n";
+        if (bindingFailed) Write("ATCX", Selected == AtcLanguage.ChineseMandarin
+            ? "未核验模拟场景和飞机身份，无法恢复遗留跑道占用。"
+            : "Scenario and aircraft identity unverified. Prior runway occupancy cannot be recovered.");
         if (sender == ResumeButton) Write("ATCX", "已按确认恢复训练阶段，重新核对导航及遥测。");
         clock.Start();
         Pulse();
@@ -120,9 +147,13 @@ public partial class FlightWindow : Window
         clock.Stop();
         playback?.Cancel();
         listening?.Cancel();
+        var now = DateTimeOffset.UtcNow;
+        // Ending a session withdraws authority; unconfirmed runway motion remains protected.
+        driver?.Close(now);
+        var pending = driver?.Automation.Clearances.RunwayRecoveryPending == true;
         if (session is { Phase: not FlightPhase.Parked })
         {
-            try { checkpoint = session.Capture(DateTimeOffset.UtcNow); }
+            try { checkpoint = session.Capture(now); }
             catch (ArgumentOutOfRangeException) { checkpoint = null; }
         }
         comparisonRequest++;
@@ -132,7 +163,7 @@ public partial class FlightWindow : Window
         var coordinator = adapterCoordinator;
         adapterCoordinator = null;
         session = null;
-        dialogue = null;
+        driver = null;
         if (coordinator is not null)
         {
             try { await coordinator.DisposeAsync(); }
@@ -140,7 +171,9 @@ public partial class FlightWindow : Window
         }
         IdentityPanel.IsEnabled = Targets.IsEnabled = StartButton.IsEnabled = true;
         ResumeButton.IsEnabled = checkpoint is not null;
-        Summary.Text = "会话已结束  /  SESSION ENDED";
+        Summary.Text = pending
+            ? "会话已结束，未核验的遗留跑道仍锁定  /  SESSION ENDED: UNVERIFIED RUNWAY HOLD REMAINS"
+            : "会话已结束  /  SESSION ENDED";
     }
 
     private void SwitchLanguage(object sender, SelectionChangedEventArgs e)
@@ -192,9 +225,9 @@ public partial class FlightWindow : Window
 
     private void Pulse()
     {
-        if (session is null) return;
+        if (session is null || driver is null) return;
         session.Navigation = CurrentPlan();
-        if (session.Tick(DateTimeOffset.UtcNow, Selected) is { } call) Display(call);
+        if (driver.Tick(DateTimeOffset.UtcNow, Selected) is { } call) Display(call);
     }
 
     private void PilotKey(object sender, KeyEventArgs e)
@@ -206,7 +239,7 @@ public partial class FlightWindow : Window
 
     private void Send(object sender, RoutedEventArgs e)
     {
-        if (session is null || dialogue is null) { Feedback.Text = "请先开始航班。"; return; }
+        if (session is null || driver is null) { Feedback.Text = "请先开始航班。"; return; }
         if (string.IsNullOrWhiteSpace(Pilot.Text)) return;
         listening?.Cancel();
         var input = Pilot.Text.Trim();
@@ -215,7 +248,7 @@ public partial class FlightWindow : Window
         Feedback.Text = "";
         Write("PILOT", input);
         session.Navigation = CurrentPlan();
-        Display(dialogue.Receive(input, Selected, DateTimeOffset.UtcNow));
+        Display(driver.Receive(input, Selected, DateTimeOffset.UtcNow));
     }
 
     private void Write(string source, string text)
@@ -238,6 +271,11 @@ public partial class FlightWindow : Window
         Summary.Text = $"{situation} {contact.Phase}   /   {contact.Seat}     ·     {contact.Tracking}     ·     NAV  {contact.Navigation}";
         Write(contact.Seat.ToString(), contact.Message);
         playback?.Cancel();
+        if (driver?.Automation.Clearances.Connected == false)
+        {
+            AudioInfo.Text = "通信中断，仅文字跟进";
+            return;
+        }
         if (Speak.IsChecked != true || listening is not null) return;
         var assignments = new ControllerVoiceAssignments();
         foreach (var row in seats)

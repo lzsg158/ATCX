@@ -22,11 +22,15 @@ public sealed class FlightContinuityEngine
     public bool IsHolding { get; private set; }
     public bool Unable { get; private set; }
     public bool InGoAround { get; private set; }
+    public DateTimeOffset? LastGoAroundAt { get; private set; }
     public TrainingLevels? Levels { get; init; }
     public FlightInputs Inputs { get; } = new();
     public NavigationEvidence Navigation { get; set; } = new();
     private readonly CallsignPronunciation callsign;
-    private DateTimeOffset? lastContact, lastSample, entered;
+    private DateTimeOffset? lastContact, lastSample, entered, lastTick, progressReminder;
+    private static readonly TimeSpan ReminderInterval = TimeSpan.FromMinutes(1);
+    internal bool IsLate(DateTimeOffset now) => now < lastContact || now < entered || now < lastTick;
+    internal bool PredatesPhase(FlightSample sample) => sample.At <= entered;
     private (TrackingMode, NavigationMode, Language, bool)? previous;
     private FlightPhase? candidate;
     private bool holdingPoint;
@@ -44,7 +48,7 @@ public sealed class FlightContinuityEngine
 
     public FlightCheckpoint Capture(DateTimeOffset now)
     {
-        if (now < lastContact || now < entered || now < lastSample)
+        if (IsLate(now) || now < lastSample)
             throw new ArgumentOutOfRangeException(nameof(now), "Cannot backdate a flight checkpoint.");
         return new(Flight, Phase, now, IsHolding, Unable, InGoAround, holdingPoint, pushbackComplete);
     }
@@ -63,6 +67,7 @@ public sealed class FlightContinuityEngine
         IsHolding = checkpoint.IsHolding;
         Unable = checkpoint.Unable;
         InGoAround = checkpoint.InGoAround;
+        if (InGoAround) LastGoAroundAt = now;
         holdingPoint = checkpoint.AtHoldingPoint;
         pushbackComplete = checkpoint.PushbackComplete;
         return true;
@@ -78,11 +83,12 @@ public sealed class FlightContinuityEngine
 
     public FlightContact? Tick(DateTimeOffset now, Language language)
     {
-        if (Phase == FlightPhase.Parked || now < entered || (lastContact is { } previousContact && now < previousContact))
-            return null;
+        if (Phase == FlightPhase.Parked || IsLate(now)) return null;
+        lastTick = now;
         var observation = Inputs.Observe(now);
         var mode = (observation.Mode, Navigation.Compare(Flight), language, NearTarget(observation));
-        if (evidenceSource != observation.Mode || evidenceRevision != observation.SourceRevision || observation.Sample is null)
+        var reconnected = evidenceSource == observation.Mode && evidenceRevision != observation.SourceRevision;
+        if (evidenceSource != observation.Mode || reconnected || observation.Sample is null)
         {
             ResetEvidence();
             // Each source has its own timestamp stream. Never require a replacement
@@ -92,9 +98,19 @@ public sealed class FlightContinuityEngine
         }
         evidenceSource = observation.Mode;
         evidenceRevision = observation.SourceRevision;
-        var changed = !IsHolding && !Unable && !InGoAround && observation.Sample is { } sample && AutoAdvance(sample, now);
-        if (!changed && mode == previous && lastContact is { } last && now >= last &&
-            now - last < TimeSpan.FromSeconds(60)) return null;
+        // A hold or "unable" blocks normal advance, but must not hide observed liftoff
+        // or touchdown. These transitions record motion; they never authorize it.
+        var runwayObservation = Phase is FlightPhase.Takeoff or FlightPhase.Approach or FlightPhase.Final;
+        var changed = !InGoAround && (runwayObservation || (!IsHolding && !Unable)) &&
+            observation.Sample is { } sample && AutoAdvance(sample, now);
+        // A stream of repeated "roger" or malformed reports must not postpone
+        // the progress reminder. Only a real milestone or the reminder resets it.
+        if (!changed && progressReminder is { } since && now - since >= ReminderInterval)
+        {
+            progressReminder = now;
+            return Contact(now, language, "请核对当前进展及意向。", "Confirm progress and intentions.");
+        }
+        if (!changed && !reconnected && mode == previous && lastContact.HasValue) return null;
         return Contact(now, language);
     }
 
@@ -126,24 +142,25 @@ public sealed class FlightContinuityEngine
     private void Enter(FlightPhase phase, DateTimeOffset now)
     {
         InGoAround = phase == FlightPhase.Climb && Phase is FlightPhase.Approach or FlightPhase.Final;
+        if (InGoAround) LastGoAroundAt = now;
         IsHolding = false;
         holdingPoint = pushbackComplete = false;
         Phase = phase;
-        entered = now;
+        progressReminder = entered = now;
         ResetEvidence();
     }
 
     // Holding is orthogonal to flight phase. Discard all pre-hold evidence on both edges.
     internal FlightContact SetHolding(bool holding, DateTimeOffset now, Language language)
     {
-        if (now < lastContact || now < entered || Phase is not
+        if (IsLate(now) || Phase is not
             (FlightPhase.Climb or FlightPhase.Cruise or FlightPhase.Descent or FlightPhase.Approach) ||
             (holding && Inputs.Observe(now).Sample is { OnGround: true }))
             return Contact(now, language, "请核对等待报告。", "Verify holding report. ");
         if (IsHolding != holding)
         {
             IsHolding = holding;
-            entered = now;
+            progressReminder = entered = now;
             ResetEvidence();
         }
         return Contact(now, language);
@@ -151,12 +168,12 @@ public sealed class FlightContinuityEngine
 
     internal FlightContact SetUnable(bool unable, DateTimeOffset now, Language language)
     {
-        if (now < lastContact || now < entered || Phase == FlightPhase.Parked)
+        if (IsLate(now) || Phase == FlightPhase.Parked)
             return Contact(now, language, "请核对报告。", "Verify report. ");
         if (Unable != unable)
         {
             Unable = unable;
-            entered = now;
+            progressReminder = entered = now;
             ResetEvidence();
         }
         return Contact(now, language);
@@ -164,11 +181,12 @@ public sealed class FlightContinuityEngine
 
     internal FlightContact GroundReport(bool atHoldingPoint, DateTimeOffset now, Language language)
     {
-        if (now < lastContact || now < entered)
+        if (IsLate(now))
             return Contact(now, language, "报告时间早于上次记录，已忽略。", "Report timestamp is older than the last event and was ignored.");
         var expected = atHoldingPoint ? FlightPhase.TaxiOut : FlightPhase.Pushback;
         if (Phase != expected || Inputs.Observe(now).Sample is { OnGround: false })
             return Contact(now, language, "请核对地面位置。", "Verify ground position.");
+        if (atHoldingPoint ? !holdingPoint : !pushbackComplete) progressReminder = now;
         if (atHoldingPoint) holdingPoint = true;
         else pushbackComplete = true;
         return Contact(now, language);
@@ -176,7 +194,7 @@ public sealed class FlightContinuityEngine
 
     public FlightContact Report(FlightPhase reported, DateTimeOffset now, Language language)
     {
-        if (now < lastContact || now < entered)
+        if (IsLate(now))
             return Contact(now, language, "报告时间早于上次记录，已忽略。", "Report timestamp is older than the last event and was ignored.");
         var sample = Inputs.Observe(now).Sample;
         var airborne = Airborne(reported);
@@ -203,6 +221,8 @@ public sealed class FlightContinuityEngine
     {
         if (lastContact is { } previousContact && now < previousContact) now = previousContact;
         if (entered is { } entry && now < entry) now = entry;
+        if (lastTick is { } tick && now < tick) now = tick;
+        progressReminder ??= now;
         var observation = Inputs.Observe(now);
         var tracking = observation.Mode;
         var nav = Navigation.Compare(Flight);
@@ -217,8 +237,8 @@ public sealed class FlightContinuityEngine
         if (holdingPoint)
         {
             seat = ControllerPosition.Tower;
-            chinese = "塔台收到等待点报告，跑道状态待核实，未签发起飞许可。";
-            english = "Tower, holding point report received. Runway status unverified. No takeoff clearance issued.";
+            chinese = "塔台收到等待点报告，此报告本身未签发起飞许可。";
+            english = "Tower, holding point report received. No takeoff clearance from this report.";
         }
         bool cn = language == Language.ChineseMandarin;
         string caution = tracking switch
@@ -229,6 +249,8 @@ public sealed class FlightContinuityEngine
         };
         if (nav == NavigationMode.Mismatch)
             caution += cn ? "导航资料不一致，不指定程序。" : "Navigation mismatch. No procedure assigned. ";
+        else if (nav is NavigationMode.Partial or NavigationMode.Unavailable)
+            caution += cn ? "导航资料缺失或不完整，不指定程序。" : "Navigation missing or incomplete. No procedure assigned. ";
         if (Levels is { } levels && levels.Valid && Phase is FlightPhase.Climb or FlightPhase.Descent)
         {
             var target = Phase == FlightPhase.Climb ? levels.CruiseFeet : levels.DescentFeet;
@@ -290,7 +312,7 @@ public sealed class FlightContinuityEngine
         [FlightPhase.Cruise] = (ControllerPosition.Center, "报告预计下降点，准备下降时通知。", "Report estimated top of descent. Advise when ready for descent."),
         [FlightPhase.Descent] = (ControllerPosition.Center, "报告下降通过高度及进近意向。", "Report passing altitude and approach intentions."),
         [FlightPhase.Approach] = (ControllerPosition.Approach, "报告最后进近或复飞。", "Report on final or going around."),
-        [FlightPhase.Final] = (ControllerPosition.Tower, "报告接地或复飞，未签发着陆许可。", "Report touchdown or go-around. No landing clearance issued."),
+        [FlightPhase.Final] = (ControllerPosition.Tower, "报告接地或复飞，阶段提示不构成着陆许可。", "Report touchdown or go-around. This prompt is not a landing clearance."),
         [FlightPhase.Landing] = (ControllerPosition.Tower, "报告脱离跑道。", "Report runway vacated."),
         [FlightPhase.TaxiIn] = (ControllerPosition.Ground, "核对机位，停稳后报告。", "Verify stand. Report parked."),
         [FlightPhase.Parked] = (ControllerPosition.Ground, "收到到位报告，本次训练结束。", "Parking report received. Training complete.")
