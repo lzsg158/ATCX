@@ -120,6 +120,24 @@ public class TelemetryIsolationTests
     }
 
     [Fact]
+    public async Task PreCancelledStartupDoesNotOpenNativeHandle()
+    {
+        var api = new FakeNativeApi();
+        var client = new SimConnectNativeClient(api);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            async () => await client.StartAsync(cancellation.Token));
+        await client.Completion;
+
+        Assert.Equal(0, api.OpenCalls);
+        Assert.Equal(0, api.CloseCalls);
+        Assert.False(client.IsConnected);
+        await client.DisposeAsync();
+    }
+
+    [Fact]
     public async Task ExternalCancellationStopsDispatchAndClosesHandle()
     {
         var api = new FakeNativeApi();
@@ -157,11 +175,13 @@ public class TelemetryIsolationTests
         public int OpenResult { get; init; }
         public int DispatchResult { get; init; }
         public HashSet<uint> FailedDefinitionIds { get; } = [];
+        public int OpenCalls { get; private set; }
         public int CloseCalls { get; private set; }
 
         public int SimConnect_Open(out IntPtr handle, string applicationName, IntPtr windowHandle,
             uint userEventWin32, IntPtr eventHandle, uint configIndex)
         {
+            OpenCalls++;
             handle = OpenResult < 0 ? IntPtr.Zero : new IntPtr(123);
             return OpenResult;
         }
