@@ -320,3 +320,14 @@
 - CI run 49192978342（提交 7640a17）：159/159 tests passed，0 warnings、0 errors。
 - CI run 49193101717（提交 89c5807）：159/159 tests passed，0 warnings、0 errors。
 - 仍未进行 Windows/MSFS 实机故障注入；原生 API 是否会在异常关机时阻塞、驱动实际重连、真实 SDK ABI/数据布局，必须在实机验证。
+
+### 阶段 10 · SimBrief 航班计划兼容导入（2026-12-14）
+- 新增 `FlightPlanCompatibility` 离线解析层，支持 SimBrief JSON v2 常见结构、旧版/大小写差异 JSON 结构，以及 SimBrief OFP XML。
+- 解析起飞机场、目的机场、AIRAC 标签、呼号、机型和 navlog 航路点标识；支持 JSON navlog 数组、`navlog.fix` 包装结构及 XML `navlog/fix`。
+- WPF 导入窗口由仅 JSON 扩展为 JSON/XML；显示检测格式、起讫点、航路点数量；缺少 navlog 或计划字段不全时仍可继续通用遥测/机组报告训练。
+- 输入文件限制 8 MB；畸形 JSON/XML、非对象 JSON 根节点、危险 DTD/XML 和超限输入均失败关闭，不抛出到 UI，不发起网络请求。
+- 计划数据仅作为机场/周期标签证据，不从导入的航路、跑道、SID/STAR 或频率自动生成运行许可；周期一致不证明导航数据库内容有效。
+- 新增 `FlightPlanCompatibilityTests`：覆盖 JSON v2、旧版结构、大小写差异、XML、navlog 变体、缺失航路点、畸形/危险文件和大小上限。
+- [SimBrief OFP 结构说明](https://simbrief.mrlm.net/docs/ofp/)记载 JSON v2 的 Params/AIRAC、Origin/Destination、NavLog；[Navigraph 官方 API 文档](https://developers.navigraph.com/docs/simbrief/fetching-ofp-data)说明 fetcher 支持 XML 与 JSON。ATCX 当前仅做本地文件导入，尚未实现在线 fetcher、账号授权或轮询。
+- CI run 49196951450（提交 f4c88ba）：165/165 tests passed，0 warnings、0 errors。此后增加 8 MB 输入限制及测试，最终提交 b13cda6 的 CI 需重新确认。
+- 未完成：不同机模的真实 FMS/AIRAC 自动读取、实际导航点坐标/程序匹配、SimBrief 在线授权获取、Windows WPF 文件导入实机验证、MSFS 2024 全程实飞回归。
