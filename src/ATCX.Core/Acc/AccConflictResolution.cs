@@ -2,6 +2,16 @@ namespace ATCX.Core.Acc;
 
 public enum AccResolutionStatus { Unavailable, Monitoring, ManualReview, CandidateForReview }
 
+/// <summary>
+/// Per-frame assertion from a trusted simulation provider, never inferred from cached radar
+/// tracks. ExpectedTrackIds is the upstream full-coverage manifest (including ownship), not
+/// a list reconstructed after filtering. Generation increases on reconnect; Sequence
+/// increases within that generation. Missing evidence means observation only.
+/// </summary>
+public sealed record AccTrafficCoverage(
+    string Provider, long Generation, long Sequence, DateTimeOffset CapturedAtUtc,
+    bool IsTrusted, bool IsComplete, IReadOnlyList<string> ExpectedTrackIds);
+
 /// <summary>Simulator geometry only. A model track is not a heading clearance or an aircraft command.</summary>
 public sealed record AccResolutionReview(
     AccResolutionStatus Status, string Prompt, DateTimeOffset EvaluatedAtUtc,
@@ -23,6 +33,12 @@ internal sealed class AccConflictResolution(AccConflictDetector detector)
     private static readonly int[] Offsets = [10, -10, 20, -20, 30, -30];
     private readonly Dictionary<string, AccRadarTrack> recent = new(StringComparer.OrdinalIgnoreCase);
     private DateTimeOffset? lastEvaluation;
+    private DateTimeOffset? lostAt;
+    private string? provider;
+    private long generation, sequence;
+    private DateTimeOffset lastCapture;
+    // Unverified radar updates must not influence turn estimates on a verified recovery.
+    private AccTurnRateEstimator verifiedTurns = new();
 
     public AccResolutionReview? Latest { get; private set; }
     public bool HasCurrentPicture { get; private set; }
@@ -33,20 +49,47 @@ internal sealed class AccConflictResolution(AccConflictDetector detector)
         ReferenceEquals(review, Latest) && now >= review.EvaluatedAtUtc && TrafficAttribution.Fresh(oldest, now);
 
     public void Update(IReadOnlyList<AccRadarTrack> observations, IReadOnlyList<AccAircraftTrack> tracks,
-        DateTimeOffset now)
+        DateTimeOffset now, AccTrafficCoverage? coverage)
     {
         HasCurrentPicture = false;
-        Latest = Evaluate(observations, tracks, now);
+        Latest = Evaluate(observations, tracks, now, coverage);
+        if (HasCurrentPicture)
+            lostAt = null;
+        else if (lostAt is null)
+        {
+            // Reject cached pre-loss tracks, but do not chase arrival time during repeated
+            // polling: a new complete snapshot can legitimately arrive with some latency.
+            lostAt = lastEvaluation;
+            verifiedTurns = new();
+        }
     }
 
     private AccResolutionReview Evaluate(IReadOnlyList<AccRadarTrack> observations,
-        IReadOnlyList<AccAircraftTrack> tracks, DateTimeOffset now)
+        IReadOnlyList<AccAircraftTrack> tracks, DateTimeOffset now, AccTrafficCoverage? coverage)
     {
         AccResolutionReview Unavailable(string why) =>
-            new(AccResolutionStatus.Unavailable, $"冲突建议暂停：{why}；保持联系并等待有效交通。", now);
+            new(AccResolutionStatus.Unavailable, $"冲突建议暂停：{why}；请人工复核，非许可。", now);
 
         if (now < lastEvaluation) return Unavailable("评估时间倒退");
         lastEvaluation = now;
+        if (coverage is not { IsTrusted: true, ExpectedTrackIds: not null } ||
+            string.IsNullOrWhiteSpace(coverage.Provider) || coverage.Generation <= 0 || coverage.Sequence <= 0 ||
+            !TrafficAttribution.Fresh(coverage.CapturedAtUtc, now))
+            return Unavailable("缺少可信的完整交通快照");
+
+        if (coverage.Generation < generation || coverage.CapturedAtUtc < lastCapture ||
+            (coverage.Generation == generation && (coverage.Provider != provider || coverage.Sequence <= sequence)))
+            return Unavailable("交通快照来源冲突、重复或倒序");
+        if (coverage.Generation != generation)
+        {
+            recent.Clear();
+            verifiedTurns = new();
+        }
+        (provider, generation, sequence, lastCapture) =
+            (coverage.Provider, coverage.Generation, coverage.Sequence, coverage.CapturedAtUtc);
+        if (!coverage.IsComplete || coverage.ExpectedTrackIds.Count != observations.Count)
+            return Unavailable("交通快照覆盖不完整");
+
         foreach (var id in recent.Where(p => !TrafficAttribution.Fresh(p.Value.UpdatedAtUtc, now))
                      .Select(p => p.Key).ToArray())
             recent.Remove(id);
@@ -60,8 +103,9 @@ internal sealed class AccConflictResolution(AccConflictDetector detector)
         {
             var sample = observations[i];
             if (!seen.Add(sample.TrackId)) return Unavailable("航迹编号重复");
-            if (!TrafficAttribution.Fresh(sample.UpdatedAtUtc, now))
-                return Unavailable("存在过期或未来时间的航迹");
+            if (!TrafficAttribution.Fresh(sample.UpdatedAtUtc, now) ||
+                sample.UpdatedAtUtc > coverage.CapturedAtUtc || sample.UpdatedAtUtc <= lostAt)
+                return Unavailable("航迹过期、晚于快照或仍为中断前的数据");
             if (recent.TryGetValue(sample.TrackId, out var previous) &&
                 (sample.UpdatedAtUtc < previous.UpdatedAtUtc ||
                  (sample.UpdatedAtUtc == previous.UpdatedAtUtc && sample != previous)))
@@ -80,16 +124,21 @@ internal sealed class AccConflictResolution(AccConflictDetector detector)
             }
             if (sample.UpdatedAtUtc < oldest) oldest = sample.UpdatedAtUtc;
         }
-        foreach (var sample in observations) recent[sample.TrackId] = sample;
-        // A partial frame is not evidence that a blocker disappeared. Without an explicit
-        // withdrawal marker, wait for another observation or the existing traffic TTL.
+        if (!seen.SetEquals(coverage.ExpectedTrackIds)) return Unavailable("航迹与上游覆盖清单不符");
+        // TTL only bounds this additional cross-check; it can never establish completeness.
         if (recent.Keys.Any(id => !seen.Contains(id))) return Unavailable("刚观测到的航迹缺失");
         if (observations.Count < 2) return Unavailable("缺少周边航迹");
-        HasCurrentPicture = true;
         if (ownIndex == -1) return Unavailable("没有本机航迹");
-
-        var own = tracks[ownIndex];
-        var traffic = tracks.Where(t => t != own).ToArray();
+        foreach (var sample in observations) recent[sample.TrackId] = sample;
+        HasCurrentPicture = true;
+        verifiedTurns.RemoveMissing(seen);
+        var verified = tracks.Select((track, i) => track with
+        {
+            TurnRateDegreesPerMinute = verifiedTurns.Update(observations[i].TrackId,
+                track.TrackDegrees, observations[i].UpdatedAtUtc)
+        }).ToArray();
+        var own = verified[ownIndex];
+        var traffic = verified.Where(t => t != own).ToArray();
         AccAircraftTrack? primary = null;
         CpaResult before = default;
         var uncertain = false;

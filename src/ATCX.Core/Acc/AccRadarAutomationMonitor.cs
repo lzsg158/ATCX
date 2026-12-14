@@ -28,13 +28,19 @@ public sealed class AccRadarAutomationMonitor
         Evaluate(radarTracks, DateTimeOffset.UtcNow);
 
     /// <summary>Explicit evaluation clock for deterministic replay and observed-data expiry.</summary>
-    public AccAutomationSnapshot Evaluate(IReadOnlyList<AccRadarTrack>? radarTracks, DateTimeOffset nowUtc)
+    public AccAutomationSnapshot Evaluate(IReadOnlyList<AccRadarTrack>? radarTracks, DateTimeOffset nowUtc) =>
+        Evaluate(radarTracks, nowUtc, coverage: null);
+
+    /// <summary>Only independently confirmed full coverage enables simulator review options.
+    /// Without it, radar alerts, sectors and handoffs remain available.</summary>
+    public AccAutomationSnapshot Evaluate(IReadOnlyList<AccRadarTrack>? radarTracks, DateTimeOffset nowUtc,
+        AccTrafficCoverage? coverage)
     {
-        radarTracks ??= [];
+        var frame = radarTracks?.ToArray() ?? [];
         // Do not silently drop malformed entries and endorse a candidate against the remainder.
-        var invalid = radarTracks.Any(t => t is null || t.Position is null || !Enum.IsDefined(t.Source) ||
+        var invalid = frame.Any(t => t is null || t.Position is null || !Enum.IsDefined(t.Source) ||
             string.IsNullOrWhiteSpace(t.TrackId) || string.IsNullOrWhiteSpace(t.Callsign));
-        var eligibleTracks = invalid ? Array.Empty<AccRadarTrack>() : radarTracks.ToArray();
+        var eligibleTracks = invalid ? Array.Empty<AccRadarTrack>() : frame;
         var tracks = eligibleTracks
             .Select(x => new AccAircraftTrack(
                 x.Callsign, x.Position, x.AltitudeFeet,
@@ -59,7 +65,7 @@ public sealed class AccRadarAutomationMonitor
             currentSectors.Remove(staleId);
         turnRateEstimator.RemoveMissing(activeIds);
 
-        resolution.Update(eligibleTracks, tracks, nowUtc);
+        resolution.Update(eligibleTracks, tracks, nowUtc, coverage);
         var eventUtc = eligibleTracks.Length == 0 ? nowUtc : eligibleTracks.Max(x => x.UpdatedAtUtc).ToUniversalTime();
         var conflictEvents = conflictLifecycle.Update(snapshot.Conflicts, eventUtc);
         // Keep lifecycle hysteresis, but never reuse a vanished pair as a current review prompt.

@@ -15,10 +15,20 @@ public sealed class AccConflictResolutionTests
         new(new AccSectorDirectory([new("TEST", "Synthetic", "SIM", "TEST",
             AccAltitudeBand.High, 0, 45000, [new(-2, -2), new(-2, 2), new(2, 2), new(2, -2)])]), detector);
 
-    private static AccResolutionReview Evaluate(AccRadarAutomationMonitor monitor,
+    private long sequence;
+
+    // Here the test itself is the full synthetic source. Production callers must supply
+    // an independent upstream manifest, not compute it from the visible radar cache.
+    private AccTrafficCoverage Coverage(DateTimeOffset at, params string[] ids) =>
+        new("synthetic", 1, ++sequence, at, true, true, ids);
+
+    private static AccRadarTrack[] Pair(DateTimeOffset at) =>
+        [Own with { UpdatedAtUtc = at }, Other with { UpdatedAtUtc = at }];
+
+    private AccResolutionReview Evaluate(AccRadarAutomationMonitor monitor,
         IReadOnlyList<AccRadarTrack>? tracks, DateTimeOffset? now = null)
     {
-        monitor.Evaluate(tracks, now ?? Now);
+        monitor.Evaluate(tracks, now ?? Now, Coverage(now ?? Now, tracks?.Select(t => t.TrackId).ToArray() ?? []));
         return Assert.IsType<AccResolutionReview>(monitor.Resolution);
     }
 
@@ -67,33 +77,120 @@ public sealed class AccConflictResolutionTests
     }
 
     [Fact]
-    public void MissingBlockerDoesNotReopenTheOriginalOptionBeforeExpiry()
+    public void PartialFirstFrameAndUnverifiedCoverageNeverOfferReviewEvenWhenPairIsFresh()
+    {
+        var full = Coverage(Now, Own.TrackId, Other.TrackId);
+        AccTrafficCoverage?[] bad =
+        [
+            null, full with { IsComplete = false }, full with { IsTrusted = false },
+            full with { Provider = " " }, full with { Generation = 0 }, full with { Sequence = 0 },
+            full with { CapturedAtUtc = Now.AddSeconds(-7) }, full with { CapturedAtUtc = Now.AddTicks(1) },
+            full with { CapturedAtUtc = Now.AddSeconds(-1) },
+            full with { ExpectedTrackIds = [Own.TrackId, Other.TrackId, "MISSING"] },
+            full with { ExpectedTrackIds = [Own.TrackId, "SWAPPED"] },
+            full with { ExpectedTrackIds = [Own.TrackId, Own.TrackId] }
+        ];
+        foreach (var coverage in bad)
+        {
+            var monitor = Monitor();
+            var result = monitor.Evaluate([Own, Other], Now, coverage);
+            Assert.NotEmpty(result.Conflicts); // ordinary radar detection survives degradation
+            Assert.Empty(result.ControlAdvisories!);
+            Assert.Equal(AccResolutionStatus.Unavailable, monitor.Resolution!.Status);
+            Assert.Contains("人工复核", monitor.Resolution.Prompt);
+            Assert.Null(monitor.Resolution.ModelTrackDegrees);
+            Assert.False(monitor.IsCurrentForReview(monitor.Resolution, Now));
+        }
+    }
+
+    [Fact]
+    public void MissingBlockerCannotReopenAnOptionByExpiringFromTheCache()
     {
         var monitor = Monitor();
         var blocker = SimConnectAccTrackAdapter.FromAiAircraft("R", "BLOCK", -8.55 / 60, 23.49 / 60,
             30000, 0, 0, Now);
         var original = Evaluate(monitor, [Own, Other, blocker]);
         Assert.Equal(70, original.ModelTrackDegrees);
-        var incomplete = monitor.Evaluate([Own, Other], Now.AddSeconds(1));
+        var time = Now.AddSeconds(1);
+        Assert.Equal(AccResolutionStatus.Unavailable, Evaluate(monitor, Pair(time), time).Status);
+        Assert.False(monitor.IsCurrentForReview(original, time));
+        time = Now.AddSeconds(7);
+        Assert.Empty(monitor.Evaluate(Pair(time), time).ControlAdvisories!);
+        Assert.Null(monitor.Resolution!.ModelTrackDegrees);
+        time = Now.AddSeconds(8);
+        var stillMissing = Coverage(time, Own.TrackId, Other.TrackId, blocker.TrackId);
+        Assert.Empty(monitor.Evaluate(Pair(time), time, stillMissing).ControlAdvisories!);
         Assert.Equal(AccResolutionStatus.Unavailable, monitor.Resolution!.Status);
-        Assert.Empty(incomplete.ControlAdvisories!);
-        Assert.False(monitor.IsCurrentForReview(original, Now.AddSeconds(1)));
-        var time = Now.AddSeconds(7);
-        var resumed = Evaluate(monitor, [Own with { UpdatedAtUtc = time }, Other with { UpdatedAtUtc = time }], time);
+        time = Now.AddSeconds(9);
+        var resumed = Evaluate(monitor, Pair(time), time);
         Assert.Equal(110, resumed.ModelTrackDegrees);
+        Assert.True(resumed.RequiresControllerApproval);
+    }
+
+    [Fact]
+    public void DisconnectAndPartialReconnectRevokePriorReviewsAndRejectOldGeneration()
+    {
+        var monitor = Monitor();
+        var initial = Evaluate(monitor, [Own, Other]);
+        var time = Now.AddSeconds(1);
+        var lost = monitor.Evaluate([], time);
+        Assert.Empty(lost.ControlAdvisories!);
+        Assert.False(monitor.IsCurrentForReview(initial, time));
+        time = Now.AddSeconds(2);
+        monitor.Evaluate([Own, Other], time, Coverage(time, Own.TrackId, Other.TrackId));
+        Assert.Null(monitor.Resolution!.ModelTrackDegrees); // re-stamping cached tracks isn't recovery
+        time = Now.AddSeconds(3);
+        var partial = Coverage(time, Own.TrackId, Other.TrackId) with
+            { Generation = 2, Sequence = 1, IsComplete = false };
+        monitor.Evaluate(Pair(time), time, partial);
+        Assert.Equal(AccResolutionStatus.Unavailable, monitor.Resolution!.Status);
+        time = Now.AddSeconds(4);
+        monitor.Evaluate(Pair(time), time, Coverage(time, Own.TrackId, Other.TrackId));
+        Assert.Null(monitor.Resolution!.ModelTrackDegrees);
+        time = Now.AddSeconds(5);
+        var recovery = partial with { CapturedAtUtc = time, Sequence = 2, IsComplete = true };
+        Assert.NotEmpty(monitor.Evaluate(Pair(time), time, recovery).ControlAdvisories!);
+        var review = monitor.Resolution!;
+        Assert.True(monitor.IsCurrentForReview(review, time));
+        Assert.True(review.RequiresControllerApproval);
+        monitor.Evaluate(Pair(time), time, recovery); // replay cannot refresh the lease
+        Assert.False(monitor.IsCurrentForReview(review, time));
+        Assert.Null(monitor.Resolution!.ModelTrackDegrees);
+    }
+
+    [Fact]
+    public void RepeatedPartialPollsDoNotMoveTheRecoveryBoundaryPastFreshDelayedReports()
+    {
+        var monitor = Monitor();
+        var initial = Evaluate(monitor, [Own, Other]);
+        monitor.Evaluate([], Now.AddSeconds(1));
+        monitor.Evaluate([Own], Now.AddSeconds(2));
+        monitor.Evaluate([Other], Now.AddSeconds(3));
+        var captured = Now.AddSeconds(2.5);
+        var arrival = Now.AddSeconds(4);
+        var proof = Coverage(captured, Own.TrackId, Other.TrackId);
+        var result = monitor.Evaluate(Pair(captured), arrival, proof);
+        Assert.NotEmpty(result.ControlAdvisories!);
+        Assert.False(monitor.IsCurrentForReview(initial, arrival));
+        Assert.True(monitor.IsCurrentForReview(monitor.Resolution, arrival));
+        monitor.Evaluate([], Now.AddSeconds(5));
+        monitor.Evaluate(Pair(captured), Now.AddSeconds(6), Coverage(arrival, Own.TrackId, Other.TrackId));
+        Assert.Null(monitor.Resolution!.ModelTrackDegrees); // second loss has its own boundary
     }
 
     [Fact]
     public void StaleOrMalformedDataAlsoSuppressesGenericControllerPrompts()
     {
         var monitor = Monitor();
-        Assert.NotEmpty(monitor.Evaluate([Own, Other], Now).ControlAdvisories!);
-        Assert.Empty(monitor.Evaluate([Own, Other], Now.AddSeconds(7)).ControlAdvisories!);
+        AccTrafficCoverage Full(DateTimeOffset at) => Coverage(at, Own.TrackId, Other.TrackId);
+        Assert.NotEmpty(monitor.Evaluate([Own, Other], Now, Full(Now)).ControlAdvisories!);
+        var stale = Now.AddSeconds(7);
+        Assert.Empty(monitor.Evaluate([Own, Other], stale, Full(stale)).ControlAdvisories!);
         var time = Now.AddSeconds(8);
-        var current = Own with { UpdatedAtUtc = time };
-        var nearby = Other with { UpdatedAtUtc = time };
-        Assert.Empty(monitor.Evaluate([current, nearby, nearby with { TrackId = "" }], time).ControlAdvisories!);
-        Assert.NotEmpty(monitor.Evaluate([current, nearby], time).ControlAdvisories!);
+        Assert.Empty(monitor.Evaluate([.. Pair(time), Other with { TrackId = "" }], time,
+            Coverage(time, Own.TrackId, Other.TrackId, "")).ControlAdvisories!);
+        time = Now.AddSeconds(9);
+        Assert.NotEmpty(monitor.Evaluate(Pair(time), time, Full(time)).ControlAdvisories!);
     }
 
     [Fact]
@@ -124,7 +221,7 @@ public sealed class AccConflictResolutionTests
         Assert.False(monitor.IsCurrentForReview(review, Now.AddSeconds(1)));
         Assert.Equal(AccResolutionStatus.Unavailable, monitor.Resolution!.Status);
         Assert.Equal(AccResolutionStatus.CandidateForReview,
-            Evaluate(monitor, [Own, Other], Now.AddSeconds(2)).Status);
+            Evaluate(monitor, Pair(Now.AddSeconds(2)), Now.AddSeconds(2)).Status);
     }
 
     [Fact]

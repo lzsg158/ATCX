@@ -13,17 +13,26 @@ internal static class ConflictReviewSmoke
         var own = SimConnectAccTrackAdapter.FromOwnAircraft(0, 0, 30000, 280, 90, now)
             with { GroundSpeedKnots = 300 };
         var other = SimConnectAccTrackAdapter.FromNearbyAircraft(1, "TEST", 0, 40.0 / 60, 30000, 300, 270, now);
+        void CheckPaused()
+        {
+            if (!review.Text.Contains("暂停") || !review.Text.Contains("人工复核") ||
+                review.Text.Contains("CPA") || review.Text.Contains("航迹假设"))
+                throw new Exception($"Unverified radar cache offered a review: {review.Text}");
+        }
+
         radar.UpdateOwnAircraft(own);
         radar.UpdateNearbyAircraft([other]);
-        if (!review.Text.Contains("非许可") || !review.Text.Contains("CPA"))
-            throw new Exception($"Missing model review: {review.Text}");
+        CheckPaused();
+        radar.UpdateTrafficEvidence([new(other.TrackId, other.Callsign,
+            AccTrafficSource.AiAircraft, "synthetic", now)]);
+        CheckPaused(); // identity evidence is not a full-coverage guarantee
         radar.UpdateNearbyAircraft([other with { UpdatedAtUtc = now.AddSeconds(-10) }]);
-        if (!review.Text.Contains("暂停") || review.Text.Contains("CPA"))
-            throw new Exception($"Stale review: {review.Text}");
-        radar.UpdateNearbyAircraft([other with { UpdatedAtUtc = DateTimeOffset.UtcNow }]);
-        if (!review.Text.Contains("CPA")) throw new Exception($"Review not restored: {review.Text}");
+        CheckPaused();
         radar.ResetSimulatorTracks();
-        if (!review.Text.Contains("暂停")) throw new Exception("Review survived disconnection");
-        Console.WriteLine("PASS: radar conflict review, stale data, recovery and disconnect (synthetic).");
+        CheckPaused();
+        radar.UpdateOwnAircraft(own with { UpdatedAtUtc = DateTimeOffset.UtcNow });
+        radar.UpdateNearbyAircraft([other with { UpdatedAtUtc = DateTimeOffset.UtcNow }]);
+        CheckPaused();
+        Console.WriteLine("PASS: uncertified radar coverage remains advisory-free through reconnect (synthetic).");
     }
 }

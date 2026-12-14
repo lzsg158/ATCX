@@ -206,7 +206,9 @@ public partial class RadarWindow : Window
 
         var orderedTracks = tracks.Values.ToArray();
         var now = DateTimeOffset.UtcNow;
-        var snapshot = automationMonitor.Evaluate(orderedTracks, now);
+        // Ownship and nearby callbacks are asynchronous. Attribution identifies individual
+        // targets, not full coverage; even a fresh display cache cannot certify this frame.
+        var snapshot = automationMonitor.Evaluate(orderedTracks, now, coverage: null);
         for (var i = 0; i < snapshot.Assignments.Count && i < orderedTracks.Length; i++)
         {
             var assignment = snapshot.Assignments[i];
