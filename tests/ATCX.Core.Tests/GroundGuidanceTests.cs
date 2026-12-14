@@ -63,8 +63,17 @@ public sealed class GroundGuidanceTests
     [Fact]
     public void VerifiedDatasetDoesNotEmitUnverifiedWarning()
     {
-        var result = new GroundGuidanceEngine().Evaluate(Dataset(AirportDataTrust.VerifiedOfficial), Route(), Aircraft(), Now);
+        var result = new GroundGuidanceEngine().Evaluate(Dataset(AirportDataTrust.VerifiedOfficial, Now.AddDays(30)), Route(), Aircraft(), Now);
         Assert.DoesNotContain(result.Alerts, a => a.Code == "UNVERIFIED_DATA");
+    }
+
+    [Fact]
+    public void OfficialDatasetWithoutExpiryStillShowsUnverifiedWarning()
+    {
+        var result = new GroundGuidanceEngine().Evaluate(
+            Dataset(AirportDataTrust.VerifiedOfficial), Route(), Aircraft(), Now);
+        Assert.Contains(result.Alerts, a => a.Code == "UNVERIFIED_DATA");
+        Assert.Equal("训练数据：仅供模拟", result.Status);
     }
 
     [Fact]
