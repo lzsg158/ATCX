@@ -57,6 +57,7 @@ public sealed record GroundGuidanceResult(GroundMovementState MovementState,
 public sealed class GroundGuidanceEngine
 {
     private static readonly TimeSpan TelemetryMaxAge = TimeSpan.FromSeconds(3);
+    private const double HoldShortStopDistanceMeters = 25;
 
     public GroundGuidanceResult Evaluate(AirportGroundDataset dataset, GroundRoute route,
         AircraftGroundSnapshot aircraft, DateTimeOffset now)
@@ -93,11 +94,27 @@ public sealed class GroundGuidanceEngine
         var distance = DistanceMeters(aircraft.Position, next.Position);
         var bearing = Bearing(aircraft.Position, next.Position);
         var delta = SignedAngle(bearing - aircraft.HeadingDegrees);
-        var action = Math.Abs(delta) < 18 ? "Continue" : delta > 0 ? "Turn right" : "Turn left";
+        var atHoldShort = next.IsHoldShort && distance <= HoldShortStopDistanceMeters;
+        if (atHoldShort && aircraft.OnGround && aircraft.GroundSpeedKnots < 1.5)
+            movement = GroundMovementState.Holding;
+        var action = atHoldShort ? "Hold short" :
+            Math.Abs(delta) < 18 ? "Continue" : delta > 0 ? "Turn right" : "Turn left";
         var target = next.TaxiwayId ?? next.Ident;
         var instruction = new GroundTurnInstruction(index + 1, action, target, distance, bearing,
-            action switch { "Turn right" => $"前方约{distance:F0}米右转，进入{target}", "Turn left" => $"前方约{distance:F0}米左转，进入{target}", _ => $"沿路线继续前往{target}" },
-            action switch { "Turn right" => $"Turn right in {distance:F0} metres onto {target}", "Turn left" => $"Turn left in {distance:F0} metres onto {target}", _ => $"Continue to {target}" });
+            action switch
+            {
+                "Hold short" => $"停止滑行，在跑道等待点 {next.Ident} 前等待管制许可",
+                "Turn right" => $"前方约{distance:F0}米右转，进入{target}",
+                "Turn left" => $"前方约{distance:F0}米左转，进入{target}",
+                _ => $"沿路线继续前往{target}"
+            },
+            action switch
+            {
+                "Hold short" => $"STOP. Hold short at {next.Ident}; wait for ATC clearance",
+                "Turn right" => $"Turn right in {distance:F0} metres onto {target}",
+                "Turn left" => $"Turn left in {distance:F0} metres onto {target}",
+                _ => $"Continue to {target}"
+            });
 
         foreach (var hold in dataset.Features.Where(f => f.Kind == AirportFeatureKind.HoldShortPoint))
         {
@@ -115,9 +132,14 @@ public sealed class GroundGuidanceEngine
                     $"飞机位于限制区域 {area.Name} 内", $"Aircraft is inside restricted area {area.Name}", area.Id));
         }
         if (next.IsHoldShort)
-            alerts.Add(new GroundAlert(GroundAlertSeverity.Warning, "ROUTE_HOLD_SHORT",
-                $"路线终点为等待点 {next.Ident}，不得自行进入跑道",
-                $"Route ends at holding point {next.Ident}; do not enter runway without clearance"));
+            alerts.Add(new GroundAlert(GroundAlertSeverity.Warning,
+                atHoldShort ? "HOLD_SHORT_STOP" : "ROUTE_HOLD_SHORT",
+                atHoldShort
+                    ? $"已到达跑道等待点 {next.Ident}：停止并等待塔台/地面管制许可"
+                    : $"路线终点为等待点 {next.Ident}，必须在标记前停车，不得自行进入跑道",
+                atHoldShort
+                    ? $"At holding point {next.Ident}: STOP and wait for Ground/Tower clearance"
+                    : $"Route ends at holding point {next.Ident}; stop before the marking and wait for ATC clearance"));
 
         if (!dataset.IsOperationallyTrusted(now))
             alerts.Add(new GroundAlert(GroundAlertSeverity.Caution, "UNVERIFIED_DATA",
