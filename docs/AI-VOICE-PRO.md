@@ -1,4 +1,4 @@
-# ATCX AI Voice Pro — Phase 1
+# ATCX AI Voice Pro
 
 ## Baseline and reuse
 
@@ -6,30 +6,38 @@ This branch is based on `parallel/i-integration` at `211939545ea26460f90489cf534
 
 The following existing components remain the single TTS/voice implementation:
 - `ITtsProvider` and `DoubaoTtsProvider`
-- `IAudioOutput`
+- `IAudioOutput` and `WindowsAudioOutput`
 - `DoubaoVoiceProfile` / `ControllerVoiceAssignments`
 - `VoicePreviewService`
 - `FlightVoice` and `RadioAudioEffects`
 
-## Phase 1 additions
+## Streaming input and ASR
 
+- `IAudioInput`: platform-neutral live audio capture contract.
+- `AudioCaptureOptions`: validates PCM capture format and bounded buffer settings.
+- `WindowsMicrophoneCapture`: NAudio microphone capture for Windows. Defaults to mono 16 kHz, 16-bit PCM and exposes actual device enumeration.
 - `IAsrProvider`: provider-neutral streaming ASR contract. It accepts timestamped audio chunks and yields provider-native partial/final updates.
+- `DoubaoRealtimeAsrProvider`: real Volcengine Realtime ASR 2.0 WebSocket adapter. It uses the documented `session.create`, `input_audio_buffer.append`, and `session.close` events and yields only provider-returned partial/final transcripts.
 - `AsrResultNormalizer`: canonicalizes Mandarin/English locale tags, trims empty transcripts, validates confidence, and never guesses an unknown language.
 - `ContinuousSpeechSession`: single-session ownership, session identity, monotonic event sequence, chunk validation, cancellation and stop/dispose handling.
-- `SpeechPlaybackService`: reuses the current TTS provider and audio output; last-request-wins cancellation and explicit stop.
 
-## Deliberate non-claims
+The ASR endpoint is `wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime`. It requires an account with the Realtime ASR 2.0 service enabled and an API Key supplied via environment variable `ATCX_SPEECH_DOUBAO_ASR_API_KEY`. Never commit API keys. The adapter requests mono 16 kHz PCM, high-accuracy delay by default, server VAD and optional callsign keyword hint. The service's documented supported recognition languages include Mandarin and English; it does not promise that every aviation callsign or clearance will be transcribed correctly.
 
-No ASR vendor adapter is included in Phase 1. The interface and session lifecycle are real code, but no microphone capture adapter or production streaming ASR provider is wired yet. Tests use explicitly named in-memory fakes and do not represent speech recognition accuracy or a live voice service. The existing Doubao TTS adapter is the production provider path; real credentials/service/device validation remains environment-dependent.
+## Playback
+
+- `SpeechPlaybackService`: reuses the current `ITtsProvider` and `IAudioOutput`; supports cancellation and explicit stop.
+- Existing Doubao TTS remains the only synthesis provider in this branch; do not duplicate its API or seat voice profile.
 
 ## Integration contract
 
-- Desktop/audio host supplies an `IAsyncEnumerable<AudioChunk>` from the microphone.
-- Register a production `IAsrProvider` implementation and pass it to `ContinuousSpeechSession`.
-- Consume `SpeechRecognitionResult` events; partial events are provisional and only final events should be passed to downstream phrase/clearance validation.
+- Register `WindowsMicrophoneCapture` as `IAudioInput`.
+- Register `DoubaoRealtimeAsrProvider` as `IAsrProvider`.
+- Feed `audioInput.CaptureAsync(new AudioCaptureOptions(), ct)` to `ContinuousSpeechSession.RecognizeAsync(...)`.
+- Consume `SpeechRecognitionResult` events. Partial events are provisional; only final events should enter downstream phrase/readback validation.
 - Use `SpeechPlaybackService.SpeakAsync` for synthesized output and `StopAsync` for urgent interruption or user cancellation.
-- Language is nullable when provider language is missing/unsupported. Confidence is nullable when absent or invalid. Consumers must not treat missing confidence/language as verified.
+- Language and confidence remain nullable if the provider does not return them. Do not infer them from transcript text.
+- The ASR provider must not be used as a source of ATC clearance authority. A downstream ATC state machine must validate callsign, phrase, readback and operational context before taking action.
 
-## Safety
+## Deliberate limitations
 
-ASR transcripts are untrusted input, not clearances. A downstream ATC state machine must validate callsign, phrase, readback and operational context before taking action. Do not log audio payloads, credentials, or authorization headers. No API key is stored in source or tests.
+The provider and microphone capture code are implemented, but real account/device validation requires a configured Volcengine Realtime ASR 2.0 account, the environment variable above, and a Windows machine with a microphone. CI tests do not claim to measure recognition accuracy, radio performance, or real device capture. A provider API response is not an ATC clearance. No API key, audio payload, or authorization header is written to logs.
