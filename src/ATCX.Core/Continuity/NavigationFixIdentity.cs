@@ -26,7 +26,7 @@ public static class NavigationFixIdentity
         double coordinateToleranceNm = 0.5)
     {
         if (left is null || right is null ||
-            string.IsNullOrWhiteSpace(left.Ident) || string.IsNullOrWhiteSpace(right.Ident))
+            !RouteCompatibility.ValidIdent(left.Ident) || !RouteCompatibility.ValidIdent(right.Ident))
             return new(FixIdentityStatus.Unavailable, "", null, "One or both fix records are unavailable.");
 
         var a = Normalize(left.Ident);
@@ -63,7 +63,7 @@ public static class NavigationFixIdentity
     }
 
     private static string Normalize(string value) =>
-        new(value.Trim().ToUpperInvariant().Where(char.IsLetterOrDigit).ToArray());
+        value.Trim().ToUpperInvariant();
 
     private static (double Lat, double Lon)? ValidCoordinates(double? lat, double? lon)
     {

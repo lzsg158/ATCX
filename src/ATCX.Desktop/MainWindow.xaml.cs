@@ -213,12 +213,12 @@ public partial class MainWindow : Window
                 client.TrafficUpdated += (_, traffic) => Dispatcher.BeginInvoke(new Action(() =>
                 {
                     if (!ReferenceEquals(simConnectClient, client)) return;
-                    var tracks = traffic.Select(item => ATCX.Core.Acc.SimConnectAccTrackAdapter.FromAiAircraft(
-                        item.TrackId, item.Callsign, item.LatitudeDegrees, item.LongitudeDegrees,
+                    var tracks = traffic.Select(item => ATCX.Core.Acc.SimConnectAccTrackAdapter.FromNearbyAircraft(
+                        item.ObjectId, item.Callsign, item.LatitudeDegrees, item.LongitudeDegrees,
                         item.AltitudeFeet, item.GroundSpeedKnots, item.TrueHeadingDegrees,
                         item.ReceivedAtUtc, item.VerticalSpeedFpm)).ToArray();
-                    radarWindow?.UpdateTrafficTracks(tracks);
-                    Status.Text = $"已接收模拟器 AI 飞机目标：{tracks.Length} 架";
+                    radarWindow?.UpdateNearbyAircraft(tracks);
+                    Status.Text = $"已接收模拟器附近飞机目标（来源待核实）：{tracks.Length} 架";
                 }));
                 client.TelemetryUpdated += (_, telemetry) => Dispatcher.BeginInvoke(new Action(() =>
                 {
@@ -227,6 +227,8 @@ public partial class MainWindow : Window
                         flightWindow?.Publish(new(telemetry.ReceivedAtUtc, ground, telemetry.AltitudeFeet,
                             telemetry.VerticalSpeedFpm, speed));
                     TelemetryText.Text = $"位置 {telemetry.LatitudeDegrees:F4}, {telemetry.LongitudeDegrees:F4}  |  高度 {telemetry.AltitudeFeet:F0} ft\n空速 {telemetry.IndicatedAirspeedKnots:F0} kt  |  航向 {telemetry.TrueHeadingDegrees:F0}°  |  垂直速度 {telemetry.VerticalSpeedFpm:F0} fpm\nCOM1 {telemetry.Com1ActiveMhz:F3} / {telemetry.Com1StandbyMhz:F3} MHz  |  COM2 {telemetry.Com2ActiveMhz:F3} / {telemetry.Com2StandbyMhz:F3} MHz";
+                    if (telemetry.FbwPhaseHint is { } hint)
+                        TelemetryText.Text += $"\nFBW FMGC · {hint}（仅供诊断）";
                     try
                     {
                         var track = ATCX.Core.Acc.SimConnectAccTrackAdapter.FromOwnAircraft(
@@ -281,6 +283,7 @@ public partial class MainWindow : Window
         var client = simConnectClient;
         simConnectClient = null;
         if (client is null) return;
+        radarWindow?.ResetSimulatorTracks();
         try { await client.DisposeAsync(); }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); }
     }

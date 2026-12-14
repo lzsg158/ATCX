@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace ATCX.Core.Continuity;
 
 public enum ProcedureKind { Sid, Star, Approach }
@@ -27,10 +29,11 @@ public static class ProcedureCompatibility
         if (plan is null || aircraft is null)
             return Unavailable("One or both procedure records are unavailable.");
         var differences = new List<string>();
-        if (plan.Kind != aircraft.Kind) differences.Add("Procedure kind differs.");
+        if (!Enum.IsDefined(plan.Kind) || plan.Kind != aircraft.Kind) differences.Add("Procedure kind differs.");
         if (!Same(plan.ProcedureIdent, aircraft.ProcedureIdent)) differences.Add("Procedure identifier differs.");
         if (!SameRunway(plan.Runway, aircraft.Runway)) differences.Add("Runway assignment differs.");
-        if (!Same(plan.NavigationCycle, aircraft.NavigationCycle)) differences.Add("Navigation cycle differs.");
+        if (!ValidCycle(plan.NavigationCycle) || !Same(plan.NavigationCycle, aircraft.NavigationCycle))
+            differences.Add("Navigation cycle differs or is invalid.");
         var transitions = RouteCompatibility.Compare(plan.TransitionFixes, aircraft.TransitionFixes);
         if (transitions.Status != RouteComparisonStatus.Matching)
             differences.Add("Transition fix sequence differs or is unavailable.");
@@ -46,14 +49,22 @@ public static class ProcedureCompatibility
     private static ProcedureComparisonResult Unavailable(string reason) =>
         new(ProcedureComparisonStatus.Unavailable, reason, Array.Empty<string>());
 
-    private static bool Same(string? a, string? b) =>
-        !string.IsNullOrWhiteSpace(a) && !string.IsNullOrWhiteSpace(b) &&
-        string.Equals(Normalize(a), Normalize(b), StringComparison.Ordinal);
+    internal static bool Same(string? a, string? b) =>
+        !string.IsNullOrWhiteSpace(a) && a.Any(char.IsAsciiLetterOrDigit) && b is not null &&
+        string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
 
-    private static bool SameRunway(string? a, string? b) =>
-        Same(a?.Replace("RWY", "", StringComparison.OrdinalIgnoreCase),
-            b?.Replace("RWY", "", StringComparison.OrdinalIgnoreCase));
+    private static bool ValidCycle(string? cycle) =>
+        cycle is not null && Regex.IsMatch(cycle.Trim(), @"\A[0-9]{2}(0[1-9]|1[0-3])\z");
 
-    private static string Normalize(string value) =>
-        new(value.Trim().ToUpperInvariant().Where(char.IsLetterOrDigit).ToArray());
+    private static bool SameRunway(string? a, string? b)
+    {
+        static string? Label(string? value)
+        {
+            var label = value?.Trim().ToUpperInvariant();
+            if (label is null) return null;
+            if (label.StartsWith("RWY", StringComparison.Ordinal)) label = label[3..].Trim();
+            return Regex.IsMatch(label, @"\A(0[1-9]|[12][0-9]|3[0-6])[LCR]?\z") ? label : null;
+        }
+        return Same(Label(a), Label(b));
+    }
 }

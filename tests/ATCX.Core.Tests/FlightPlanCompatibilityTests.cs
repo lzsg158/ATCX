@@ -142,9 +142,9 @@ public class FlightPlanCompatibilityTests
             """);
 
         Assert.True(result.IsValid);
-        Assert.Single(result.FixEvidence!);
-        Assert.Equal(39.1234, result.FixEvidence[0].Latitude);
-        Assert.Equal(116.5678, result.FixEvidence[0].Longitude);
+        var fix = Assert.Single(result.FixEvidence!);
+        Assert.Equal(39.1234, fix.Latitude);
+        Assert.Equal(116.5678, fix.Longitude);
     }
 
     [Fact]

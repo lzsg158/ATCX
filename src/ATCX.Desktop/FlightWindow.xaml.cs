@@ -1,4 +1,4 @@
-using System.IO;
+using ATCX.Core.Plans;
 using System.Speech.Recognition;
 using System.Text.RegularExpressions;
 using System.Windows;
@@ -80,7 +80,16 @@ public partial class FlightWindow : Window
             { Feedback.Text = "训练目标需满足 0 < 下降目标 < 巡航目标 ≤ 60000 ft，或同时留空。"; return; }
             targets = new(high, low);
         }
-        session = new(flight) { Levels = targets };
+        var next = new FlightContinuityEngine(flight) { Levels = targets };
+        var now = DateTimeOffset.UtcNow;
+        next.Inputs.Publish(FlightSource.Simulator, latest, now);
+        if (aircraftAdapters.Count == 0)
+            next.Inputs.Publish(FlightSource.AircraftAdapter, latestAircraftAdapter, now);
+        if (sender == ResumeButton && !next.TryResume(checkpoint, now, confirmed: true))
+        { Feedback.Text = "无法恢复，请核对航班身份、时间与地空状态。"; return; }
+        session = next;
+        checkpoint = null;
+        ResumeButton.IsEnabled = false;
         dialogue = new(session);
         if (aircraftAdapters.Count > 0)
         {
@@ -98,8 +107,7 @@ public partial class FlightWindow : Window
         IdentityPanel.IsEnabled = Targets.IsEnabled = StartButton.IsEnabled = false;
         Feedback.Text = Pilot.Text = "";
         Transcript.Text = $"TRAINING  ·  {flight.Callsign}  /  {flight.Aircraft}  ·  {flight.Origin} → {flight.Destination}\n";
-        Publish(latest);
-        PublishAircraftAdapter(latestAircraftAdapter);
+        if (sender == ResumeButton) Write("ATCX", "已按确认恢复训练阶段，重新核对导航及遥测。");
         clock.Start();
         Pulse();
     }
@@ -112,6 +120,15 @@ public partial class FlightWindow : Window
         clock.Stop();
         playback?.Cancel();
         listening?.Cancel();
+        if (session is { Phase: not FlightPhase.Parked })
+        {
+            try { checkpoint = session.Capture(DateTimeOffset.UtcNow); }
+            catch (ArgumentOutOfRangeException) { checkpoint = null; }
+        }
+        comparisonRequest++;
+        comparison = null;
+        comparedPlan = null;
+        ReviewStatus.Text = "无有效机载快照";
         var coordinator = adapterCoordinator;
         adapterCoordinator = null;
         session = null;
@@ -122,6 +139,7 @@ public partial class FlightWindow : Window
             catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); }
         }
         IdentityPanel.IsEnabled = Targets.IsEnabled = StartButton.IsEnabled = true;
+        ResumeButton.IsEnabled = checkpoint is not null;
         Summary.Text = "会话已结束  /  SESSION ENDED";
     }
 
@@ -137,6 +155,7 @@ public partial class FlightWindow : Window
     private void ClearPlan(object sender, RoutedEventArgs e)
     {
         planRevision++;
+        activeDraft = null;
         plan = new();
         PlanCycle.Text = "";
         PlanInfo.Text = "未加载计划，通用遥测及机组报告仍可用。";
@@ -154,49 +173,22 @@ public partial class FlightWindow : Window
             var path = dialog.FileName;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             var token = timeout.Token;
-            var loaded = await Task.Run(async () =>
-            {
-                if (new FileInfo(path).Length > 8 * 1024 * 1024) throw new InvalidDataException();
-                return FlightPlanCompatibility.Parse(await File.ReadAllTextAsync(path, token));
-            }, token).WaitAsync(token);
+            var draft = await Task.Run(() => PlanDraft.LoadAsync(path, token), token).WaitAsync(token);
             if (revision != planRevision) return;
-            if (!loaded.IsValid)
-            {
-                plan = new();
-                PlanCycle.Text = "";
-                PlanInfo.Text = loaded.Error ?? "计划格式无法识别，继续使用通用遥测及机组报告。";
-            }
-            else
-            {
-                plan = loaded.Navigation;
-                PlanCycle.Text = plan.PlanCycle ?? "";
-                var format = loaded.Format switch
-                {
-                    FlightPlanFormat.JsonV2 => "SimBrief JSON v2",
-                    FlightPlanFormat.JsonLegacy => "旧版 JSON",
-                    FlightPlanFormat.Xml => "SimBrief XML",
-                    _ => "未知格式"
-                };
-                var routeLabel = plan.Origin is null || plan.Destination is null
-                    ? "起讫机场字段不完整" : $"{plan.Origin} → {plan.Destination}";
-                var navlogLabel = loaded.HasNavlog
-                    ? $"航路点 {loaded.FixIdents.Count} 个" : "未包含航路点清单";
-                PlanInfo.Text = $"{format}  ·  {routeLabel}  ·  {navlogLabel}  ·  仅作标签比对，不验证航路或程序。";
-            }
+            activeDraft = draft;
+            var loaded = draft.Plan;
+            plan = loaded.Navigation;
+            PlanCycle.Text = plan.PlanCycle ?? "";
+            PlanInfo.Text = $"{loaded.Format}  ·  {plan.Origin ?? "?"} → {plan.Destination ?? "?"}  ·  航路点 {loaded.FixIdents.Count} 个  ·  仅供训练，可在航路管理中编辑。";
         }
         catch (Exception)
         {
             if (revision != planRevision) return;
-            plan = new();
-            PlanCycle.Text = "";
-            PlanInfo.Text = "计划读取失败、超时或大于 8 MB，继续通信。";
+            PlanInfo.Text = "计划无效、读取失败、超时或大于 8 MiB，保留原状态，继续通信。";
         }
         finally { ImportPlan.IsEnabled = true; }
         Pulse();
     }
-
-    private NavigationEvidence CurrentPlan() => plan with
-        { AircraftCycle = ModelCycle.Text.Trim(), MissingFix = MissingFix.IsChecked == true };
 
     private void Pulse()
     {
@@ -241,7 +233,9 @@ public partial class FlightWindow : Window
 
     private async void Display(FlightContact contact)
     {
-        Summary.Text = $"{contact.Phase}   /   {contact.Seat}     ·     {contact.Tracking}     ·     NAV  {contact.Navigation}";
+        var situation = session?.Unable == true ? "无法执行" : session?.IsHolding == true ? "等待" :
+            session?.InGoAround == true ? "复飞" : "";
+        Summary.Text = $"{situation} {contact.Phase}   /   {contact.Seat}     ·     {contact.Tracking}     ·     NAV  {contact.Navigation}";
         Write(contact.Seat.ToString(), contact.Message);
         playback?.Cancel();
         if (Speak.IsChecked != true || listening is not null) return;
@@ -269,6 +263,7 @@ public partial class FlightWindow : Window
         if (listening is not null) { listening.Cancel(); return; }
         playback?.Cancel();
         var language = Selected;
+        var flightCallsign = session.Flight.Callsign;
         using var job = new CancellationTokenSource(TimeSpan.FromSeconds(12));
         listening = job;
         Mic.Content = "停止收音";
@@ -282,7 +277,7 @@ public partial class FlightWindow : Window
                 var info = SpeechRecognitionEngine.InstalledRecognizers().First(x => x.Culture.Name == culture);
                 using var engine = new SpeechRecognitionEngine(info);
                 var grammar = new GrammarBuilder { Culture = info.Culture };
-                grammar.Append(new Choices(FlightDialogue.Vocabulary(language)));
+                grammar.Append(new Choices(PilotSpeech.Vocabulary(language, flightCallsign)));
                 engine.LoadGrammar(new Grammar(grammar));
                 token.ThrowIfCancellationRequested();
                 engine.SetInputToDefaultAudioDevice();
@@ -299,9 +294,10 @@ public partial class FlightWindow : Window
                 finally { if (token.IsCancellationRequested) engine.RecognizeAsyncCancel(); }
             }, token).WaitAsync(token);
             if (job.IsCancellationRequested) return;
-            if (result is null || result.Confidence < 0.75f)
+            var accepted = PilotSpeech.Recognize(result?.Text, result?.Confidence ?? 0f, language, flightCallsign);
+            if (accepted is null)
             { Feedback.Text = "未清晰识别，请重试或键入。"; return; }
-            Pilot.Text = result.Text;
+            Pilot.Text = accepted;
             listening = null;
             Send(sender, e);
         }

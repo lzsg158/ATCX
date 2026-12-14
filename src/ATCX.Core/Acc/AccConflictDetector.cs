@@ -36,14 +36,18 @@ public sealed class AccConflictDetector
         {
             var a = tracks[i];
             var b = tracks[j];
-            if (string.Equals(a.Callsign, b.Callsign, StringComparison.OrdinalIgnoreCase)) continue;
+            if (a.TrackId is not null && b.TrackId is not null
+                ? string.Equals(a.TrackId, b.TrackId, StringComparison.OrdinalIgnoreCase)
+                : string.Equals(a.Callsign, b.Callsign, StringComparison.OrdinalIgnoreCase)) continue;
             if (!TryCalculateCpa(a, b, out var cpa)) continue;
 
             var currentHorizontal = DistanceNm(a.Position, b.Position);
             var currentVertical = Math.Abs(a.AltitudeFeet - b.AltitudeFeet);
-            var predictedVertical = Math.Abs((a.AltitudeFeet - b.AltitudeFeet) +
-                (a.VerticalSpeedFpm - b.VerticalSpeedFpm) * (cpa.TimeMinutes / 60.0));
-            if (cpa.HorizontalNm > HorizontalThresholdNm * 1.5 || predictedVertical > VerticalThresholdFeet * 1.5)
+            var predictedVertical = cpa.VerticalFeet;
+            // Retain information about an already close pair even if vertical separation
+            // is expected to increase beyond the prediction envelope.
+            var closeNow = currentHorizontal <= HorizontalThresholdNm && currentVertical <= VerticalThresholdFeet;
+            if (!closeNow && (cpa.HorizontalNm > HorizontalThresholdNm * 1.5 || predictedVertical > VerticalThresholdFeet * 1.5))
                 continue;
 
             var level = cpa.HorizontalNm <= HorizontalThresholdNm * 0.5 &&
@@ -56,7 +60,7 @@ public sealed class AccConflictDetector
             alerts.Add(new ConflictAlert(
                 a.Callsign, b.Callsign, currentHorizontal, currentVertical, level,
                 $"Training advisory: {a.Callsign} / {b.Callsign}, {phase}.",
-                cpa.HorizontalNm, cpa.TimeMinutes, predictedVertical));
+                cpa.HorizontalNm, cpa.TimeMinutes, predictedVertical) { TrackIdA = a.TrackId, TrackIdB = b.TrackId });
         }
         return alerts;
     }
@@ -94,7 +98,7 @@ public sealed class AccConflictDetector
         var distance = Math.Sqrt(cpaEast * cpaEast + cpaNorth * cpaNorth);
         var vertical = Math.Abs(a.AltitudeFeet - b.AltitudeFeet);
         var predictedVertical = Math.Abs((a.AltitudeFeet - b.AltitudeFeet) +
-            (a.VerticalSpeedFpm - b.VerticalSpeedFpm) * (timeMinutes / 60.0));
+            (a.VerticalSpeedFpm - b.VerticalSpeedFpm) * timeMinutes);
         result = new CpaResult(distance, timeMinutes, predictedVertical, Math.Sqrt(east * east + north * north), vertical);
         return true;
     }
@@ -146,7 +150,7 @@ public sealed class AccConflictDetector
             if (t >= PredictionHorizonMinutes) break;
         }
         var predictedVertical = Math.Abs((a.AltitudeFeet - b.AltitudeFeet) +
-            (a.VerticalSpeedFpm - b.VerticalSpeedFpm) * (bestTimeMinutes / 60.0));
+            (a.VerticalSpeedFpm - b.VerticalSpeedFpm) * bestTimeMinutes);
         result = new CpaResult(bestDistance, bestTimeMinutes, predictedVertical, currentHorizontal, currentVertical);
         return true;
     }

@@ -27,10 +27,10 @@ public static class RouteCompatibility
         FlightPlanImportResult? importedPlan,
         IEnumerable<string>? aircraftFixes)
     {
-        if (importedPlan is not { IsValid: true })
+        if (importedPlan is not { IsValid: true, Navigation.MissingFix: false })
             return new(RouteComparisonStatus.Unavailable, 0, 0,
                 Array.Empty<string>(), Array.Empty<string>(), false,
-                "Imported flight plan is unavailable or invalid.");
+                "Imported plan is invalid or has a route discontinuity.");
         return Compare(importedPlan.FixIdents, aircraftFixes);
     }
 
@@ -71,10 +71,17 @@ public static class RouteCompatibility
     private static List<string> Normalize(IEnumerable<string>? values)
     {
         if (values is null) return new();
-        return values.Select(value => value?.Trim().ToUpperInvariant())
-            .Where(value => !string.IsNullOrWhiteSpace(value))
-            .Select(value => new string(value!.Where(char.IsLetterOrDigit).ToArray()))
-            .Where(value => value.Length > 0)
-            .ToList();
+        var result = new List<string>();
+        foreach (var value in values)
+        {
+            // A missing entry invalidates the sequence. Never join two nonadjacent legs.
+            if (!ValidIdent(value)) return new();
+            result.Add(value.Trim().ToUpperInvariant());
+        }
+        return result;
     }
+
+    internal static bool ValidIdent(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && value.Any(char.IsAsciiLetterOrDigit)
+        && value.Trim().All(c => char.IsAsciiLetterOrDigit(c) || c == '-');
 }
