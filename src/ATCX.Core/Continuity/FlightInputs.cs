@@ -26,26 +26,9 @@ public sealed record NavigationEvidence(string? Origin = null, string? Destinati
     private static bool Valid(string? cycle) =>
         cycle is not null && Regex.IsMatch(cycle, @"\A[0-9]{2}(0[1-9]|1[0-3])\z");
 
-    // Optional local OFP JSON subset. No external request, routes or constraints are trusted.
-    public static NavigationEvidence FromPlanJson(string json)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(json);
-            string? Read(string group, string key)
-            {
-                if (document.RootElement.ValueKind != JsonValueKind.Object ||
-                    !document.RootElement.TryGetProperty(group, out var section) ||
-                    section.ValueKind != JsonValueKind.Object || !section.TryGetProperty(key, out var value))
-                    return null;
-                return value.ValueKind is JsonValueKind.String or JsonValueKind.Number
-                    ? value.ToString().Trim() : null;
-            }
-            return new(Read("origin", "icao_code"), Read("destination", "icao_code"),
-                Read("general", "airac") ?? Read("params", "airac"));
-        }
-        catch (JsonException) { return new(); }
-    }
+    // Backward-compatible JSON entry point. XML and legacy OFP callers use FlightPlanCompatibility.
+    public static NavigationEvidence FromPlanJson(string json) =>
+        FlightPlanCompatibility.Parse(json).Navigation;
 }
 
 public enum FlightSource { Simulator, AircraftAdapter }
