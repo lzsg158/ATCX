@@ -114,9 +114,11 @@ public sealed class AltitudeClearanceManagerTests
         manager.Amend(clearance.Id, 1, 12000, Start.AddMinutes(5));
         manager.Revoke(clearance.Id, 2, Start.AddMinutes(10));
         var history = manager.GetHistory("CCA1234");
-        Assert.Single(history);
-        Assert.Equal(AltitudeClearanceState.Revoked, history[0].State);
-        Assert.Equal(3, history[0].Revision);
+        Assert.Equal(3, history.Count);
+        Assert.Equal(new[] { 1, 2, 3 }, history.Select(x => x.Revision));
+        Assert.Equal(AltitudeClearanceState.Active, history[0].State);
+        Assert.Equal(AltitudeClearanceState.Active, history[1].State);
+        Assert.Equal(AltitudeClearanceState.Revoked, history[2].State);
     }
 
     [Theory]
