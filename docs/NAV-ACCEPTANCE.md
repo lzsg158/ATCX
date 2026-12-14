@@ -50,3 +50,20 @@ dotnet run --project tests/ATCX.Desktop.Smoke -c Release
 - 只支持可逐点对齐的 IF 起点与 TF 航段。其他路径、缺区域、未知坐标、非连续序列或双方限制不同均降级。RouteStart 是零基航路偏移，Legs[i] 与 TransitionFixes[i] 对齐。Altitude 和 IndicatedSpeed 沿用 #16 的原始 FT、IAS KT 表达式。此处只做一致性核对，不解释或执行限制。
 - Match 为 MatchingLegEvidence 只表示输入一致。IndependentlyVerified 恒为 false。不能将 JSON 或 OFP 直接构造成 VerifiedProcedureCrossing。仍需由独立的 IProcedureConstraintSource 验证授权、真实有效期、当前过点及所有适用限制。合成和真实数据不得混用。换版、换源、撤销、过期和复飞时重新取得证据。
 - 未修改垂直管理、许可会话、TOD、冲突、管制移交和总清单。集成时复核 NavigationEvidence 的新增 Revision 等值语义、ProcedureEvidence.Detail、FlightWindow 的计划输入，以及 #16 使用的接口和测试。
+
+## PR #19 第一轮复审交接
+
+### 来源与证据失效
+
+- 每次 SimConnect 连接、AircraftLoaded / FlightLoaded 通知、已知标题切换、主流或标题超过 5 秒未更新均丢弃旧来源证据。重订阅本机数据时更换请求 ID，回调必须匹配当前请求与定义。主窗口还核对当前连接实例、世代和时间。AI 交通订阅不随本机请求重建。
+- 同标题换机依赖实际收到的重新加载事件。标题、GPS 和 FBW 阶段都不是唯一实例 ID。若标题缺失或无法订阅事件，保留基础数值和手工报告，不跨帧沿用待执行证据。若模拟器未发出换机事件且所有可观测字段连续不变，仅靠通用接口无法识别该变化。实机验证时须记录事件是否到达，无法确认时显式断开并重新连接。
+- FlightInputs 在发布和观察时均检查断流。配置、标题、来源世代改变或同时间戳冲突时轮换原有绑定。桌面清除机载周期、在途核验和可选缓存，重导入的快照不得早于新来源。导航复核的 Revision.Simulator 与当前主流关联。测试中相隔较远的控制器操作若预期连续遥测，必须在中间持续发布样本。ClearanceRecoveryTests 和 HandoffRecoveryTests 保留原断言并补足采样。
+- 原 OFP 呼号或机型与选择不符或缺失时，编辑器生成未核验手工计划，DerivedFrom 仅记录来源身份。还原历史后同样处理。旧档案可读，既往已经被覆写且未保存的原始身份无法逆向恢复。
+
+### CCA1234 与 #18 的联合回归契约
+
+1. 复用 SimulationControllerDriverTests 的 Cca1234PersistentNavigationFromStandThroughGoAroundToParking。固定同旧、两个方向混用、双缺、损坏计划、损坏机载快照六组，逐帧保持同一份导航证据。三次未获独立核验的航路或进近请求均不签发，持续等待一分钟检查中英文重新协调提示。区分跑道独立证据、机组报告和程序许可，核对复飞、再进近和停机。另有七组可恢复资料的对照回放。
+2. 在 #15 基线上用显式模拟控制器签发非程序爬升和下降，复诵后按秒注入 20 ft 的高度变化。合成目标 2500 / 1300 ft 仅用于测试。#15 在爬升到点或巡航转下降时会报告指令中断，后续遥测只记录已观察运动。此分支不提前调用高度 Finish，不将中断算作执行成功。
+3. 总开发集成 #18 时，以复核过的 ea7e710f 接口为参考并核对最终版本。在 Issue 中提供当前帧 VerticalOwner 作为 VerticalIssuer，另测空签发人、过期帧和移交前原席位拒绝。读回后持续输入同源新样本。验证提前 Finish 被拒绝、有效阶段切换保持授权、达到目标且垂直速度稳定后再用当前签发人 Finish。将本分支对 #15 中断的断言换为 #18 的完整生命周期断言。不要放宽签发人或到达条件。
+4. 同周期更换计划、快照或模拟器世代后检查 NavigationEvidence.Revision 的等值变化，旧许可核验和过点限制均不得跨代复用。禁止用 ProcedureEvidenceV1 替代独立限制来源。两分支实际联合运行由总开发完成。
+5. 对照 #18 ea7e710f，共同修改文件为 src/ATCX.Desktop/FlightWindow.xaml、src/ATCX.Desktop/FlightWindow.xaml.cs 和 tests/ATCX.Core.Tests/ClearanceRecoveryTests.cs。另须适配 SimulationControllerDriverTests 的签发契约。保留双方失效检测、连续样本与原有断言。

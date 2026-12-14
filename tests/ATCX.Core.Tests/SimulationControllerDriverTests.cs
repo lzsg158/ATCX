@@ -85,10 +85,27 @@ public sealed class SimulationControllerDriverTests
     public void Cca1234NavigationRecoveryReplay(string? plan, string? aircraft, NavigationMode expected) =>
         Replay(Import(plan, aircraft, 1, DateTimeOffset.UnixEpoch), expected, true);
 
-    private static void Replay(NavigationEvidence initial, NavigationMode expected, bool disruptions)
+    [Theory]
+    [InlineData("2001","2001",NavigationMode.MatchingLabels)]
+    [InlineData("2612","2001",NavigationMode.Mismatch)]
+    [InlineData("2001","2612",NavigationMode.Mismatch)]
+    [InlineData(null,null,NavigationMode.Unavailable)]
+    [InlineData("broken","2612",NavigationMode.Partial)]
+    [InlineData("2612","broken",NavigationMode.Partial)]
+    public void Cca1234PersistentNavigationFromStandThroughGoAroundToParking(
+        string? plan, string? aircraft, NavigationMode expected) =>
+        Replay(Import(plan, aircraft, 1, DateTimeOffset.UnixEpoch), expected, true, fixedNavigation: true);
+
+    private static void Replay(NavigationEvidence initial, NavigationMode expected, bool disruptions,
+        bool fixedNavigation = false)
     {
         long revision = 1;
-        var session = new FlightContinuityEngine(Flight) { Navigation = initial, Levels = new(18000, 6000) };
+        // Short synthetic profile so real one-second samples fit the baseline controller window.
+        var cruise = disruptions ? 2500 : 18000;
+        var lower = disruptions ? 1300 : 6000;
+        var session = new FlightContinuityEngine(Flight) { Navigation = initial, Levels = new(cruise, lower) };
+        int withheld = 0;
+        var contacts = new HashSet<FlightPhase>();
         var fixture = new Fixture();
         var driver = new SimulationControllerDriver(session, fixture);
         var now = DateTimeOffset.UnixEpoch;
@@ -105,7 +122,25 @@ public sealed class SimulationControllerDriverTests
             now = now.AddSeconds(1);
             session.Inputs.Publish(FlightSource.Simulator, new(now, onGround, altitude, rate, speed), now);
             var result = driver.Tick(now, En);
-            if (result is not null) Assert.False(result.IsOperationalClearance);
+            if (result is not null)
+            {
+                Assert.False(result.IsOperationalClearance);
+                Assert.NotEmpty(result.Message);
+                contacts.Add(result.Phase);
+            }
+            if (fixedNavigation)
+            {
+                Assert.Same(initial, fixture.Last!.Navigation);
+                Assert.Same(initial, session.Navigation);
+                Assert.Equal(expected, session.Navigation.Compare(Flight));
+                Assert.False(control.Current?.Instruction.Kind is ClearanceKind.Route or ClearanceKind.Approach);
+                if (result is not null)
+                {
+                    Assert.Equal(expected, result.Navigation);
+                    if (expected != NavigationMode.MatchingLabels)
+                        Assert.Contains("No procedure assigned", result.Message);
+                }
+            }
             phases.Add(session.Phase);
             owners.Add(seats.Owner);
             return result;
@@ -133,7 +168,7 @@ public sealed class SimulationControllerDriverTests
 
         void ReviewedRequest(long id, ClearanceInstruction value, OperationalContext context)
         {
-            session.Navigation = initial;
+            if (!fixedNavigation) session.Navigation = initial;
             var before = session.Phase;
             var result = Step(f => new Input.Issue(f, id, value, context))!;
             Assert.Equal(expected, result.Navigation);
@@ -143,10 +178,31 @@ public sealed class SimulationControllerDriverTests
                 Assert.DoesNotContain(value.Route!, result.Message);
                 Assert.NotEqual(id, control.Current?.Id);
                 Assert.False(control.BlocksHandoff);
-                now = now.AddMinutes(1);
-                Assert.Contains("Confirm progress", Step()!.Message);
+                // Leave the request unresolved for a full minute with continuous telemetry.
+                var reminded = false;
+                for (int i = 0; i < 60; i++)
+                {
+                    if (Step() is { } waiting && waiting.Message.Contains("Confirm progress", StringComparison.Ordinal))
+                    {
+                        Assert.Contains("request a new review", waiting.Message);
+                        reminded = true;
+                    }
+                    Assert.NotEqual(id, control.Current?.Id);
+                    Assert.Equal(before, session.Phase);
+                }
+                Assert.True(reminded);
                 Assert.Equal(value.Kind, fixture.Last!.AwaitingReview);
                 Assert.Contains("位置和意向", driver.Receive("收到", Language.ChineseMandarin, now).Message);
+                if (fixedNavigation)
+                {
+                    // Keep the same unresolved evidence. Track reported movement with
+                    // independent runway observations, without approving a procedure.
+                    Assert.Equal(before, session.Phase);
+                    Assert.NotEqual(id, control.Current?.Id);
+                    Assert.Contains("request a new review", driver.Receive("roger", En, now).Message);
+                    withheld++;
+                    return;
+                }
                 session.Navigation = disruptions ? Import("2612","2612", ++revision, now) : Reviewed;
                 // Explicit synthetic review by the controller, independent of the matching labels.
                 fixture.Verified = session.Navigation;
@@ -178,14 +234,16 @@ public sealed class SimulationControllerDriverTests
 
         void ExplicitLevel(long id, ClearanceKind kind, int feet)
         {
-            session.Navigation = initial;
+            if (!fixedNavigation) session.Navigation = initial;
             var instruction = new ClearanceInstruction(kind, AltitudeFeet: feet);
             var old = fixture.Last!;
             now = now.AddSeconds(7);
             session.Inputs.Publish(FlightSource.Simulator, null, now);
             var loss = driver.Tick(now, En)!;
             Assert.Equal(TrackingMode.PilotReports, loss.Tracking);
-            Assert.NotEmpty(loss.Message);
+            Assert.Contains("Telemetry unavailable", loss.Message);
+            Assert.Equal(expected, loss.Navigation);
+            Assert.False(control.Current?.Status is ClearanceStatus.Active or ClearanceStatus.AwaitingReadback);
             session.Inputs.Publish(FlightSource.Simulator, new(now.AddSeconds(-1), false, altitude, rate, speed), now);
             Assert.Equal(TrackingMode.PilotReports, session.Inputs.Observe(now).Mode);
             Assert.NotEmpty(driver.Receive("收到", Language.ChineseMandarin, now).Message);
@@ -194,10 +252,33 @@ public sealed class SimulationControllerDriverTests
             var issued = Step(f => new Input.Issue(f, id, instruction, Origin));
             Assert.Contains(feet.ToString(), issued!.Message);
             Assert.Equal(ClearanceStatus.AwaitingReadback, control.Current!.Status);
-            Step(f => new Input.Readback(f, id, Flight.Callsign, instruction, Origin));
+            var accepted = Step(f => new Input.Readback(f, id, Flight.Callsign, instruction, Origin));
+            Assert.Contains("Correct readback", accepted!.Message);
             Assert.Equal(ClearanceStatus.Active, control.Current.Status);
-            Step(f => new Input.Finish(f, id, Origin));
-            Assert.Equal(ClearanceStatus.Completed, control.Current.Status);
+            var direction = kind == ClearanceKind.Climb ? 1 : -1;
+            var startingAltitude = altitude;
+            var samples = Math.Abs(feet - altitude) / 20;
+            Assert.True(samples > 3);
+            for (var i = 1; i <= samples; i++)
+            {
+                altitude += direction * 20;
+                rate = altitude == feet ? 0 : direction * 1200;
+                var call = Step();
+                Assert.Equal(startingAltitude + direction * i * 20, fixture.Last!.Observation.Sample!.AltitudeFeet);
+                if (i == 1) Assert.Equal(ClearanceStatus.Active, control.Current.Status);
+                // #15 interrupts when the phase or direction condition changes.
+                // Do not invent completion or continue treating movement as authorization.
+                if (control.Current.Status == ClearanceStatus.Interrupted &&
+                    fixture.Last.Current?.Status == ClearanceStatus.Active)
+                {
+                    Assert.Contains("Instruction void", call!.Message);
+                    Assert.NotEmpty(driver.Receive("roger", En, now).Message);
+                }
+                Assert.NotEqual(ClearanceStatus.Completed, control.Current.Status);
+            }
+            Assert.Equal(feet, altitude);
+            Assert.Equal(ClearanceStatus.Interrupted, control.Current.Status);
+            Assert.Equal(kind == ClearanceKind.Climb ? FlightPhase.Climb : FlightPhase.Descent, session.Phase);
         }
 
         ReviewedRequest(1, Route, Origin);
@@ -221,20 +302,25 @@ public sealed class SimulationControllerDriverTests
         Assert.Equal(FlightPhase.Climb, session.Phase);
         Assert.Equal(ClearanceStatus.Completed, control.Current.Status);
         Receiver(ControllerPosition.Departure);
-        if (disruptions) ExplicitLevel(10, ClearanceKind.Climb, 18000);
-        (altitude, rate) = (18000, 0);
+        if (disruptions) ExplicitLevel(10, ClearanceKind.Climb, cruise);
+        (altitude, rate) = (cruise, 0);
         for (int i = 0; i < 16; i++) Step();
+        Assert.Equal(FlightPhase.Cruise, session.Phase);
         Receiver(ControllerPosition.Center);
-        if (disruptions) ExplicitLevel(11, ClearanceKind.Descend, 6000);
-        (altitude, rate) = (17000, -1200);
-        Step();
-        Step();
-        Step();
+        if (disruptions) ExplicitLevel(11, ClearanceKind.Descend, lower);
+        else
+        {
+            (altitude, rate) = (17000, -1200);
+            Step();
+            Step();
+            Step();
+        }
+        Assert.Equal(FlightPhase.Descent, session.Phase);
         Receiver(ControllerPosition.Approach);
         ReviewedRequest(20, Approach, Destination);
-        (altitude, rate) = (4000, -500);
+        (altitude, rate) = (disruptions ? 1100 : 4000, -500);
         Move(FlightMilestoneKind.ApproachEstablished, 180);
-        altitude = 1400;
+        altitude = disruptions ? 700 : 1400;
         Move(FlightMilestoneKind.FinalEstablished, 150);
         Receiver(ControllerPosition.Tower);
         if (disruptions)
@@ -272,6 +358,12 @@ public sealed class SimulationControllerDriverTests
         Assert.Equal(FlightPhase.Parked, session.Phase);
         Assert.Equal(Enum.GetValues<FlightPhase>().Length, phases.Count);
         Assert.Equal(6, owners.Count);
+        if (fixedNavigation)
+        {
+            Assert.Equal(3, withheld); // Route and both approach attempts
+            Assert.Same(initial, session.Navigation);
+            Assert.Equal(Enum.GetValues<FlightPhase>().Length, contacts.Count);
+        }
     }
 
     [Fact]
