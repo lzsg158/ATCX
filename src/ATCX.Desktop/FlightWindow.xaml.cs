@@ -60,8 +60,14 @@ public partial class FlightWindow : Window
         runwayProvider = provider;
     }
 
-    public void Publish(FlightSample? sample)
+    public void Publish(FlightSample? sample, string? family = null, string? title = null,
+        SimulatorNavigation? gps = null, bool phaseHint = false)
     {
+        var now = DateTimeOffset.UtcNow;
+        if (sample is not null && (!sample.IsUsable(now) || sample.At < latest?.At)) return;
+        adapterCoordinator?.ObserveModel(family, title, sample?.At ?? now);
+        latestGps = gps;
+        latestPhaseHint = phaseHint;
         latest = sample;
         session?.Inputs.Publish(FlightSource.Simulator, sample, DateTimeOffset.UtcNow);
     }

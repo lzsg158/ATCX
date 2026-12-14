@@ -50,6 +50,10 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     // MSFS 2024 SDK SIMCONNECT_DATATYPE. Zero is INVALID.
     private const uint Float64 = 4, String32 = 6;
     private const uint Radio = 3;
+    private const uint Title = 6, String128 = 8;
+    private bool titleRequested;
+    private string? title;
+    private DateTimeOffset titleAt;
     private const uint Gps = 5;
     private bool gpsRequested;
     private SimulatorNavigation? gps;
@@ -67,6 +71,31 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             "FENIX" => AircraftFamily.Fenix,
             "PMDG" => AircraftFamily.Pmdg,
             _ => AircraftFamily.Unknown
+        };
+
+    // TITLE is an inference, never an SDK handshake. Ambiguous titles cannot bind an adapter.
+    internal static AircraftFamily DetectFamily(string? title)
+    {
+        var words = System.Text.RegularExpressions.Regex.Split(title?.ToUpperInvariant() ?? "", "[^A-Z0-9]+");
+        var fbw = words.Contains("A32NX") || words.Contains("FLYBYWIRE") && words.Contains("A320NEO");
+        var fenix = words.Contains("FENIX") && words.Contains("A320");
+        var pmdg = words.Contains("PMDG");
+        return (fbw, fenix, pmdg) switch
+        {
+            (true, false, false) => AircraftFamily.FbwA32Nx,
+            (false, true, false) => AircraftFamily.Fenix,
+            (false, false, true) => AircraftFamily.Pmdg,
+            _ => AircraftFamily.Unknown
+        };
+    }
+
+    internal static string? SelectFamily(AircraftFamily configured, AircraftFamily detected) =>
+        configured != detected ? null : detected switch
+        {
+            AircraftFamily.FbwA32Nx => "FBW_A32NX",
+            AircraftFamily.Fenix => "FENIX",
+            AircraftFamily.Pmdg => "PMDG",
+            _ => null
         };
 
     // FlyByWire A32NX developer API. A missing global LVar can read as 0,
@@ -166,6 +195,8 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             RegisterTelemetry(handle, DefinitionTelemetry, TelemetryVariables);
             if (Family == AircraftFamily.FbwA32Nx)
                 phaseRequested = TryOptional(() => RegisterTelemetry(handle, FbwPhase, ["L:A32NX_FMGC_FLIGHT_PHASE"]), "FBW FMGC");
+            titleRequested = TryOptional(() => RegisterOptionalFields(handle, Title,
+                [("TITLE", "NULL", String128)]), "TITLE");
             gpsRequested = TryOptional(() => RegisterGps(handle), "GPS");
             var com = TryOptional(() => RegisterTelemetry(handle, Radio, RadioVariables), "COM");
             var traffic = TryOptional(() => RegisterTrafficDefinition(handle), "AI");
@@ -253,6 +284,15 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             return;
         }
         if (header.MessageId != ReceiveSimObjectData) return;
+        if (requestId == Title && titleRequested)
+        {
+            var next = size >= SimObjectDataOffset + 128 && Marshal.ReadInt32(data, 20) == Title &&
+                Marshal.ReadInt32(data, 36) == 1 ? ReadString(data, SimObjectDataOffset, 128) : null;
+            if (next != title) { phaseHint = null; gps = null; }
+            title = next;
+            titleAt = DateTimeOffset.UtcNow;
+            return;
+        }
         if (requestId == Gps && gpsRequested)
         {
             gps = null;
@@ -287,7 +327,12 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         }
         var snapshot = Decode(values, radioValues, radioAt, now);
         if (snapshot is null) return;
-        if (phaseHint is not null && (now - phaseAt).TotalSeconds is >= 0 and <= 5)
+        var currentTitle = (now - titleAt).TotalSeconds is >= 0 and <= 5 ? title : null;
+        var detected = DetectFamily(currentTitle);
+        snapshot = snapshot with { DetectedFamily = detected,
+            SelectedFamilyId = SelectFamily(Family, detected), AircraftTitle = currentTitle };
+        if ((currentTitle is null || detected == AircraftFamily.FbwA32Nx) &&
+            phaseHint is not null && (now - phaseAt).TotalSeconds is >= 0 and <= 5)
             snapshot = snapshot with { FbwPhaseHint = phaseHint };
         if (gps?.Fresh(now) == true) snapshot = snapshot with { Gps = gps };
         TelemetryUpdated?.Invoke(this, snapshot);
@@ -485,6 +530,9 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         int Com1SpacingMode, int Com2SpacingMode, bool Com1Available, bool Com2Available,
         DateTimeOffset ReceivedAtUtc, bool? OnGround = null, double? GroundSpeedKnots = null)
     {
+        public string? AircraftTitle { get; init; }
+        public AircraftFamily DetectedFamily { get; init; } = AircraftFamily.Unknown;
+        public string? SelectedFamilyId { get; init; }
         public SimulatorNavigation? Gps { get; init; }
         public FbwFlightPhase? FbwPhaseHint { get; init; }
     }

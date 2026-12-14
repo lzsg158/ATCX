@@ -226,8 +226,10 @@ public partial class MainWindow : Window
                     if (!ReferenceEquals(simConnectClient, client)) return;
                     if (telemetry.OnGround is bool ground && telemetry.GroundSpeedKnots is double speed)
                         flightWindow?.Publish(new(telemetry.ReceivedAtUtc, ground, telemetry.AltitudeFeet,
-                            telemetry.VerticalSpeedFpm, speed));
+                            telemetry.VerticalSpeedFpm, speed), telemetry.SelectedFamilyId, telemetry.AircraftTitle,
+                            telemetry.Gps, telemetry.FbwPhaseHint.HasValue);
                     TelemetryText.Text = $"位置 {telemetry.LatitudeDegrees:F4}, {telemetry.LongitudeDegrees:F4}  |  高度 {telemetry.AltitudeFeet:F0} ft\n空速 {telemetry.IndicatedAirspeedKnots:F0} kt  |  航向 {telemetry.TrueHeadingDegrees:F0}°  |  垂直速度 {telemetry.VerticalSpeedFpm:F0} fpm\nCOM1 {telemetry.Com1ActiveMhz:F3} / {telemetry.Com1StandbyMhz:F3} MHz  |  COM2 {telemetry.Com2ActiveMhz:F3} / {telemetry.Com2StandbyMhz:F3} MHz";
+                    TelemetryText.Text += $"\n标题推断 {telemetry.DetectedFamily} · 适配配置 {telemetry.SelectedFamilyId ?? "通用"}";
                     TelemetryText.Text += telemetry.Gps is { } gps && gps.Fresh(DateTimeOffset.UtcNow)
                         ? $"\n模拟器 GPS 下一点 {gps.Next.Ident} · 共 {gps.WaypointCount} 点 · FMC 周期未知"
                         : "\nGPS 航点不可用 · FMC 周期未知，可人工报告";
@@ -297,6 +299,7 @@ public partial class MainWindow : Window
         var client = simConnectClient;
         simConnectClient = null;
         if (client is null) return;
+        TelemetryText.Text = "遥测已断开，请人工报告。";
         // Invalidate ownship even when an exceptional disconnect skips StatusChanged.
         flightWindow?.Publish(null);
         radarWindow?.ResetSimulatorTracks();

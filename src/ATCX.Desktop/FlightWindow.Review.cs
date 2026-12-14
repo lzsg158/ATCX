@@ -6,6 +6,8 @@ namespace ATCX.Desktop;
 
 public partial class FlightWindow
 {
+    private SimulatorNavigation? latestGps;
+    private bool latestPhaseHint;
     private FlightCheckpoint? checkpoint;
     private NavigationSnapshot? comparison;
     private FlightPlanImportResult? comparedPlan;
@@ -67,9 +69,15 @@ public partial class FlightWindow
         var decision = NavigationCompatibility.Assess(flight, SelectedPlan, comparison,
             ModelCycle.Text, MissingFix.IsChecked == true, now, session.Inputs.Observe(now).Mode,
             planRevision: planRevision, snapshotRevision: comparisonRequest);
+        var caps = decision.Capabilities;
+        if (latest?.IsUsable(now) == true)
+        {
+            if (latestGps?.Fresh(now) == true) caps |= NavigationCapabilities.GpsObservation;
+            if (latestPhaseHint) caps |= NavigationCapabilities.PhaseHint;
+        }
         var review = decision.Review;
         ReviewStatus.Text = $"{decision.Reason} · {decision.NextAction}";
-        ReviewStatus.ToolTip = $"机载周期来源 {decision.AircraftCycleSource} · {decision.Capabilities}\n" +
+        ReviewStatus.ToolTip = $"机载周期来源 {decision.AircraftCycleSource} · {caps}\n" +
             $"顺序 {review.Sequence.Status} · 坐标 {review.Identity.Status}\n" +
             string.Join("\n", review.Procedures.Select(p => $"{p.Key}   {p.Value.Status}"));
         return review.Evidence;
