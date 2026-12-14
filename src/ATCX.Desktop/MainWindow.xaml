@@ -6,7 +6,10 @@
 </Window.Resources>
 <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="190"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
 <Border Background="#101B2C" Padding="20"><DockPanel>
-<StackPanel DockPanel.Dock="Top"><TextBlock Text="ATCX" FontSize="34" FontWeight="Bold" Foreground="#67E8F9"/><TextBlock Text="FLIGHT SIMULATION" FontSize="10" Foreground="#91A5BD" Margin="0,2,0,35"/><Border Background="#20374B" CornerRadius="8" Padding="12"><TextBlock Text="音色配置  /  VOICE" Foreground="#67E8F9"/></Border><Button Content="连接 MSFS 2024" Click="ConnectSimulator" Margin="0,24,0,0" Background="#20374B" Foreground="#67E8F9"/><Button Content="打开 ACC 雷达" Click="OpenRadar" Margin="0,10,0,0" Background="#164E63" Foreground="#CFFAFE"/><TextBlock Text="实时通话 · 待开发" Foreground="#91A5BD" Margin="8,18,0,0"/></StackPanel>
+<StackPanel DockPanel.Dock="Top"><TextBlock Text="ATCX" FontSize="34" FontWeight="Bold" Foreground="#67E8F9"/><TextBlock Text="FLIGHT SIMULATION" FontSize="10" Foreground="#91A5BD" Margin="0,2,0,35"/><Border Background="#20374B" CornerRadius="8" Padding="12"><TextBlock Text="音色配置  /  VOICE" Foreground="#67E8F9"/></Border><Button Content="连接 MSFS 2024" Click="ConnectSimulator" Margin="0,24,0,0" Background="#20374B" Foreground="#67E8F9"/>
+<Button Content="导入全国机场数据 (CSV)" Click="ImportNationalAirportData" Margin="0,10,0,0" Background="#20374B" Foreground="#67E8F9"/>
+<ComboBox x:Name="RouteSelector" Margin="0,10,0,0" Padding="7" Background="#142236" Foreground="#E5EDF7" ToolTip="导入机场数据后选择模拟航路"/>
+<Button Content="显示并分配给本机航路" Click="ShowSelectedRoute" Margin="0,8,0,0" Background="#164E63" Foreground="#CFFAFE"/><Button Content="打开 ACC 雷达" Click="OpenRadar" Margin="0,10,0,0" Background="#164E63" Foreground="#CFFAFE"/><Button Content="双语训练通话" Click="OpenFlight" Margin="0,12,0,0" Padding="6,12"/></StackPanel>
 <TextBlock DockPanel.Dock="Bottom" VerticalAlignment="Bottom" Text="ATCX  /  DEVELOPMENT" FontSize="10" Foreground="#91A5BD"/>
 <Border/>
 </DockPanel></Border>
