@@ -6,6 +6,9 @@ namespace ATCX.Desktop;
 
 public partial class FlightWindow
 {
+    private string? latestTitle;
+    private bool familySelected;
+    private long appliedRevision;
     private SimulatorNavigation? latestGps;
     private bool latestPhaseHint;
     private FlightCheckpoint? checkpoint;
@@ -60,17 +63,44 @@ public partial class FlightWindow
         Pulse();
     }
 
+    private async void ExportDiagnostic(object sender, RoutedEventArgs e)
+    {
+        if (session is null) { Feedback.Text = "请先开始航班。"; return; }
+        var now = DateTimeOffset.UtcNow;
+        var observation = session.Inputs.Observe(now);
+        var decision = AssessNavigation(now, observation);
+        var json = NavigationDiagnostic.Export(now, session.Phase, observation, decision,
+            SelectedPlan?.Format ?? FlightPlanFormat.Unknown, activeDraft?.IsManual == true,
+            latestGps, latestPhaseHint, familySelected);
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Filter = "ATCX 诊断 JSON|*.json", FileName = $"ATCX-nav-{now:yyyyMMdd-HHmmss}.json"
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            await File.WriteAllTextAsync(dialog.FileName, json);
+            Feedback.Text = "已保存本地诊断记录。";
+        }
+        catch (Exception) { Feedback.Text = "诊断保存失败，请检查目录。航班继续。"; }
+    }
+
     private NavigationEvidence CurrentPlan()
     {
         var now = DateTimeOffset.UtcNow;
+        return AssessNavigation(now, session!.Inputs.Observe(now)).Review.Evidence;
+    }
+
+    private NavigationCompatibility AssessNavigation(DateTimeOffset now, FlightObservation observation)
+    {
         var flight = session!.Flight;
         if (!ReferenceEquals(SelectedPlan, comparedPlan) || comparison?.Applies(flight, now) != true)
             comparison = null;
         var decision = NavigationCompatibility.Assess(flight, SelectedPlan, comparison,
-            ModelCycle.Text, MissingFix.IsChecked == true, now, session.Inputs.Observe(now).Mode,
-            planRevision: planRevision, snapshotRevision: comparisonRequest);
+            ModelCycle.Text, MissingFix.IsChecked == true, now, observation.Mode,
+            planRevision: appliedRevision, snapshotRevision: comparisonRequest);
         var caps = decision.Capabilities;
-        if (latest?.IsUsable(now) == true)
+        if (observation.Mode == TrackingMode.Simulator && latest?.IsUsable(now) == true)
         {
             if (latestGps?.Fresh(now) == true) caps |= NavigationCapabilities.GpsObservation;
             if (latestPhaseHint) caps |= NavigationCapabilities.PhaseHint;
@@ -80,6 +110,6 @@ public partial class FlightWindow
         ReviewStatus.ToolTip = $"机载周期来源 {decision.AircraftCycleSource} · {caps}\n" +
             $"顺序 {review.Sequence.Status} · 坐标 {review.Identity.Status}\n" +
             string.Join("\n", review.Procedures.Select(p => $"{p.Key}   {p.Value.Status}"));
-        return review.Evidence;
+        return decision with { Capabilities = caps };
     }
 }

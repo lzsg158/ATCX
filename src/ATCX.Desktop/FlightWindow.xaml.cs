@@ -66,6 +66,15 @@ public partial class FlightWindow : Window
         var now = DateTimeOffset.UtcNow;
         if (sample is not null && (!sample.IsUsable(now) || sample.At < latest?.At)) return;
         adapterCoordinator?.ObserveModel(family, title, sample?.At ?? now);
+        if (latestTitle != null && latestTitle != title)
+        {
+            comparisonRequest++;
+            comparison = null;
+            comparedPlan = null;
+            ModelCycle.Clear();
+        }
+        latestTitle = title;
+        familySelected = family != null;
         latestGps = gps;
         latestPhaseHint = phaseHint;
         latest = sample;
@@ -195,6 +204,7 @@ public partial class FlightWindow : Window
     {
         planRevision++;
         activeDraft = null;
+        appliedRevision++;
         plan = new();
         PlanCycle.Text = "";
         PlanInfo.Text = "未加载计划，通用遥测及机组报告仍可用。";
@@ -214,7 +224,10 @@ public partial class FlightWindow : Window
             var token = timeout.Token;
             var draft = await Task.Run(() => PlanDraft.LoadAsync(path, token), token).WaitAsync(token);
             if (revision != planRevision) return;
+            if (!draft.HasEndpoints || draft.Plan.Navigation.MissingFix ||
+                draft.Route.Length is 0 or > 8192) throw new System.IO.InvalidDataException();
             activeDraft = draft;
+            appliedRevision++;
             var loaded = draft.Plan;
             plan = loaded.Navigation;
             PlanCycle.Text = plan.PlanCycle ?? "";

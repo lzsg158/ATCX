@@ -56,8 +56,36 @@ public class ModelReadOnlyTests
         Assert.Null(SimConnectNativeClient.DecodeFbwPhase(8));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NativeTitleAndGpsAreOptionalAndSeparateFromFmc(bool truncated)
+    {
+        var api = new Recorder { Title = "Fenix A320", TruncateGps = truncated };
+        await using var client = new SimConnectNativeClient(api) { Family = AircraftFamily.Fenix };
+        var frame = new TaskCompletionSource<SimConnectNativeClient.SimConnectTelemetrySnapshot>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        client.TelemetryUpdated += (_, data) => frame.TrySetResult(data);
+        await client.StartAsync();
+        var result = await frame.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("FENIX", result.SelectedFamilyId);
+        Assert.Contains(("TITLE", "NULL", 8u), api.Definitions);
+        Assert.Contains(("GPS WP NEXT ID", "NULL", 6u), api.Definitions);
+        Assert.Equal(9000, result.AltitudeFeet);
+        Assert.Null(result.FbwPhaseHint);
+        if (truncated) Assert.Null(result.Gps);
+        else
+        {
+            Assert.Equal("TEST", result.Gps!.Next.Ident);
+            Assert.Equal(2, result.Gps.Next.Longitude);
+            Assert.Equal(3, result.Gps.WaypointCount);
+        }
+    }
+
     private sealed class Recorder : ISimConnectNativeApi
     {
+        public string? Title { get; init; }
+        public bool TruncateGps { get; init; }
         public bool RejectPhase { get; init; }
         public List<(string Name, string Units, uint Type)> Definitions { get; } = new();
         private bool sent;
@@ -80,18 +108,27 @@ public class ModelReadOnlyTests
             if (sent) return 0;
             sent = true;
             // Deliberately inject the FBW frame even for unselected families to check isolation.
+            if (Title != null)
+            {
+                Send(6, [], Title, 128);
+                Send(5, [1, 3, 1, 2], "TEST", TruncateGps ? 8 : 32);
+            }
             if (!RejectPhase) Send(4, [6]);
             Send(1, [1, 2, 9000, 220, 70, 500, 0, 225]);
             return 0;
 
-            void Send(int request, double[] fields)
+            void Send(int request, double[] fields, string? text = null, int capacity = 0)
             {
-                int size = 40 + fields.Length * sizeof(double);
+                int size = 40 + fields.Length * sizeof(double) + capacity;
                 var bytes = new byte[size];
                 Buffer.BlockCopy(BitConverter.GetBytes(size), 0, bytes, 0, 4);
                 Buffer.BlockCopy(BitConverter.GetBytes(8), 0, bytes, 8, 4);
                 Buffer.BlockCopy(BitConverter.GetBytes(request), 0, bytes, 12, 4);
-                Buffer.BlockCopy(fields, 0, bytes, 40, size - 40);
+                Buffer.BlockCopy(BitConverter.GetBytes(request), 0, bytes, 20, 4);
+                var count = fields.Length + (text == null ? 0 : 1);
+                Buffer.BlockCopy(BitConverter.GetBytes(count), 0, bytes, 36, 4);
+                Buffer.BlockCopy(fields, 0, bytes, 40, fields.Length * sizeof(double));
+                if (text != null) System.Text.Encoding.ASCII.GetBytes(text).CopyTo(bytes, size - capacity);
                 var ptr = Marshal.AllocHGlobal(size);
                 try { Marshal.Copy(bytes, 0, ptr, size); callback(ptr, (uint)size, context); }
                 finally { Marshal.FreeHGlobal(ptr); }
