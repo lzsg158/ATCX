@@ -302,3 +302,12 @@
 - 新增 2613 有效、2614 无效的边界用例；既有 2001 旧周期、2610 较新周期、周期冲突、缺失周期和缺失航路点测试继续保留。
 - CI run 49181598011（提交 0186b29）：Release 构建成功，0 warnings、0 errors；152/152 tests passed。
 - 周期标签相同仍不证明航路点、SID/STAR、跑道或程序内容有效。SimBrief 在线计划与第三方 FMC/AIRAC 自动读取尚未接入；失配/缺失只触发提示与人工报告降级。
+
+### 阶段 8 · SimConnect 原生故障注入与自动恢复（2026-12-14）
+- 将原生 P/Invoke 包装在 ISimConnectNativeApi 适配器后，生产环境仍调用原生 SimConnect.dll；测试通过注入假 API，不加载原生 DLL。
+- 新增连接打开失败、必需遥测注册失败、可选 COM/AI 注册失败、连接后 Dispatch 失败四类生命周期测试。
+- 验证必需遥测启动失败会向 StartAsync 传播异常并关闭已打开句柄；COM/AI 可选请求失败不阻止必需遥测启动；Dispatch 失败后状态回到 Disconnected 并释放句柄。
+- 暴露 Completion 任务，桌面端在连接循环退出后销毁旧客户端，5 秒后创建新客户端重连；模拟器 QUIT、启动失败和 Dispatch 异常均进入重试路径。关闭主窗口时取消监督循环并等待清理。
+- 将原生状态事件的 UI 更新改为异步 Dispatcher 投递，避免关闭窗口时 UI 线程等待 worker、worker 又同步等待 UI 的死锁。
+- CI run 49182456505（提交 20e8774）：Release 构建成功，0 warnings、0 errors；156/156 tests passed。
+- 这些自动化测试证明托管生命周期与错误路径可控；不证明真实 SimConnect.dll 版本、MSFS 2024 进程退出行为、断线后实际重连成功或机模兼容。以上仍需 Windows 实机验证。
