@@ -1,5 +1,7 @@
 # Traffic Pro · 窗口 3 审查与接口交付
 
+**2026-12-15 更新**　[接入、验收及交接报告](traffic-pro-acceptance.md) 记录现行版本、离线测试与实机缺口。
+
 仅供 MSFS 仿真训练。测试中的坐标、扇区、交通来源、频率占位符和速度均为合成训练输入。本文没有发布航行情报。
 
 ## 审查结论与实施范围
@@ -23,14 +25,14 @@
 2. ATC ID 和 ATC MODEL 通过独立可选请求提供标签和模型字符串。附近机型必须匹配本轮对象号与标签，晚到的模型随缓存下次发布。空标签以 OBJ-编号显示，缺失机型留空。本机有独立标识 MSFS-USER-AIRCRAFT。ATC ID 可能是注册号，模型可能是替代机模。两者均不足以证明在线身份。
 3. 主窗口的 BindTraffic 检查当前客户端，使用原适配器把有效记录送入 TrafficPicture。位置为经纬度，单位为度。高度用英尺，速度用节，垂直速度用英尺每分钟。当前原生航向为真航向，沿用 ACC 的 TrackDegrees 字段，风中地面航迹误差仍需联测。
 4. 主窗口公开只读 ITrafficPicture Traffic。ACC、Approach、Tower 可在每次计算时读取同一实例，或由宿主在同一周期分发一次 Read() 的结果。每次读取都检查过期。不可缓存旧快照当作下一周期的实时输入。雷达有一秒刷新计时器，并在本机和附近交通事件到达时刷新。窗口关闭不会停止采集。
-5. 雷达使用现有监视器，保留独立训练目标。其他席位的正式消费逻辑由所属窗口接线。本模块不发指令、不主动操作无线电、不自动接受交接。
+5. 雷达使用现有监视器，保留独立训练目标。航班窗口每秒通过核心读取六席交通，沿用原始许可验证。本模块不发指令、不主动操作无线电、不自动接受交接。
 
 ```csharp
 // 使用席位持有的监视器，每个周期只计算一次。
 ITrafficPicture view = mainWindow.Traffic;
-TrafficSnapshot frame = view.Read();
-AccAutomationSnapshot result = monitor.Evaluate(frame.RadarTracks);
-// result.Conflicts、result.HandoffWorkflows 与 frame.Targets 通过 TrackId 关联。
+var frame = SeatTraffic.Read(view, ControllerPosition.Center, DateTimeOffset.UtcNow);
+AccAutomationSnapshot result = monitor.Evaluate(frame.Tracks);
+// result.Conflicts、result.HandoffWorkflows 与 frame.Tracks 通过 TrackId 关联。
 ```
 
 ### 提供方约定
@@ -74,10 +76,10 @@ dotnet run --project tests/ATCX.Desktop.Smoke -c Release
 
 ## 实机验收待办
 
-- 在 MSFS 2024 加载实际 SimConnect DLL，记录不同版本返回的请求号、批次边界、对象移除、本机排除、ATC ID 和模型字段。验证可选请求被拒、断连重连与大流量下 UI 延迟。
-- 使用可独立核验的 AI 场景与多名参与者的在线会话建立来源对照，确认哪些目标实际可见、字段可读以及对象号的复用边界。尚无外部玩家身份目录或能独立证明附近飞机来源的生产适配器。没有证据时显示未确认。
+- 在 MSFS 2020 和 2024 分别加载实际 SimConnect DLL，记录不同版本返回的请求号、批次边界、对象移除、本机排除、ATC ID 和模型字段。验证可选请求被拒、断连重连与大流量下 UI 延迟。
+- 使用可独立核验的 AI 场景与多名参与者的在线会话建立来源对照，确认哪些目标实际可见、字段可读以及对象号的复用边界。共享目录参与者提供的是合作式观测，不代表完整公共玩家目录。没有证据时显示未确认。
 - 验证同号对象在一次扫描间隔内消失并被复用的情况。若模拟器没有提供撤回或身份变化，单靠现有对象号无法证明是否为原飞机。
-- 由总窗口对接 Approach、Tower 的正式消费端，用 CCA1234 / A320 / ZBAD 至 ZSJN 进行多席位、网络中断和恢复的实机回归。须用核验过的数据，离线用例不构成实机通过。
+- 在已接入六席位的航班窗口用 CCA1234 / A320 / ZBAD 至 ZSJN 进行多席位、网络中断和恢复的实机回归。须用核验过的数据，离线用例不构成实机通过。
 
 ## SDK 核对
 

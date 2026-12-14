@@ -56,7 +56,7 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
     private static readonly StringComparer Ids = StringComparer.OrdinalIgnoreCase;
     private readonly TimeProvider time = clock ?? TimeProvider.System;
     private readonly object gate = new();
-    private sealed record Feed(DateTimeOffset Stamp, Dictionary<string, TrafficSample> Rows);
+    private sealed record Feed(DateTimeOffset Stamp, Dictionary<string, TrafficSample> Rows, bool Complete);
     private sealed record History(DateTimeOffset Seen, TrafficLoss? Loss, DateTimeOffset? Recovery, DateTimeOffset? RejectThrough = null);
     private readonly Dictionary<string, Feed> feeds = new(Ids);
     private readonly Dictionary<string, History> history = new(Ids);
@@ -91,8 +91,8 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
         public void PublishOwn(AccRadarTrack track, string? model = null) =>
             picture.PublishOwn(track, model, this);
 
-        public void ReplaceNearby(DateTimeOffset capturedAt, IReadOnlyList<TrafficSample> rows) =>
-            picture.Replace(Native, capturedAt, rows, this);
+        public void ReplaceNearby(DateTimeOffset capturedAt, IReadOnlyList<TrafficSample> rows, bool complete = true) =>
+            picture.Replace(Native, capturedAt, rows, this, complete);
 
         public void Disconnect()
         {
@@ -160,7 +160,7 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
     }
 
     private void Replace(string provider, DateTimeOffset stamp, IReadOnlyList<TrafficSample> rows,
-        SimConnectSession? session = null)
+        SimConnectSession? session = null, bool complete = true)
     {
         lock (gate)
         {
@@ -212,7 +212,7 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
                     MotionSuspect = retained != null && Discontinuous(retained, t)
                 };
             }
-            feeds[provider] = new(stamp, next);
+            feeds[provider] = new(stamp, next, complete);
             Reconcile(now, stamp);
         }
     }
@@ -332,7 +332,7 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
             }).ToArray();
             var inactive = history.Where(x => x.Value.Loss != null)
                 .Select(x => new InactiveTraffic(x.Key, x.Value.Seen, x.Value.Loss!.Value)).ToArray();
-            return new(now, targets, inactive, feeds.ContainsKey(Native));
+            return new(now, targets, inactive, feeds.TryGetValue(Native, out var scan) && scan.Complete);
         }
     }
 }

@@ -156,6 +156,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     private volatile bool connected;
     private volatile string state = "Disconnected";
 
+    public bool LastTrafficSweepComplete { get; private set; }
     public bool IsConnected => connected;
     public string State => state;
     public Task Completion => worker ?? Task.CompletedTask;
@@ -541,7 +542,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         foreach (var (id, row) in trafficSnapshot.ToArray())
             if (!ATCX.Core.Acc.TrafficAttribution.Fresh(row.ReceivedAtUtc, requestedAt)) trafficSnapshot.Remove(id);
         trafficRequest = trafficRequest >= uint.MaxValue - 5 ? 100 : trafficRequest + 3;
-        positionsComplete = metadataChanged = false;
+        LastTrafficSweepComplete = positionsComplete = metadataChanged = false;
         reportedObjects.Clear();
         models.Clear();
         states.Clear();
@@ -616,6 +617,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         var total = unchecked((uint)Marshal.ReadInt32(data, 32));
         if (entry == 0 && total == 0)
         {
+            LastTrafficSweepComplete = true;
             trafficSnapshot.Clear();
             TrafficUpdated?.Invoke(this, []);
             return;
@@ -624,9 +626,13 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         completeSequence &= entry == nextEntry++;
         var id = unchecked((uint)Marshal.ReadInt32(data, 16));
         var row = DecodeTraffic(data, size, id, requestedAt);
+        if (row == null && id != UserObjectId &&
+            (size < TrafficStringOffset + TrafficString32Bytes ||
+             Marshal.PtrToStructure<double>(IntPtr.Add(data, TrafficDataOffset + 6 * sizeof(double))) == 0))
+            completeSequence = false;
         if (row != null)
         {
-            reportedObjects.Add(id);
+            completeSequence &= reportedObjects.Add(id);
             if (models.TryGetValue(id, out var metadata) && metadata.Label == row.Callsign)
                 row = row with { AircraftModel = metadata.Model };
             if (states.TryGetValue(id, out var ai) && ai.Label == row.Callsign)
@@ -634,6 +640,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             trafficSnapshot[id] = row;
         }
         if (entry != total) return;
+        LastTrafficSweepComplete = completeSequence;
         positionsComplete = true;
         metadataChanged = false;
         if (completeSequence)

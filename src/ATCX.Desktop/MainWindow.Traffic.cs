@@ -17,6 +17,30 @@ public partial class MainWindow
 
     private readonly CancellationTokenSource roomLifetime = new();
 
+    private TrafficRunLog? runLog;
+
+    private void StartRunLog()
+    {
+        if (Environment.GetEnvironmentVariable("ATCX_TRAFFIC_LOG") != "1") return;
+        runLog = new TrafficRunLog(trafficPicture);
+        var token = roomLifetime.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var directory = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ATCX", "TrafficLogs");
+                await runLog.RecordAsync(directory, token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+            {
+                if (!token.IsCancellationRequested)
+                    await Dispatcher.InvokeAsync(() => Status.Text = "交通记录无法写入，实时交通继续运行");
+            }
+        }, token);
+    }
+
     private void StartMultiplayer()
     {
         var directory = Environment.GetEnvironmentVariable("ATCX_TRAFFIC_ROOM");
@@ -51,6 +75,7 @@ public partial class MainWindow
 
     private void DisconnectTraffic()
     {
+        if (trafficSession != null) runLog?.SessionClosed();
         trafficSession?.Disconnect();
         trafficSession = null;
         radarWindow?.RefreshPicture();
@@ -60,6 +85,7 @@ public partial class MainWindow
     {
         var session = trafficPicture.OpenSimConnectSession();
         trafficSession = session;
+        runLog?.SessionOpened();
         void OnDispatcher(Action apply) => Dispatcher.BeginInvoke(new Action(() =>
         {
             if (ReferenceEquals(simConnectClient, client) && ReferenceEquals(trafficSession, session)) apply();
@@ -73,6 +99,7 @@ public partial class MainWindow
         client.TrafficUpdated += (_, batch) =>
         {
             var capturedAt = DateTimeOffset.UtcNow;
+            var complete = client.LastTrafficSweepComplete;
             OnDispatcher(() =>
             {
                 var rows = new List<TrafficSample>(batch.Count);
@@ -87,7 +114,8 @@ public partial class MainWindow
                     }
                     catch (ArgumentException) { /* Reject only the damaged observation. */ }
                 }
-                session.ReplaceNearby(capturedAt, rows);
+                runLog?.TrafficCallback();
+                session.ReplaceNearby(capturedAt, rows, complete && rows.Count == batch.Count);
                 radarWindow?.RefreshPicture();
                 Status.Text = $"模拟器附近飞机批次收到 {rows.Count} 架，来源以雷达标记为准";
             });
@@ -100,6 +128,7 @@ public partial class MainWindow
                 var track = SimConnectAccTrackAdapter.FromOwnAircraft(t.LatitudeDegrees, t.LongitudeDegrees,
                     t.AltitudeFeet, t.IndicatedAirspeedKnots, t.TrueHeadingDegrees, t.ReceivedAtUtc,
                     string.IsNullOrWhiteSpace(t.AtcId) ? "OWN" : t.AtcId, t.VerticalSpeedFpm);
+                runLog?.OwnCallback();
                 session.PublishOwn(track with { GroundSpeedKnots = t.GroundSpeedKnots }, t.AircraftModel);
                 radarWindow?.RefreshPicture();
             }
