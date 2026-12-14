@@ -147,9 +147,9 @@ public sealed class AirportGroundGeoJsonImporter
         foreach (var candidate in Enum.GetValues<AirportFeatureKind>())
         {
             var name = candidate.ToString();
-            if (string.Equals(name, normalized, true) ||
-                (candidate == AirportFeatureKind.HoldShortPoint && normalized.Equals("HoldShort", true)) ||
-                (candidate == AirportFeatureKind.RestrictedArea && normalized.Equals("Restricted", true)))
+            if (string.Equals(name, normalized, StringComparison.OrdinalIgnoreCase) ||
+                (candidate == AirportFeatureKind.HoldShortPoint && normalized.Equals("HoldShort", StringComparison.OrdinalIgnoreCase)) ||
+                (candidate == AirportFeatureKind.RestrictedArea && normalized.Equals("Restricted", StringComparison.OrdinalIgnoreCase)))
             {
                 kind = candidate;
                 return true;
