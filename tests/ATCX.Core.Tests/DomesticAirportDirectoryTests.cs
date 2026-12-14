@@ -11,6 +11,7 @@ public class DomesticAirportDirectoryTests
     [Theory]
     [InlineData("ZBAA", "PEK", "北京首都国际机场")]
     [InlineData("PKX", "ZBAD", "北京大兴国际机场")]
+    [InlineData("ZSJN", "TNA", "济南遥墙国际机场")]
     [InlineData("PVG", "ZSPD", "上海浦东国际机场")]
     [InlineData("VHHH", "HKG", "香港国际机场")]
     [InlineData("MFM", "VMMC", "澳门国际机场")]

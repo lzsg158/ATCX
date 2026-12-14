@@ -2,6 +2,26 @@ using System.Runtime.InteropServices;
 
 namespace ATCX.SimConnect.Windows;
 
+[UnmanagedFunctionPointer(CallingConvention.StdCall)]
+internal delegate void SimConnectDispatchProc(IntPtr data, uint size, IntPtr context);
+
+internal interface ISimConnectNativeApi
+{
+    int SimConnect_Open(out IntPtr handle, string applicationName, IntPtr windowHandle,
+        uint userEventWin32, IntPtr eventHandle, uint configIndex);
+    int SimConnect_CallDispatch(IntPtr handle, SimConnectDispatchProc callback, IntPtr context);
+    int SimConnect_AddToDataDefinition(IntPtr handle, uint definitionId, string datumName,
+        string unitsName, uint datumType, float epsilon, uint datumId);
+    int SimConnect_RequestDataOnSimObject(IntPtr handle, uint requestId, uint definitionId,
+        uint objectId, uint period, uint flags, uint origin, uint interval, uint limit);
+    int SimConnect_RequestDataOnSimObjectType(IntPtr handle, uint requestId, uint definitionId,
+        uint radiusMeters, uint objectType);
+    int SimConnect_Close(IntPtr handle);
+}
+
+public enum AircraftFamily { Default, FbwA32Nx, Fenix, Pmdg, Unknown }
+public enum FbwFlightPhase { Preflight, Takeoff, Climb, Cruise, Descent, Approach, GoAround, Done }
+
 /// <summary>
 /// Native SimConnect connection host for MSFS 2024/2020.
 /// All SimConnect calls are serialized on one dedicated worker thread.
@@ -26,25 +46,62 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
     private const uint ReceiveSimObjectData = 8;
     private const uint ReceiveSimObjectDataByType = 9;
     private const int SimObjectDataOffset = 40;
+    // MSFS 2024 SDK SIMCONNECT_DATATYPE. Zero is INVALID.
+    private const uint Float64 = 4, String32 = 6;
+    private const uint Radio = 3;
+    private const uint FbwPhase = 4;
+    private bool phaseRequested;
+    private FbwFlightPhase? phaseHint;
+    private DateTimeOffset phaseAt;
+    public AircraftFamily Family { get; init; } = AircraftFamily.Default;
+
+    internal static AircraftFamily ConfiguredFamily(string? setting) =>
+        setting?.Trim().ToUpperInvariant() switch
+        {
+            null or "" or "DEFAULT" => AircraftFamily.Default,
+            "FBW_A32NX" => AircraftFamily.FbwA32Nx,
+            "FENIX" => AircraftFamily.Fenix,
+            "PMDG" => AircraftFamily.Pmdg,
+            _ => AircraftFamily.Unknown
+        };
+
+    // FlyByWire A32NX developer API. A missing global LVar can read as 0,
+    // so the value is never taken as aircraft identification or used to advance a flight.
+    internal static FbwFlightPhase? DecodeFbwPhase(double value) =>
+        value is >= 0 and <= 7 && value == Math.Truncate(value) ? (FbwFlightPhase)(int)value : null;
+
+    private double[]? radioValues;
+    private DateTimeOffset radioAt;
     private static readonly string[] TelemetryVariables =
     {
         "PLANE LATITUDE", "PLANE LONGITUDE", "PLANE ALTITUDE",
         "AIRSPEED INDICATED", "PLANE HEADING DEGREES TRUE", "VERTICAL SPEED",
+        "SIM ON GROUND", "GROUND VELOCITY"
+    };
+    private static readonly string[] RadioVariables =
+    {
         "COM ACTIVE FREQUENCY:1", "COM STANDBY FREQUENCY:1",
         "COM ACTIVE FREQUENCY:2", "COM STANDBY FREQUENCY:2",
         "COM SPACING MODE:1", "COM SPACING MODE:2",
         "COM AVAILABLE:1", "COM AVAILABLE:2"
     };
     private readonly string clientName;
+    private readonly ISimConnectNativeApi native;
     private readonly CancellationTokenSource stop = new();
+    private readonly object lifecycleGate = new();
+    private bool disposed;
+    private Task? disposeTask;
     private readonly Dictionary<uint, SimConnectTrafficSnapshot> trafficSnapshot = new();
     private DateTimeOffset nextTrafficRequestUtc = DateTimeOffset.MinValue;
     private Task? worker;
+    private readonly TaskCompletionSource connectionStarted =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
     private volatile bool connected;
     private volatile string state = "Disconnected";
 
     public bool IsConnected => connected;
     public string State => state;
+    public Task Completion => worker ?? Task.CompletedTask;
     public event EventHandler<string>? StatusChanged;
     public event EventHandler<SimConnectMessageHeader>? MessageReceived;
     public event EventHandler<SimConnectTelemetrySnapshot>? TelemetryUpdated;
@@ -59,44 +116,68 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
 
     public SimConnectNativeClient(string clientName = "ATCX", string? dllPath = null)
     {
+        native = new NativeMethods();
+        Family = ConfiguredFamily(Environment.GetEnvironmentVariable("ATCX_AIRCRAFT_FAMILY"));
         this.clientName = string.IsNullOrWhiteSpace(clientName) ? "ATCX" : clientName;
         if (!string.IsNullOrWhiteSpace(dllPath))
             Environment.SetEnvironmentVariable("ATCX_SIMCONNECT_DLL", dllPath);
     }
 
+    // Internal injection seam: tests exercise lifecycle/error paths without loading SimConnect.dll.
+    internal SimConnectNativeClient(ISimConnectNativeApi native, string clientName = "ATCX")
+    {
+        this.native = native ?? throw new ArgumentNullException(nameof(native));
+        this.clientName = string.IsNullOrWhiteSpace(clientName) ? "ATCX" : clientName;
+    }
+
+    /// <summary>
+    /// Starts the background dispatch loop and completes when the required telemetry
+    /// request has been registered, or faults/cancels if connection startup fails.
+    /// The dispatch loop continues until disposal or simulator shutdown.
+    /// </summary>
     public Task StartAsync(CancellationToken cancellationToken = default)
     {
-        if (worker is not null) throw new InvalidOperationException("SimConnect client has already been started.");
-        worker = Task.Run(() => RunAsync(cancellationToken), CancellationToken.None);
-        return Task.CompletedTask;
+        lock (lifecycleGate)
+        {
+            if (disposed) throw new ObjectDisposedException(nameof(SimConnectNativeClient));
+            if (worker is not null) throw new InvalidOperationException("SimConnect client has already been started.");
+            worker = Task.Run(() => RunAsync(cancellationToken), CancellationToken.None);
+        }
+        return connectionStarted.Task.WaitAsync(cancellationToken);
     }
 
     private async Task RunAsync(CancellationToken externalToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(stop.Token, externalToken);
         IntPtr handle = IntPtr.Zero;
+        Exception? startupFailure = null;
         try
         {
+            linked.Token.ThrowIfCancellationRequested();
             SetState("Loading SimConnect native library");
-            var hr = NativeMethods.SimConnect_Open(out handle, clientName, IntPtr.Zero, 0, IntPtr.Zero, 0);
+            var hr = native.SimConnect_Open(out handle, clientName, IntPtr.Zero, 0, IntPtr.Zero, 0);
             if (hr < HResultOk || handle == IntPtr.Zero)
                 Marshal.ThrowExceptionForHR(hr < HResultOk ? hr : unchecked((int)0x80004005));
 
-            connected = true;
-            RegisterTelemetry(handle);
-            RegisterTrafficDefinition(handle);
-            RequestTrafficSnapshot(handle);
+            RegisterTelemetry(handle, DefinitionTelemetry, TelemetryVariables);
+            if (Family == AircraftFamily.FbwA32Nx)
+                phaseRequested = TryOptional(() => RegisterTelemetry(handle, FbwPhase, ["L:A32NX_FMGC_FLIGHT_PHASE"]), "FBW FMGC");
+            var com = TryOptional(() => RegisterTelemetry(handle, Radio, RadioVariables), "COM");
+            var traffic = TryOptional(() => RegisterTrafficDefinition(handle), "AI");
+            if (traffic) TryOptional(() => RequestTrafficSnapshot(handle), "AI");
             nextTrafficRequestUtc = DateTimeOffset.UtcNow.AddMilliseconds(TrafficRefreshMilliseconds);
-            SetState("Connected; user telemetry and nearby AI traffic requests active");
+            connected = true;
+            SetState($"Connected; telemetry requested, COM request={com}, AI request={traffic}");
+            connectionStarted.TrySetResult();
 
             while (!linked.IsCancellationRequested)
             {
-                var dispatchHr = NativeMethods.SimConnect_CallDispatch(handle, DispatchCallback, IntPtr.Zero);
+                var dispatchHr = native.SimConnect_CallDispatch(handle, DispatchCallback, IntPtr.Zero);
                 if (dispatchHr < HResultOk)
                     Marshal.ThrowExceptionForHR(dispatchHr);
                 if (DateTimeOffset.UtcNow >= nextTrafficRequestUtc)
                 {
-                    RequestTrafficSnapshot(handle);
+                    if (traffic) TryOptional(() => RequestTrafficSnapshot(handle), "AI");
                     nextTrafficRequestUtc = DateTimeOffset.UtcNow.AddMilliseconds(TrafficRefreshMilliseconds);
                 }
                 await Task.Delay((int)DispatchPollMilliseconds, linked.Token).ConfigureAwait(false);
@@ -104,34 +185,59 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         }
         catch (OperationCanceledException) when (linked.IsCancellationRequested)
         {
+            connectionStarted.TrySetCanceled(linked.Token);
             SetState("Disconnecting");
         }
         catch (DllNotFoundException ex)
         {
+            startupFailure = ex;
             SetState("SimConnect native DLL not found: " + ex.Message);
             throw;
         }
         catch (Exception ex)
         {
+            startupFailure = ex;
             SetState("Connection error: " + ex.Message);
             throw;
         }
         finally
         {
-            connected = false;
             if (handle != IntPtr.Zero)
             {
-                try { NativeMethods.SimConnect_Close(handle); }
+                try { native.SimConnect_Close(handle); }
                 catch { /* Preserve the original connection/dispatch failure. */ }
             }
+            connected = false;
             SetState("Disconnected");
+            if (!connectionStarted.Task.IsCompleted)
+                connectionStarted.TrySetException(startupFailure ??
+                    new InvalidOperationException("SimConnect stopped before startup completed."));
+        }
+    }
+
+    private bool TryOptional(Action action, string name)
+    {
+        try { action(); return true; }
+        catch (Exception ex)
+        {
+            SetState($"{name} unavailable ({ex.GetType().Name}); continuing");
+            return false;
         }
     }
 
     private void DispatchCallback(IntPtr data, uint size, IntPtr context)
     {
+        // Managed subscriber failures must never unwind through the native callback.
+        try { DispatchData(data, size); }
+        catch (Exception ex) { SetState($"Skipped update ({ex.GetType().Name})"); }
+    }
+
+    private void DispatchData(IntPtr data, uint size)
+    {
         if (data == IntPtr.Zero || size < Marshal.SizeOf<SimConnectMessageHeader>()) return;
         var header = Marshal.PtrToStructure<SimConnectMessageHeader>(data);
+        if (header.MessageId == 3) stop.Cancel(); // SIMCONNECT_RECV_ID_QUIT
+        if (header.MessageId == 1) SetState("SimConnect reported a request exception");
         MessageReceived?.Invoke(this, header);
         if (header.MessageId != ReceiveSimObjectData && header.MessageId != ReceiveSimObjectDataByType) return;
         if (size < SimObjectDataOffset) return;
@@ -141,33 +247,65 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
             DispatchTrafficData(data, size);
             return;
         }
-        if (requestId != RequestTelemetry || header.MessageId != ReceiveSimObjectData ||
-            size < SimObjectDataOffset + TelemetryVariables.Length * sizeof(double)) return;
-        var values = new double[TelemetryVariables.Length];
-        for (var i = 0; i < values.Length; i++)
-            values[i] = Marshal.PtrToStructure<double>(IntPtr.Add(data, SimObjectDataOffset + i * sizeof(double)));
-        TelemetryUpdated?.Invoke(this, new SimConnectTelemetrySnapshot(
-            values[0], values[1], values[2], values[3], values[4], values[5],
-            values[6], values[7], values[8], values[9],
-            (int)values[10], (int)values[11], values[12] > 0, values[13] > 0, DateTimeOffset.UtcNow));
+        if (header.MessageId != ReceiveSimObjectData) return;
+        if (requestId == FbwPhase && phaseRequested)
+        {
+            phaseHint = size < SimObjectDataOffset + sizeof(double)
+                ? null : DecodeFbwPhase(Marshal.PtrToStructure<double>(IntPtr.Add(data, SimObjectDataOffset)));
+            phaseAt = DateTimeOffset.UtcNow;
+            return;
+        }
+        if (requestId != RequestTelemetry && requestId != Radio) return;
+        var count = requestId == Radio ? RadioVariables.Length : TelemetryVariables.Length;
+        if (size < SimObjectDataOffset + count * sizeof(double)) return;
+        var values = new double[count];
+        Marshal.Copy(IntPtr.Add(data, SimObjectDataOffset), values, 0, count);
+        var now = DateTimeOffset.UtcNow;
+        if (requestId == Radio)
+        {
+            radioValues = values;
+            radioAt = now;
+            return;
+        }
+        var snapshot = Decode(values, radioValues, radioAt, now);
+        if (snapshot is null) return;
+        if (phaseHint is not null && (now - phaseAt).TotalSeconds is >= 0 and <= 5)
+            snapshot = snapshot with { FbwPhaseHint = phaseHint };
+        TelemetryUpdated?.Invoke(this, snapshot);
     }
 
-    private static void RegisterTrafficDefinition(IntPtr handle)
+    internal static SimConnectTelemetrySnapshot? Decode(double[] values, double[]? radio,
+        DateTimeOffset receivedRadio, DateTimeOffset now)
+    {
+        if (values.Length != TelemetryVariables.Length || !values.All(double.IsFinite) ||
+            values[0] is < -90 or > 90 || values[1] is < -180 or > 180 ||
+            values[4] is < 0 or > 360 || values[6] is not (0 or 1 or -1) || values[7] < 0)
+            return null;
+        if (radio is null || radio.Length != RadioVariables.Length || !radio.All(double.IsFinite) ||
+            (now - receivedRadio).TotalSeconds is < 0 or > 5) radio = null;
+        return new SimConnectTelemetrySnapshot(
+            values[0], values[1], values[2], values[3], values[4], values[5],
+            radio?[0], radio?[1], radio?[2], radio?[3],
+            (int)(radio?[4] ?? 0), (int)(radio?[5] ?? 0), radio?[6] > 0, radio?[7] > 0, now,
+            values[6] != 0, values[7]);
+    }
+
+    private void RegisterTrafficDefinition(IntPtr handle)
     {
         var fields = new (string Name, string Units, uint Type)[]
         {
-            ("PLANE LATITUDE", "degrees", 0),
-            ("PLANE LONGITUDE", "degrees", 0),
-            ("PLANE ALTITUDE", "feet", 0),
-            ("GROUND VELOCITY", "knots", 0),
-            ("PLANE HEADING DEGREES TRUE", "degrees", 0),
-            ("VERTICAL SPEED", "feet per minute", 0),
-            ("ATC ID", "NULL", 6)
+            ("PLANE LATITUDE", "degrees", Float64),
+            ("PLANE LONGITUDE", "degrees", Float64),
+            ("PLANE ALTITUDE", "feet", Float64),
+            ("GROUND VELOCITY", "knots", Float64),
+            ("PLANE HEADING DEGREES TRUE", "degrees", Float64),
+            ("VERTICAL SPEED", "feet per minute", Float64),
+            ("ATC ID", "NULL", String32)
         };
         for (uint i = 0; i < fields.Length; i++)
         {
             var field = fields[i];
-            var hr = NativeMethods.SimConnect_AddToDataDefinition(handle, DefinitionTraffic,
+            var hr = native.SimConnect_AddToDataDefinition(handle, DefinitionTraffic,
                 field.Name, field.Units, field.Type, 0, i);
             if (hr < HResultOk) Marshal.ThrowExceptionForHR(hr);
         }
@@ -179,7 +317,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         foreach (var staleId in trafficSnapshot.Where(x => x.Value.ReceivedAtUtc < expiry).Select(x => x.Key).ToArray())
             trafficSnapshot.Remove(staleId);
         TrafficUpdated?.Invoke(this, trafficSnapshot.Values.ToArray());
-        var hr = NativeMethods.SimConnect_RequestDataOnSimObjectType(handle, RequestTraffic,
+        var hr = native.SimConnect_RequestDataOnSimObjectType(handle, RequestTraffic,
             DefinitionTraffic, TrafficSearchRadiusMeters, SimConnectObjectTypeAircraft);
         if (hr < HResultOk) Marshal.ThrowExceptionForHR(hr);
     }
@@ -196,7 +334,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         if (!double.IsFinite(values[0]) || values[0] is < -90 or > 90 ||
             !double.IsFinite(values[1]) || values[1] is < -180 or > 180) return;
         var verticalSpeedFpm = values[5];
-        if (!double.IsFinite(verticalSpeedFpm)) return;
+        if (!values.All(double.IsFinite) || values[3] < 0 || values[4] is < 0 or >= 360) return;
         var callSignBytes = new byte[TrafficString32Bytes];
         Marshal.Copy(IntPtr.Add(data, TrafficStringOffset), callSignBytes, 0, callSignBytes.Length);
         var terminator = Array.IndexOf(callSignBytes, (byte)0);
@@ -215,31 +353,32 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         }
     }
 
-    private static void RegisterTelemetry(IntPtr handle)
+    private void RegisterTelemetry(IntPtr handle, uint id, string[] fields)
     {
-        for (uint i = 0; i < TelemetryVariables.Length; i++)
+        for (uint i = 0; i < fields.Length; i++)
         {
-            var hr = NativeMethods.SimConnect_AddToDataDefinition(handle, DefinitionTelemetry,
-                TelemetryVariables[i], i switch
-                {
-                    0 or 1 or 4 => "degrees",
-                    2 => "feet",
-                    3 => "knots",
-                    5 => "feet per minute",
-                    6 or 7 or 8 or 9 => "MHz",
-                    _ => "number"
-                }, 0, 0, i);
+            var units = id == FbwPhase ? "number" : id == Radio ? (i < 4 ? "MHz" : "number") : i switch
+            {
+                0 or 1 or 4 => "degrees",
+                2 => "feet",
+                3 or 7 => "knots",
+                5 => "feet per minute",
+                _ => "Bool"
+            };
+            var hr = native.SimConnect_AddToDataDefinition(handle, id,
+                fields[i], units, Float64, 0, i);
             if (hr < HResultOk) Marshal.ThrowExceptionForHR(hr);
         }
-        var requestHr = NativeMethods.SimConnect_RequestDataOnSimObject(handle, RequestTelemetry,
-            DefinitionTelemetry, UserObjectId, SimConnectPeriodSecond, 0, 0, 0, 0);
+        var requestHr = native.SimConnect_RequestDataOnSimObject(handle, id,
+            id, UserObjectId, SimConnectPeriodSecond, 0, 0, 0, 0);
         if (requestHr < HResultOk) Marshal.ThrowExceptionForHR(requestHr);
     }
 
     private void SetState(string value)
     {
         state = value;
-        StatusChanged?.Invoke(this, value);
+        try { StatusChanged?.Invoke(this, value); }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); }
     }
 
     private static IntPtr ResolveNativeLibrary(string libraryName, System.Reflection.Assembly assembly,
@@ -261,15 +400,31 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         return IntPtr.Zero;
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        stop.Cancel();
-        if (worker is not null)
+        lock (lifecycleGate)
         {
-            try { await worker.ConfigureAwait(false); }
-            catch (OperationCanceledException) { }
+            if (disposeTask is null)
+            {
+                disposed = true;
+                stop.Cancel();
+                disposeTask = DisposeCoreAsync(worker);
+            }
+            return new ValueTask(disposeTask);
         }
-        stop.Dispose();
+    }
+
+    private async Task DisposeCoreAsync(Task? runningWorker)
+    {
+        try
+        {
+            if (runningWorker is not null)
+            {
+                try { await runningWorker.ConfigureAwait(false); }
+                catch (OperationCanceledException) { }
+            }
+        }
+        finally { stop.Dispose(); }
     }
 
     public sealed record SimConnectTrafficSnapshot(
@@ -283,7 +438,10 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         double? Com1ActiveMhz, double? Com1StandbyMhz,
         double? Com2ActiveMhz, double? Com2StandbyMhz,
         int Com1SpacingMode, int Com2SpacingMode, bool Com1Available, bool Com2Available,
-        DateTimeOffset ReceivedAtUtc);
+        DateTimeOffset ReceivedAtUtc, bool? OnGround = null, double? GroundSpeedKnots = null)
+    {
+        public FbwFlightPhase? FbwPhaseHint { get; init; }
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     public readonly struct SimConnectMessageHeader
@@ -293,10 +451,35 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         public readonly uint MessageId;
     }
 
-    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-    private delegate void DispatchProc(IntPtr data, uint size, IntPtr context);
+    private sealed class NativeMethods : ISimConnectNativeApi
+    {
+        public int SimConnect_Open(out IntPtr handle, string applicationName, IntPtr windowHandle,
+            uint userEventWin32, IntPtr eventHandle, uint configIndex) =>
+            NativeMethodsPInvoke.SimConnect_Open(out handle, applicationName, windowHandle,
+                userEventWin32, eventHandle, configIndex);
 
-    private static class NativeMethods
+        public int SimConnect_CallDispatch(IntPtr handle, SimConnectDispatchProc callback, IntPtr context) =>
+            NativeMethodsPInvoke.SimConnect_CallDispatch(handle, callback, context);
+
+        public int SimConnect_AddToDataDefinition(IntPtr handle, uint definitionId, string datumName,
+            string unitsName, uint datumType, float epsilon, uint datumId) =>
+            NativeMethodsPInvoke.SimConnect_AddToDataDefinition(handle, definitionId, datumName,
+                unitsName, datumType, epsilon, datumId);
+
+        public int SimConnect_RequestDataOnSimObject(IntPtr handle, uint requestId, uint definitionId,
+            uint objectId, uint period, uint flags, uint origin, uint interval, uint limit) =>
+            NativeMethodsPInvoke.SimConnect_RequestDataOnSimObject(handle, requestId, definitionId,
+                objectId, period, flags, origin, interval, limit);
+
+        public int SimConnect_RequestDataOnSimObjectType(IntPtr handle, uint requestId, uint definitionId,
+            uint radiusMeters, uint objectType) =>
+            NativeMethodsPInvoke.SimConnect_RequestDataOnSimObjectType(handle, requestId, definitionId,
+                radiusMeters, objectType);
+
+        public int SimConnect_Close(IntPtr handle) => NativeMethodsPInvoke.SimConnect_Close(handle);
+    }
+
+    private static class NativeMethodsPInvoke
     {
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_Open", CharSet = CharSet.Ansi,
             CallingConvention = CallingConvention.StdCall)]
@@ -305,7 +488,7 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
 
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_CallDispatch",
             CallingConvention = CallingConvention.StdCall)]
-        internal static extern int SimConnect_CallDispatch(IntPtr handle, DispatchProc callback, IntPtr context);
+        internal static extern int SimConnect_CallDispatch(IntPtr handle, SimConnectDispatchProc callback, IntPtr context);
 
         [DllImport("SimConnect.dll", EntryPoint = "SimConnect_AddToDataDefinition", CharSet = CharSet.Ansi,
             CallingConvention = CallingConvention.StdCall)]
