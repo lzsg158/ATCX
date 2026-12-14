@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using ATCX.Speech.VoicePro;
 using ATCX.Core.Continuity;
 using ATCX.Core.Domain;
 using ATCX.Speech.Doubao;
@@ -13,9 +15,11 @@ public sealed class FlightVoice(ITtsProvider provider, IAudioOutput output)
     private CancellationTokenSource? active;
 
     public async Task<VoiceResult> SpeakAsync(FlightContact contact, ControllerVoiceAssignments voices,
-        CancellationToken token, TimeSpan? timeout = null)
+        CancellationToken token, TimeSpan? timeout = null, VoiceDiagnostics? diagnostics = null,
+        long generation = 0)
     {
         if (token.IsCancellationRequested) return VoiceResult.Cancelled;
+        var start = Stopwatch.GetTimestamp();
         using var turn = new CancellationTokenSource();
         lock (gate)
         {
@@ -40,13 +44,18 @@ public sealed class FlightVoice(ITtsProvider provider, IAudioOutput output)
             var request = new SpeechRequest(contact.Message, language, voice.Trim());
             // Include synchronous provider setup in the deadline; never run it on the UI thread.
             var superseded = turn.Token;
-            await Task.Run(() => PlayAsync(request, ct, superseded), ct).WaitAsync(ct).ConfigureAwait(false);
+            await Task.Run(() => PlayAsync(request, ct, superseded, diagnostics, generation), ct).WaitAsync(ct).ConfigureAwait(false);
             superseded.ThrowIfCancellationRequested();
             ct.ThrowIfCancellationRequested();
             return VoiceResult.Played;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested || turn.IsCancellationRequested)
         { return VoiceResult.Cancelled; }
+        catch (OperationCanceledException)
+        {
+            diagnostics?.Record(generation, VoiceStage.Session, Stopwatch.GetElapsedTime(start), VoiceFault.Timeout);
+            return VoiceResult.Unavailable;
+        }
         catch (Exception) { return VoiceResult.Unavailable; }
         finally
         {
@@ -54,13 +63,37 @@ public sealed class FlightVoice(ITtsProvider provider, IAudioOutput output)
         }
     }
 
-    private async Task PlayAsync(SpeechRequest request, CancellationToken token, CancellationToken superseded)
+    private async Task PlayAsync(SpeechRequest request, CancellationToken token, CancellationToken superseded,
+        VoiceDiagnostics? diagnostics, long generation)
     {
         token.ThrowIfCancellationRequested();
-        var audio = await provider.SynthesizeAsync(request, token).ConfigureAwait(false);
+        var synthesisStart = Stopwatch.GetTimestamp();
+        SpeechAudio audio;
+        try
+        {
+            audio = await provider.SynthesizeAsync(request, token).ConfigureAwait(false);
+            diagnostics?.Record(generation, VoiceStage.Synthesis, Stopwatch.GetElapsedTime(synthesisStart));
+        }
+        catch (Exception error)
+        {
+            diagnostics?.Record(generation, VoiceStage.Synthesis, Stopwatch.GetElapsedTime(synthesisStart),
+                VoiceDiagnostics.Classify(error));
+            throw;
+        }
         using var content = audio.Content;
         token.ThrowIfCancellationRequested();
         superseded.ThrowIfCancellationRequested();
-        await output.PlayAsync(content, audio.ContentType, token).ConfigureAwait(false);
+        var playbackStart = Stopwatch.GetTimestamp();
+        try
+        {
+            await output.PlayAsync(content, audio.ContentType, token).ConfigureAwait(false);
+            diagnostics?.Record(generation, VoiceStage.Playback, Stopwatch.GetElapsedTime(playbackStart));
+        }
+        catch (Exception error)
+        {
+            diagnostics?.Record(generation, VoiceStage.Playback, Stopwatch.GetElapsedTime(playbackStart),
+                VoiceDiagnostics.Classify(error));
+            throw;
+        }
     }
 }
