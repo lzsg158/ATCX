@@ -15,6 +15,13 @@ namespace ATCX.Desktop;
 
 public partial class FlightWindow : Window
 {
+    public ATCX.Core.Traffic.ITrafficPicture? Traffic { get; init; }
+
+    private void ShowTraffic()
+    {
+        TrafficStatus.Text = session?.ObserveTraffic(DateTimeOffset.UtcNow)?.Describe(Selected) ?? "";
+    }
+
     private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly IReadOnlyList<SeatRow> seats;
     private readonly FlightVoice voice = new(new DoubaoTtsProvider(DoubaoTtsOptions.FromEnvironment()), new WindowsAudioOutput());
@@ -88,6 +95,7 @@ public partial class FlightWindow : Window
         if (sender == ResumeButton && !next.TryResume(checkpoint, now, confirmed: true))
         { Feedback.Text = "无法恢复，请核对航班身份、时间与地空状态。"; return; }
         session = next;
+        session.Traffic = Traffic;
         checkpoint = null;
         ResumeButton.IsEnabled = false;
         dialogue = new(session);
@@ -132,6 +140,7 @@ public partial class FlightWindow : Window
         var coordinator = adapterCoordinator;
         adapterCoordinator = null;
         session = null;
+        ShowTraffic();
         dialogue = null;
         if (coordinator is not null)
         {
@@ -195,6 +204,7 @@ public partial class FlightWindow : Window
         if (session is null) return;
         session.Navigation = CurrentPlan();
         if (session.Tick(DateTimeOffset.UtcNow, Selected) is { } call) Display(call);
+        else ShowTraffic();
     }
 
     private void PilotKey(object sender, KeyEventArgs e)
@@ -236,6 +246,7 @@ public partial class FlightWindow : Window
         var situation = session?.Unable == true ? "无法执行" : session?.IsHolding == true ? "等待" :
             session?.InGoAround == true ? "复飞" : "";
         Summary.Text = $"{situation} {contact.Phase}   /   {contact.Seat}     ·     {contact.Tracking}     ·     NAV  {contact.Navigation}";
+        ShowTraffic();
         Write(contact.Seat.ToString(), contact.Message);
         playback?.Cancel();
         if (Speak.IsChecked != true || listening is not null) return;

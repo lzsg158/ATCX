@@ -33,7 +33,7 @@ public partial class MainWindow : Window
     private void OpenFlight(object sender, RoutedEventArgs e)
     {
         if (flightWindow is not null) { flightWindow.Activate(); return; }
-        flightWindow = new FlightWindow(rows) { Owner = this };
+        flightWindow = new FlightWindow(rows) { Owner = this, Traffic = Traffic };
         flightWindow.Closed += (_, _) => flightWindow = null;
         flightWindow.Show();
     }

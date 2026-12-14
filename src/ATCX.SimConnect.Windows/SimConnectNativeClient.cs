@@ -361,7 +361,6 @@ public sealed class SimConnectNativeClient : IAsyncDisposable
         requestedAt = DateTimeOffset.UtcNow;
         foreach (var (id, row) in trafficSnapshot.ToArray())
             if (!ATCX.Core.Acc.TrafficAttribution.Fresh(row.ReceivedAtUtc, requestedAt)) trafficSnapshot.Remove(id);
-        TrafficUpdated?.Invoke(this, trafficSnapshot.Values.ToArray());
         trafficRequest = trafficRequest >= uint.MaxValue - 5 ? 100 : trafficRequest + 3;
         reportedObjects.Clear();
         models.Clear();

@@ -15,13 +15,15 @@ public sealed record TrafficTarget(AccRadarTrack Track, string? AircraftModel, s
 
 public sealed class TrafficSnapshot
 {
+    public bool HasRecentSweep { get; }
     public DateTimeOffset AsOfUtc { get; }
     public IReadOnlyList<TrafficTarget> Targets { get; }
     public IReadOnlyList<AccRadarTrack> RadarTracks { get; }
     public IReadOnlyList<InactiveTraffic> Inactive { get; }
 
-    internal TrafficSnapshot(DateTimeOffset now, TrafficTarget[] targets, InactiveTraffic[] inactive)
+    internal TrafficSnapshot(DateTimeOffset now, TrafficTarget[] targets, InactiveTraffic[] inactive, bool hasRecentSweep)
     {
+        HasRecentSweep = hasRecentSweep;
         AsOfUtc = now;
         Targets = Array.AsReadOnly(targets);
         RadarTracks = Array.AsReadOnly(targets.Select(t => t.Track).ToArray());
@@ -300,7 +302,7 @@ public sealed class TrafficPicture(TimeProvider? clock = null) : ITrafficPicture
             }).ToArray();
             var inactive = history.Where(x => x.Value.Loss != null)
                 .Select(x => new InactiveTraffic(x.Key, x.Value.Seen, x.Value.Loss!.Value)).ToArray();
-            return new(now, targets, inactive);
+            return new(now, targets, inactive, feeds.ContainsKey(Native));
         }
     }
 }

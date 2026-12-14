@@ -1,3 +1,4 @@
+using ATCX.Core.Traffic;
 using ATCX.Core.Domain;
 using ATCX.Core.Radio;
 
@@ -17,6 +18,11 @@ public sealed record FlightContact(FlightPhase Phase, ControllerPosition Seat, L
 /// <summary>One training flight on one event loop. Observations and pilot reports never grant clearances.</summary>
 public sealed class FlightContinuityEngine
 {
+    public ITrafficPicture? Traffic { get; set; }
+
+    public SeatTraffic? ObserveTraffic(DateTimeOffset now) => Traffic == null ? null :
+        SeatTraffic.Read(Traffic, holdingPoint ? ControllerPosition.Tower : Prompts[Phase].Item1, now);
+
     public FlightIdentity Flight { get; }
     public FlightPhase Phase { get; private set; }
     public bool IsHolding { get; private set; }
