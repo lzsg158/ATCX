@@ -14,8 +14,9 @@
 
 ## 状态
 
-开发中的 Windows 训练客户端，优先面向 MSFS 2024。已有 ACC 雷达、只读 SimConnect 接口、航班连续性引擎与中英文训练通话。模拟频率、航路、扇区及高度目标均为训练数据。Windows、实际机模和外部语音服务仍待联调。
+开发中的 Windows 训练客户端，优先面向 MSFS 2024。已有 ACC 雷达、只读 SimConnect 接口、航班连续性引擎与中英文训练通话。模拟频率、航路、扇区及高度目标均为训练数据。Windows WPF 离线控件测试已通过，实际机模和外部语音服务仍待联调。
 
+- [六组集成报告、CI 与交付清单](docs/parallel/RESULTS.md)
 - [仓库审查与实施计划](docs/FLIGHT-CONTINUITY.md)
 - [北京大兴至济南遥墙 CCA1234 双语训练操作与测试报告](docs/CCA1234-ACCEPTANCE.md)
 - [分阶段开发记录](DEVELOPMENT_STATUS.md)

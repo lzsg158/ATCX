@@ -21,7 +21,7 @@ public sealed class AccConflictLifecycleTracker
         var output = new List<ConflictLifecycle>();
         foreach (var alert in alerts)
         {
-            var id = MakeId(alert.CallsignA, alert.CallsignB);
+            var id = MakeId(alert.TrackIdA ?? alert.CallsignA, alert.TrackIdB ?? alert.CallsignB);
             seen.Add(id);
             var level = Classify(alert);
             if (!active.TryGetValue(id, out var state))
@@ -53,16 +53,19 @@ public sealed class AccConflictLifecycleTracker
 
     private static AccAlertLevel Classify(ConflictAlert alert)
     {
-        var horizontal = alert.PredictedHorizontalNm ?? alert.HorizontalNm;
-        var vertical = alert.PredictedVerticalFeet ?? alert.VerticalFeet;
-        var tcpa = alert.TimeToClosestPointMinutes ?? 0;
+        var horizontal = alert.VerticalOverlap?.HorizontalNm ?? alert.PredictedHorizontalNm ?? alert.HorizontalNm;
+        var vertical = alert.VerticalOverlap?.VerticalFeet ?? alert.PredictedVerticalFeet ?? alert.VerticalFeet;
+        var tcpa = alert.VerticalOverlap?.TimeMinutes ?? alert.TimeToClosestPointMinutes ?? 0;
         if (horizontal <= 1 && vertical <= 300 && tcpa <= 1) return AccAlertLevel.Emergency;
         if (horizontal <= 2.5 && vertical <= 500) return AccAlertLevel.Warning;
         if (horizontal <= 5 && vertical <= 1000) return AccAlertLevel.Caution;
         return AccAlertLevel.Information;
     }
-    private static string MakeId(string a, string b) =>
-        string.Compare(a, b, StringComparison.OrdinalIgnoreCase) <= 0 ? $"{a}|{b}" : $"{b}|{a}";
+    private static string MakeId(string a, string b)
+    {
+        if (string.Compare(a, b, StringComparison.OrdinalIgnoreCase) > 0) (a, b) = (b, a);
+        return $"{a.Length}:{a}{b.Length}:{b}";
+    }
     private static ConflictLifecycle ToLifecycle(string id, State state, AccConflictPhase phase, DateTimeOffset now) =>
         new(id, state.Latest.CallsignA, state.Latest.CallsignB, state.Latest.Level, phase,
             state.FirstSeenUtc, state.LastSeenUtc, now - state.FirstSeenUtc, state.Latest);

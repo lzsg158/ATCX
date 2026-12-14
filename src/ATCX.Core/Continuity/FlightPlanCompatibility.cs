@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -20,7 +21,13 @@ public sealed record FlightPlanImportResult(
     bool HasNavlog,
     IReadOnlyList<string> FixIdents,
     string? Error = null,
-    IReadOnlyList<RouteFixEvidence>? FixEvidence = null);
+    IReadOnlyList<RouteFixEvidence>? FixEvidence = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DepartureRunway { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ArrivalRunway { get; init; }
+}
 
 public static class FlightPlanCompatibility
 {
@@ -57,16 +64,20 @@ public static class FlightPlanCompatibility
             var atc = Section(root, "atc");
             var aircraft = Section(root, "aircraft");
             var navlog = Property(root, "navlog");
-            var fixes = JsonFixes(navlog, out var hasNavlog);
-            var fixEvidence = JsonFixEvidence(navlog);
+            var fixEvidence = JsonFixEvidence(navlog, out var gap);
+            var fixes = fixEvidence.Select(f => f.Ident).ToArray();
 
             var format = Property(root, "params") is null
                 ? FlightPlanFormat.JsonLegacy : FlightPlanFormat.JsonV2;
             return new(true, format,
-                new NavigationEvidence(origin, destination, cycle),
+                new NavigationEvidence(origin, destination, cycle, MissingFix: gap),
                 Text(atc, "callsign", "flight_number"),
                 Text(aircraft, "icao_code", "icao", "type"),
-                hasNavlog, fixes, FixEvidence: fixEvidence);
+                navlog.HasValue, fixes, FixEvidence: fixEvidence)
+            {
+                DepartureRunway = Text(Section(root, "origin"), "plan_rwy"),
+                ArrivalRunway = Text(Section(root, "destination"), "plan_rwy")
+            };
         }
         catch (JsonException)
         {
@@ -95,21 +106,35 @@ public static class FlightPlanCompatibility
             var navlog = Child(root, "navlog");
             var fixElements = navlog?.Elements().Where(x => NameIs(x, "fix")).ToArray()
                 ?? Array.Empty<XElement>();
-            var fixes = fixElements.Select(x => ElementText(x, "ident"))
-                .Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!).ToArray();
-            var fixEvidence = fixElements.Select(x => new RouteFixEvidence(
-                ElementText(x, "ident") ?? "",
-                ParseCoordinate(ElementText(x, "pos_lat", "lat", "latitude")),
-                ParseCoordinate(ElementText(x, "pos_long", "lon", "long", "longitude")),
-                ElementText(x, "region", "country_code"),
-                ElementText(x, "type", "facility_type")))
-                .Where(x => !string.IsNullOrWhiteSpace(x.Ident)).ToArray();
+            var gap = navlog is not null &&
+                (navlog.Elements().Any(x => !NameIs(x, "fix")) ||
+                 navlog.Nodes().OfType<XText>().Any(t => !string.IsNullOrWhiteSpace(t.Value)));
+            var fixEvidence = new List<RouteFixEvidence>();
+            foreach (var x in fixElements)
+            {
+                var ident = ElementText(x, "ident");
+                if (ident is null || !RouteCompatibility.ValidIdent(ident))
+                {
+                    gap = true;
+                    continue;
+                }
+                fixEvidence.Add(new RouteFixEvidence(ident,
+                    ParseCoordinate(ElementText(x, "pos_lat", "lat", "latitude"), 90),
+                    ParseCoordinate(ElementText(x, "pos_long", "lon", "long", "longitude"), 180),
+                    ElementText(x, "region", "country_code"),
+                    ElementText(x, "type", "facility_type")));
+            }
+            var fixes = fixEvidence.Select(f => f.Ident).ToArray();
 
             return new(true, FlightPlanFormat.Xml,
-                new NavigationEvidence(origin, destination, cycle),
+                new NavigationEvidence(origin, destination, cycle, MissingFix: gap),
                 ElementText(atc, "callsign", "flight_number"),
                 ElementText(aircraft, "icao_code", "icao", "type"),
-                navlog is not null, fixes, FixEvidence: fixEvidence);
+                navlog is not null, fixes, FixEvidence: fixEvidence)
+            {
+                DepartureRunway = ElementText(Child(root, "origin"), "plan_rwy"),
+                ArrivalRunway = ElementText(Child(root, "destination"), "plan_rwy")
+            };
         }
         catch (XmlException)
         {
@@ -121,49 +146,42 @@ public static class FlightPlanCompatibility
         }
     }
 
-    private static IReadOnlyList<RouteFixEvidence> JsonFixEvidence(JsonElement? navlog)
+    private static IReadOnlyList<RouteFixEvidence> JsonFixEvidence(JsonElement? navlog, out bool gap)
     {
+        gap = false;
         if (!navlog.HasValue) return Array.Empty<RouteFixEvidence>();
         var value = navlog.Value;
         if (value.ValueKind == JsonValueKind.Object)
             value = Property(value, "fix") ?? value;
-        IEnumerable<JsonElement> items = value.ValueKind switch
+        if (value.ValueKind is not (JsonValueKind.Array or JsonValueKind.Object))
         {
-            JsonValueKind.Array => value.EnumerateArray().ToArray(),
-            JsonValueKind.Object => [value],
-            _ => Array.Empty<JsonElement>()
-        };
-        return items.Select(item => new RouteFixEvidence(
-                Text(item, "ident") ?? "",
-                ParseCoordinate(Text(item, "pos_lat", "lat", "latitude")),
-                ParseCoordinate(Text(item, "pos_long", "lon", "long", "longitude")),
+            gap = true;
+            return Array.Empty<RouteFixEvidence>();
+        }
+        IEnumerable<JsonElement> items = value.ValueKind == JsonValueKind.Array
+            ? value.EnumerateArray() : new[] { value };
+        var result = new List<RouteFixEvidence>();
+        foreach (var item in items)
+        {
+            var ident = Text(item, "ident");
+            if (ident is null || !RouteCompatibility.ValidIdent(ident))
+            {
+                gap = true;
+                continue;
+            }
+            result.Add(new RouteFixEvidence(ident,
+                ParseCoordinate(Text(item, "pos_lat", "lat", "latitude"), 90),
+                ParseCoordinate(Text(item, "pos_long", "lon", "long", "longitude"), 180),
                 Text(item, "region", "country_code"),
-                Text(item, "type", "facility_type")))
-            .Where(x => !string.IsNullOrWhiteSpace(x.Ident)).ToArray();
+                Text(item, "type", "facility_type")));
+        }
+        return result;
     }
 
-    private static double? ParseCoordinate(string? value) =>
+    private static double? ParseCoordinate(string? value, int limit) =>
         double.TryParse(value, System.Globalization.NumberStyles.Float,
             System.Globalization.CultureInfo.InvariantCulture, out var result) &&
-        double.IsFinite(result) ? result : null;
-
-    private static IReadOnlyList<string> JsonFixes(JsonElement? navlog, out bool hasNavlog)
-    {
-        hasNavlog = navlog.HasValue;
-        if (!navlog.HasValue) return Array.Empty<string>();
-        var value = navlog.Value;
-        if (value.ValueKind == JsonValueKind.Object)
-            value = Property(value, "fix") ?? value;
-        if (value.ValueKind == JsonValueKind.Array)
-            return value.EnumerateArray().Select(x => Text(x, "ident"))
-                .Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!).ToArray();
-        if (value.ValueKind == JsonValueKind.Object)
-        {
-            var ident = Text(value, "ident");
-            return string.IsNullOrWhiteSpace(ident) ? Array.Empty<string>() : [ident];
-        }
-        return Array.Empty<string>();
-    }
+        Math.Abs(result) <= limit ? result : null;
 
     private static FlightPlanImportResult Invalid(string error) =>
         new(false, FlightPlanFormat.Unknown, new(), null, null, false, Array.Empty<string>(), error);

@@ -1,5 +1,3 @@
-using System.Runtime.CompilerServices;
-
 namespace ATCX.Core.Continuity;
 
 /// <summary>
@@ -12,6 +10,8 @@ public interface IAircraftTelemetryAdapter
     string Id { get; }
     string DisplayName { get; }
     int Priority { get; }
+    // Null for independent generic providers. Model-specific sources require a fresh host binding.
+    string? RequiredFamilyId => null;
     IAsyncEnumerable<FlightSample> ReadAsync(CancellationToken cancellationToken);
 }
 
@@ -29,6 +29,12 @@ public sealed class AircraftAdapterCoordinator : IAsyncDisposable
     private sealed class State(IAircraftTelemetryAdapter adapter)
     {
         public IAircraftTelemetryAdapter Adapter { get; } = adapter;
+        public string Id { get; } = adapter.Id;
+        public string Name { get; } = adapter.DisplayName;
+        public int Priority { get; } = adapter.Priority;
+        public string? Family { get; } = adapter.RequiredFamilyId;
+        public object Stream = new();
+        public DateTimeOffset? LastSampleAt;
         public FlightSample? Latest;
         public bool Running;
         public string? LastError;
@@ -40,23 +46,62 @@ public sealed class AircraftAdapterCoordinator : IAsyncDisposable
     private readonly TimeSpan freshness;
     private readonly TimeSpan pollInterval;
     private CancellationTokenSource? stop;
-    private Task[] readers = Array.Empty<Task>();
-    private Task? monitor;
+    private readonly TimeSpan retryInterval;
+    private Task? supervision;
+    private Task? disposal;
     private bool disposed;
     private string? selectedId;
+
+    private string? family, title;
+    private long modelRevision;
+    private DateTimeOffset? boundAt, lastIdentity;
+
+    public void ObserveModel(string? selectedFamily, string? aircraftTitle, DateTimeOffset at, long revision = 0)
+    {
+        lock (gate)
+        {
+            if (disposed || revision < modelRevision || at < lastIdentity || at > DateTimeOffset.UtcNow) return;
+            if (string.IsNullOrWhiteSpace(aircraftTitle)) selectedFamily = null;
+            if (revision != modelRevision || family != selectedFamily || title != aircraftTitle ||
+                lastIdentity.HasValue && at - lastIdentity.Value > freshness)
+            {
+                modelRevision = revision;
+                family = selectedFamily;
+                title = aircraftTitle;
+                boundAt = at;
+                foreach (var state in states.Where(s => s.Family is not null))
+                {
+                    state.Latest = null;
+                    state.Stream = new object();
+                    if (state.Id != selectedId) continue;
+                    inputs.PublishAdapter(null, null, DateTimeOffset.UtcNow);
+                    selectedId = null;
+                }
+            }
+            lastIdentity = at;
+        }
+    }
+
+    private bool Eligible(State state, FlightSample sample, DateTimeOffset now) =>
+        state.Family is null || state.Family == family && sample.At >= boundAt &&
+        now >= lastIdentity && now - lastIdentity <= freshness;
 
     public AircraftAdapterCoordinator(
         FlightInputs inputs,
         IEnumerable<IAircraftTelemetryAdapter> adapters,
         TimeSpan? freshness = null,
-        TimeSpan? pollInterval = null)
+        TimeSpan? pollInterval = null, TimeSpan? retryInterval = null)
     {
         this.inputs = inputs ?? throw new ArgumentNullException(nameof(inputs));
         ArgumentNullException.ThrowIfNull(adapters);
         this.freshness = freshness ?? TimeSpan.FromSeconds(5);
         this.pollInterval = pollInterval ?? TimeSpan.FromMilliseconds(250);
-        if (this.freshness <= TimeSpan.Zero || this.pollInterval <= TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(nameof(freshness));
+        this.retryInterval = retryInterval ?? TimeSpan.FromSeconds(5);
+        if (this.freshness <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(freshness));
+        if (this.pollInterval.TotalMilliseconds is < 1 or > 4294967294)
+            throw new ArgumentOutOfRangeException(nameof(pollInterval));
+        if (this.retryInterval.TotalMilliseconds is < 1 or > 4294967294)
+            throw new ArgumentOutOfRangeException(nameof(retryInterval));
 
         var materialized = adapters.ToArray();
         if (materialized.Any(x => x is null || string.IsNullOrWhiteSpace(x.Id) ||
@@ -72,8 +117,8 @@ public sealed class AircraftAdapterCoordinator : IAsyncDisposable
         get
         {
             lock (gate)
-                return states.Select(x => new AircraftAdapterHealth(x.Adapter.Id, x.Adapter.DisplayName,
-                    x.Adapter.Priority, x.Running, x.Latest?.At, x.LastError)).ToArray();
+                return states.Select(x => new AircraftAdapterHealth(x.Id, x.Name,
+                    x.Priority, x.Running, x.LastSampleAt, x.LastError)).ToArray();
         }
     }
 
@@ -89,104 +134,131 @@ public sealed class AircraftAdapterCoordinator : IAsyncDisposable
             if (disposed) throw new ObjectDisposedException(nameof(AircraftAdapterCoordinator));
             if (stop is not null) throw new InvalidOperationException("Aircraft adapter coordinator already started.");
             stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            foreach (var state in states) state.Running = true;
-            readers = states.Select(state => ReadLoopAsync(state, stop.Token)).ToArray();
-            monitor = MonitorAsync(stop.Token);
+            var token = stop.Token;
+            supervision = Task.Run(() => SuperviseAsync(token));
             return Task.CompletedTask;
         }
     }
 
-    private async Task ReadLoopAsync(State state, CancellationToken cancellationToken)
+    private async Task ReadLoopAsync(State state, CancellationToken token)
     {
-        try
-        {
-            await foreach (var sample in state.Adapter.ReadAsync(cancellationToken)
-                .WithCancellation(cancellationToken).ConfigureAwait(false))
-            {
-                var now = DateTimeOffset.UtcNow;
-                if (!sample.IsUsable(now)) continue;
-                lock (gate)
-                {
-                    if (state.Latest is null || sample.At > state.Latest.At)
-                        state.Latest = sample;
-                }
-            }
-            lock (gate) state.Running = false;
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            lock (gate) state.Running = false;
-        }
-        catch (Exception ex)
+        while (!token.IsCancellationRequested)
         {
             lock (gate)
             {
-                state.Running = false;
-                state.LastError = ex.GetType().Name + ": " + ex.Message;
+                if (disposed || token.IsCancellationRequested) return;
+                state.Running = true;
+                state.Stream = new object();
             }
+
+            string? error = null;
+            try
+            {
+                await foreach (var sample in state.Adapter.ReadAsync(token)
+                    .WithCancellation(token).ConfigureAwait(false))
+                {
+                    token.ThrowIfCancellationRequested();
+                    var now = DateTimeOffset.UtcNow;
+                    if (!sample.IsUsable(now)) continue;
+                    lock (gate)
+                    {
+                        if (disposed || token.IsCancellationRequested) return;
+                        if (!Eligible(state, sample, now)) continue;
+                        if (state.Latest is null || sample.At > state.Latest.At)
+                        {
+                            state.Latest = sample;
+                            state.LastSampleAt = sample.At;
+                            state.LastError = null;
+                        }
+                    }
+                }
+                error = "Stream ended";
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+            catch (Exception ex) { error = ex.GetType().Name; }
+            finally
+            {
+                lock (gate)
+                {
+                    state.Running = false;
+                    state.Latest = null;
+                    if (error is not null) state.LastError = error;
+                }
+            }
+            try { await Task.Delay(retryInterval, token).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
         }
     }
 
-    private async Task MonitorAsync(CancellationToken cancellationToken)
+    private async Task SuperviseAsync(CancellationToken token)
     {
+        // Third-party readers can block before the first await or register slow cancellation
+        // handlers. Isolate them from the UI thread and the monitor's cancellation token.
+        if (token.IsCancellationRequested) return;
+        var readerStop = new CancellationTokenSource();
+        var readerToken = readerStop.Token;
+        var readers = states.Select(state => Task.Run(() => ReadLoopAsync(state, readerToken))).ToArray();
         using var timer = new PeriodicTimer(pollInterval);
         try
         {
-            do
+            while (!token.IsCancellationRequested)
             {
-                var now = DateTimeOffset.UtcNow;
-                FlightSample? selected = null;
-                string? id = null;
                 lock (gate)
                 {
+                    if (disposed || token.IsCancellationRequested) break;
+                    var now = DateTimeOffset.UtcNow;
                     var winner = states
                         .Where(x => x.Running && x.Latest is { } sample &&
-                            sample.IsUsable(now) && now - sample.At <= freshness)
-                        .OrderByDescending(x => x.Adapter.Priority)
+                            Eligible(x, sample, now) && sample.IsUsable(now) && now - sample.At <= freshness)
+                        .OrderByDescending(x => x.Priority)
+                        .ThenByDescending(x => x.Family is not null)
                         .ThenByDescending(x => x.Latest!.At)
+                        .ThenBy(x => x.Id, StringComparer.Ordinal)
                         .FirstOrDefault();
-                    if (winner is not null)
-                    {
-                        selected = winner.Latest;
-                        id = winner.Adapter.Id;
-                    }
+                    inputs.PublishAdapter(winner?.Stream, winner?.Latest, now);
+                    selectedId = winner?.Id;
                 }
-                inputs.Publish(FlightSource.AircraftAdapter, selected, now);
-                lock (gate) selectedId = id;
+                if (!await timer.WaitForNextTickAsync(token).ConfigureAwait(false)) break;
             }
-            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false));
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        Task[] pending;
-        Task? monitoring;
-        lock (gate)
-        {
-            if (disposed) return;
-            disposed = true;
-            stop?.Cancel();
-            pending = readers;
-            monitoring = monitor;
-        }
-
-        try
-        {
-            if (monitoring is not null) await monitoring.ConfigureAwait(false);
-            await Task.WhenAll(pending).ConfigureAwait(false);
-        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         finally
         {
-            inputs.Publish(FlightSource.AircraftAdapter, null, DateTimeOffset.UtcNow);
             lock (gate)
             {
-                stop?.Dispose();
-                stop = null;
+                inputs.PublishAdapter(null, null, DateTimeOffset.UtcNow);
                 selectedId = null;
-                foreach (var state in states) state.Running = false;
+                foreach (var state in states) { state.Running = false; state.Latest = null; }
             }
+            // Request cancellation immediately. Late readers cannot publish to the mailbox.
+            // Dispose the CTS only after callbacks and readers have actually finished.
+            var cleanup = DrainAsync(readerStop, readers);
+            await Task.WhenAny(cleanup, Task.Delay(500)).ConfigureAwait(false);
         }
+    }
+
+    private static async Task DrainAsync(CancellationTokenSource source, Task[] readers)
+    {
+        try { await Task.WhenAll(readers.Append(source.CancelAsync())).ConfigureAwait(false); }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); }
+        finally { source.Dispose(); }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        lock (gate)
+        {
+            disposed = true;
+            disposal ??= DisposeCoreAsync();
+            return new ValueTask(disposal);
+        }
+    }
+
+    private async Task DisposeCoreAsync()
+    {
+        if (stop is null) return;
+        await stop.CancelAsync().ConfigureAwait(false);
+        try { if (supervision is not null) await supervision.ConfigureAwait(false); }
+        finally { stop.Dispose(); }
     }
 }

@@ -29,6 +29,7 @@ public partial class MainWindow : Window
     private Task? simulatorSupervisor;
     private RadarWindow? radarWindow;
     private FlightWindow? flightWindow;
+
     private AirportGroundMapWindow? airportGroundMapWindow;
     private ATCX.Core.Airports.AircraftGroundSnapshot? latestGroundSnapshot;
 
@@ -44,6 +45,12 @@ public partial class MainWindow : Window
         airportGroundMapWindow.Closed += (_, _) => airportGroundMapWindow = null;
         airportGroundMapWindow.UpdateAircraftSnapshot(latestGroundSnapshot);
         airportGroundMapWindow.Show();
+    }
+
+    private void ResetGroundScene()
+    {
+        latestGroundSnapshot = null;
+        airportGroundMapWindow?.UpdateAircraftSnapshot(null);
     }
 
     private void OpenFlight(object sender, RoutedEventArgs e)
@@ -209,7 +216,8 @@ public partial class MainWindow : Window
 
     private async Task RunSimulatorSupervisorAsync(CancellationToken cancellationToken)
     {
-        var retryDelay = TimeSpan.FromSeconds(5);
+        var retrySeconds = 5;
+        void IncreaseRetryDelay() => retrySeconds = Math.Min(retrySeconds * 2, 60);
         while (!cancellationToken.IsCancellationRequested)
         {
             SimConnectNativeClient? client = null;
@@ -223,9 +231,7 @@ public partial class MainWindow : Window
                     if (!ReferenceEquals(simConnectClient, client)) return;
                     if (message == "Disconnected")
                     {
-                        flightWindow?.Publish(null);
-                        latestGroundSnapshot = null;
-                        airportGroundMapWindow?.UpdateAircraftSnapshot(null);
+                        flightWindow?.Publish(null); ResetGroundScene();
                     }
                     Status.Text = message;
                     SimulatorBadge.Text = message.StartsWith("Connected;", StringComparison.Ordinal)
@@ -234,34 +240,51 @@ public partial class MainWindow : Window
                 client.TrafficUpdated += (_, traffic) => Dispatcher.BeginInvoke(new Action(() =>
                 {
                     if (!ReferenceEquals(simConnectClient, client)) return;
-                    var tracks = traffic.Select(item => ATCX.Core.Acc.SimConnectAccTrackAdapter.FromAiAircraft(
-                        item.TrackId, item.Callsign, item.LatitudeDegrees, item.LongitudeDegrees,
+                    var tracks = traffic.Select(item => ATCX.Core.Acc.SimConnectAccTrackAdapter.FromNearbyAircraft(
+                        item.ObjectId, item.Callsign, item.LatitudeDegrees, item.LongitudeDegrees,
                         item.AltitudeFeet, item.GroundSpeedKnots, item.TrueHeadingDegrees,
                         item.ReceivedAtUtc, item.VerticalSpeedFpm)).ToArray();
-                    radarWindow?.UpdateTrafficTracks(tracks);
-                    Status.Text = $"已接收模拟器 AI 飞机目标：{tracks.Length} 架";
+                    radarWindow?.UpdateNearbyAircraft(tracks);
+                    Status.Text = $"已接收模拟器附近飞机目标（来源待核实）：{tracks.Length} 架";
+                }));
+                client.SourceChanged += (_, _) => Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (!ReferenceEquals(simConnectClient, client)) return;
+                    flightWindow?.Publish(null); ResetGroundScene();
+                    TelemetryText.Text = "飞机或数据源变更，请重新核对导航资料。";
                 }));
                 client.TelemetryUpdated += (_, telemetry) => Dispatcher.BeginInvoke(new Action(() =>
                 {
                     if (!ReferenceEquals(simConnectClient, client)) return;
+                    if (!client.IsConnected || telemetry.Generation != client.Generation ||
+                        (DateTimeOffset.UtcNow - telemetry.ReceivedAtUtc).TotalSeconds is < 0 or > 5) return;
                     if (telemetry.OnGround is bool ground && telemetry.GroundSpeedKnots is double speed)
                     {
-                        flightWindow?.Publish(new(telemetry.ReceivedAtUtc, ground, telemetry.AltitudeFeet,
-                            telemetry.VerticalSpeedFpm, speed));
-                        try
+                        var sample = new ATCX.Core.Continuity.FlightSample(telemetry.ReceivedAtUtc, ground, telemetry.AltitudeFeet,
+                            telemetry.VerticalSpeedFpm, speed)
                         {
-                            latestGroundSnapshot = new ATCX.Core.Airports.AircraftGroundSnapshot(
-                                new ATCX.Core.Acc.GeoPoint(telemetry.LatitudeDegrees, telemetry.LongitudeDegrees),
+                            Simulator = new(telemetry.Generation, telemetry.SelectedFamilyId,
+                                telemetry.AircraftTitle, telemetry.LoadEventsAvailable)
+                        };
+                        flightWindow?.Publish(sample, telemetry.Gps, telemetry.FbwPhaseHint.HasValue);
+                        if (telemetry.LatitudeDegrees is >= -90 and <= 90 &&
+                            telemetry.LongitudeDegrees is >= -180 and <= 180 &&
+                            telemetry.TrueHeadingDegrees is >= 0 and < 360 && sample.IsUsable(DateTimeOffset.UtcNow))
+                        {
+                            latestGroundSnapshot = new(new(telemetry.LatitudeDegrees, telemetry.LongitudeDegrees),
                                 telemetry.TrueHeadingDegrees, speed, ground, telemetry.ReceivedAtUtc);
                             airportGroundMapWindow?.UpdateAircraftSnapshot(latestGroundSnapshot);
                         }
-                        catch (ArgumentOutOfRangeException)
-                        {
-                            latestGroundSnapshot = null;
-                            airportGroundMapWindow?.UpdateAircraftSnapshot(null);
-                        }
+                        else ResetGroundScene();
                     }
+                    else ResetGroundScene();
                     TelemetryText.Text = $"位置 {telemetry.LatitudeDegrees:F4}, {telemetry.LongitudeDegrees:F4}  |  高度 {telemetry.AltitudeFeet:F0} ft\n空速 {telemetry.IndicatedAirspeedKnots:F0} kt  |  航向 {telemetry.TrueHeadingDegrees:F0}°  |  垂直速度 {telemetry.VerticalSpeedFpm:F0} fpm\nCOM1 {telemetry.Com1ActiveMhz:F3} / {telemetry.Com1StandbyMhz:F3} MHz  |  COM2 {telemetry.Com2ActiveMhz:F3} / {telemetry.Com2StandbyMhz:F3} MHz";
+                    TelemetryText.Text += $"\n标题推断 {telemetry.DetectedFamily} · 适配配置 {telemetry.SelectedFamilyId ?? "通用"}";
+                    TelemetryText.Text += telemetry.Gps is { } gps && gps.Fresh(DateTimeOffset.UtcNow)
+                        ? $"\n模拟器 GPS 下一点 {gps.Next.Ident} · 共 {gps.WaypointCount} 点 · FMC 周期未知"
+                        : "\nGPS 航点不可用 · FMC 周期未知，可人工报告";
+                    if (telemetry.FbwPhaseHint is { } hint)
+                        TelemetryText.Text += $"\nFBW FMGC · {hint}（仅供诊断）";
                     try
                     {
                         var track = ATCX.Core.Acc.SimConnectAccTrackAdapter.FromOwnAircraft(
@@ -278,10 +301,17 @@ public partial class MainWindow : Window
 
                 Status.Text = "正在启动 SimConnect 连接……请先启动 MSFS 2024 并载入飞机。";
                 await client.StartAsync(cancellationToken);
+                var connectedAt = DateTimeOffset.UtcNow;
                 Status.Text = "SimConnect 已连接；监视连接状态中。";
                 await client.Completion;
                 if (!cancellationToken.IsCancellationRequested)
-                    Status.Text = "SimConnect 已断开，5 秒后自动重连。";
+                {
+                    if ((DateTimeOffset.UtcNow - connectedAt).TotalSeconds >= 30)
+                        retrySeconds = 5;
+                    else
+                        IncreaseRetryDelay();
+                    Status.Text = $"SimConnect 已断开，{retrySeconds} 秒后自动重连。";
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -290,7 +320,10 @@ public partial class MainWindow : Window
             catch (Exception ex)
             {
                 if (!cancellationToken.IsCancellationRequested)
-                    Status.Text = "SimConnect 连接中断：" + ex.Message + "；5 秒后自动重连。";
+                {
+                    IncreaseRetryDelay();
+                    Status.Text = $"SimConnect 连接中断：{ex.Message}；{retrySeconds} 秒后自动重连。";
+                }
             }
             finally
             {
@@ -307,7 +340,7 @@ public partial class MainWindow : Window
             }
 
             if (!cancellationToken.IsCancellationRequested)
-                await Task.Delay(retryDelay, cancellationToken);
+                await Task.Delay(TimeSpan.FromSeconds(retrySeconds), cancellationToken);
         }
     }
 
@@ -316,6 +349,10 @@ public partial class MainWindow : Window
         var client = simConnectClient;
         simConnectClient = null;
         if (client is null) return;
+        TelemetryText.Text = "遥测已断开，请人工报告。";
+        // Invalidate ownship even when an exceptional disconnect skips StatusChanged.
+        flightWindow?.Publish(null); ResetGroundScene();
+        radarWindow?.ResetSimulatorTracks();
         try { await client.DisposeAsync(); }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); }
     }

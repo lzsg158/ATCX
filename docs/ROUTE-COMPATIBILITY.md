@@ -11,7 +11,7 @@ Compare an imported flight-plan navlog with a read-only aircraft/FMS route snaps
 - `PartialMatch`: at least one fix is shared but there are missing/unexpected fixes, or the same fix set is in a different order.
 - `Mismatch`: both lists exist but share no fix identifiers.
 
-Fix identifiers are trimmed, upper-cased and stripped of punctuation/whitespace for comparison. Sequence order and duplicate occurrences are retained; duplicates are not silently collapsed. Missing/unexpected diagnostic lists contain distinct identifiers.
+Fix identifiers are trimmed and upper-cased. Hyphens remain significant. Unsupported characters or gaps prevent a full comparison. Sequence order and duplicate occurrences are retained; duplicates are not silently collapsed. Missing/unexpected diagnostic lists contain distinct identifiers.
 
 ## Integration
 
@@ -19,7 +19,7 @@ Call `RouteCompatibility.Compare(importResult, aircraftFixes)` after importing a
 
 ## Safety and limitations
 
-Identifier equality is not proof of geographic identity: identical identifiers can be reused in different regions or refer to different navigation database records. This first stage does not compare coordinates, region, facility type, procedure leg semantics, discontinuities, airway constraints, runway assignments, or AIRAC dataset content. Do not auto-correct or clear a route from this result. A human/validated navigation database must resolve ambiguous or mismatched routes.
+Identifier equality is not proof of geographic identity: identical identifiers can be reused in different regions or refer to different navigation database records. Use NavigationReview for coordinate, region, facility, discontinuity, runway and procedure label checks. Procedure leg semantics, airway constraints and database content still need independent validation. Do not auto-correct or clear a route from this result. A human/validated navigation database must resolve ambiguous or mismatched routes.
 
 ## Tests
 

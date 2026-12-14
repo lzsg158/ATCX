@@ -33,6 +33,8 @@ public sealed class FlightDialogue(FlightContinuityEngine session)
         ("请求起飞", "request takeoff"), ("请求爬升", "request climb"),
         ("请求下降", "request descent"), ("请求进近", "request approach"),
         ("请求着陆", "request landing"), ("收到", "roger"), ("重复", "say again"),
+        ("进入等待", "established in hold"), ("退出等待", "leaving hold"),
+        ("无法执行", "unable"), ("恢复正常", "resuming normal operations"),
         ("复飞", "going around"), ("中断起飞", "rejecting takeoff")
     ];
 
@@ -43,6 +45,7 @@ public sealed class FlightDialogue(FlightContinuityEngine session)
     public FlightContact Receive(string text, Language language, DateTimeOffset now)
     {
         var cn = language == Language.ChineseMandarin;
+        text = PilotSpeech.Recognize(text, 1f, language, session.Flight.Callsign) ?? text;
         var input = text.Trim().TrimEnd('.', '。', '!', '！').Trim();
         if (input.StartsWith(session.Flight.Callsign + " ", StringComparison.OrdinalIgnoreCase))
             input = input[(session.Flight.Callsign.Length + 1)..].Trim();
@@ -56,6 +59,10 @@ public sealed class FlightDialogue(FlightContinuityEngine session)
                 return session.Contact(now, language, "请明确报告复飞或中断起飞。", "Confirm go-around or rejected takeoff.");
             return session.Report(line.Phase, now, language);
         }
+        if (Is("进入等待", "established in hold")) return session.SetHolding(true, now, language);
+        if (Is("退出等待", "leaving hold")) return session.SetHolding(false, now, language);
+        if (Is("无法执行", "unable")) return session.SetUnable(true, now, language);
+        if (Is("恢复正常", "resuming normal operations")) return session.SetUnable(false, now, language);
         if (Is("推出完成", "pushback complete")) return session.GroundReport(false, now, language);
         if (Is("到达等待点", "at holding point")) return session.GroundReport(true, now, language);
         if (Is("复飞", "going around") && session.Phase is FlightPhase.Approach or FlightPhase.Final)

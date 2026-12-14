@@ -352,3 +352,6 @@
 - 新增跨源时间线回归测试：备用源首帧早于原来源最后一帧，但晚于当前阶段进入时间；确认不混合两路确认次数，且备用源能在自身时间线上独立满足三帧及持续时间门槛。
 - CI run 49213984863：https://github.com/lzsg158/ATCX/actions/runs/49213984863，173/173 tests passed，0 warnings、0 errors。
 - 限制：样本时间必须是可比较的 UTC/offset-aware 时间；若机模适配器提供本地墙上时间或错误时钟，必须在适配器层转换/校验，不能由 Core 猜测时区。
+
+### 六组独立开发与集成 · 2026-12-14
+以 a1a0ae0 为基线，完成 [分支审查](docs/parallel/AUDIT.md) 和 [A–F 组独立交付、接口与验收](docs/parallel/RESULTS.md)。集成代码 5fc341d 的 Linux Release 构建与 290 项 xUnit 测试通过，Windows 独立 WPF 离线事件测试通过。保留草稿 [#9](https://github.com/lzsg158/ATCX/pull/9)。尚未实飞。实际账号、付费语音、真实多人和第三方机模数据不得依据此结果标为可用。
