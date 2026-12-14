@@ -49,6 +49,7 @@ public sealed class AltitudeClearanceManager
 
     private readonly object _gate = new();
     private readonly Dictionary<Guid, AltitudeClearance> _records = new();
+    private readonly Dictionary<Guid, List<AltitudeClearance>> _history = new();
     private readonly Dictionary<string, Guid> _currentByCallsign = new(StringComparer.OrdinalIgnoreCase);
 
     public AltitudeClearanceOperationResult Issue(
@@ -87,6 +88,7 @@ public sealed class AltitudeClearanceManager
                 clearedAltitudeFeet, 1, issuedAtUtc.ToUniversalTime(),
                 expiresAtUtc.ToUniversalTime(), null, AltitudeClearanceState.Active);
             _records.Add(clearance.Id, clearance);
+            _history.Add(clearance.Id, new List<AltitudeClearance> { clearance });
             _currentByCallsign[key] = clearance.Id;
             return Result(AltitudeClearanceOperationStatus.Success, clearance, "管制许可高度已创建。");
         }
@@ -135,6 +137,7 @@ public sealed class AltitudeClearanceManager
                     "修改后的许可到期时间必须晚于修改时间。");
 
             _records[clearanceId] = amended;
+            _history[clearanceId].Add(amended);
             return Result(AltitudeClearanceOperationStatus.Success, amended, "管制许可高度已修改，版本号已递增。");
         }
     }
@@ -173,6 +176,7 @@ public sealed class AltitudeClearanceManager
                 Revision = current.Revision + 1
             };
             _records[clearanceId] = revoked;
+            _history[clearanceId].Add(revoked);
             if (_currentByCallsign.TryGetValue(NormalizeCallsign(current.Callsign), out var activeId) &&
                 activeId == clearanceId)
                 _currentByCallsign.Remove(NormalizeCallsign(current.Callsign));
@@ -213,7 +217,8 @@ public sealed class AltitudeClearanceManager
 
         lock (_gate)
         {
-            return _records.Values
+            return _history.Values
+                .SelectMany(x => x)
                 .Where(x => string.Equals(x.Callsign, callsign.Trim(), StringComparison.OrdinalIgnoreCase))
                 .OrderBy(x => x.IssuedAtUtc)
                 .ThenBy(x => x.Revision)
