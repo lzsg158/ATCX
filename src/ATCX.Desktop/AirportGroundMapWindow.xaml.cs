@@ -133,10 +133,11 @@ public partial class AirportGroundMapWindow : Window
 
     private void AddMarker(Point point, Brush brush, string label, double radius)
     {
-        MapCanvas.Children.Add(new Ellipse { Width = radius * 2, Height = radius * 2, Fill = brush,
-            Stroke = Brushes.White, StrokeThickness = 1 });
-        Canvas.SetLeft(MapCanvas.Children[^1], point.X - radius);
-        Canvas.SetTop(MapCanvas.Children[^1], point.Y - radius);
+        var marker = new Ellipse { Width = radius * 2, Height = radius * 2, Fill = brush,
+            Stroke = Brushes.White, StrokeThickness = 1 };
+        MapCanvas.Children.Add(marker);
+        Canvas.SetLeft(marker, point.X - radius);
+        Canvas.SetTop(marker, point.Y - radius);
         AddLabel(new Point(point.X + radius + 3, point.Y), label);
     }
 
