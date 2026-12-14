@@ -18,6 +18,10 @@ public sealed record ConflictAlert(string CallsignA, string CallsignB, double Ho
 {
     public string? TrackIdA { get; init; }
     public string? TrackIdB { get; init; }
+
+    /// <summary>Horizontal CPA restricted to the interval of vertical proximity. Observation
+    /// only, never a maneuver. The original unrestricted CPA fields remain unchanged.</summary>
+    public CpaResult? VerticalOverlap { get; init; }
 }
 public sealed record ConflictLifecycle(string Id, string CallsignA, string CallsignB, AccAlertLevel Level, AccConflictPhase Phase, DateTimeOffset FirstSeenUtc, DateTimeOffset LastSeenUtc, TimeSpan Duration, ConflictAlert Latest);
 public sealed record HandoffRecommendation(string Callsign, string? FromSectorId, string ToSectorId, string Frequency, string Message)
