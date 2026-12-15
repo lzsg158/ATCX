@@ -1,5 +1,7 @@
 # ATCX AI Voice Pro
 
+Desktop credential setup and operator acceptance steps: [DOUBAO-API-SETUP.md](DOUBAO-API-SETUP.md).
+
 ## Baseline and reuse
 
 This branch is based on `parallel/i-integration` at `211939545ea26460f90489cf534e50602d6fa33c`, which already contains the E-speech work from PR #5. Do not merge PR #5 separately; it is already represented in the integration branch.
