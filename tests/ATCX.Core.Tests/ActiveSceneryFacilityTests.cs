@@ -311,6 +311,163 @@ public sealed class ActiveSceneryFacilityTests
         Assert.Null(result.Snapshot);
     }
 
+    private const string Pack = "TEST-SCENERY|1.0|10";
+    private const string Counts = "1/2/3/1/1";
+
+    private static byte[][] ReviewedRows(uint request)
+    {
+        var f = Frames(request);
+        U(f[0],72,3); // airport N_TAXI_PATHS
+        U(f[4],36,3); U(f[5],36,3);
+        var runway = f[4][40..];
+        U(runway,0,2); U(runway,20,18); U(runway,24,1);
+        return [..f,Frame(request,22,10,16,2,3,runway)];
+    }
+
+    private static async Task<ActiveSceneryAirportSnapshot> Acquire(SimConnectNativeClient client,
+        FakeNative native, Action<byte[][]>? alter = null)
+    {
+        var pending = client.CaptureAirportFacilitiesAsync("ZBAD");
+        var request = await native.Ticket();
+        var f = ReviewedRows(request);
+        alter?.Invoke(f);
+        native.Emit([..f,End(request)]);
+        return Assert.IsType<ActiveSceneryAirportSnapshot>((await pending.WaitAsync(TimeSpan.FromSeconds(6))).Snapshot);
+    }
+
+    [Fact]
+    public async Task LocalComparisonRequiresThisClientAndThisRequestEvenForIdenticalContents()
+    {
+        var native = new FakeNative();
+        await using var client = new SimConnectNativeClient(native);
+        await client.StartAsync();
+        var first = await Acquire(client,native);
+        var expected = Read(ReviewedRows(79)).Snapshot!;
+        FacilityComparison Compare(ActiveSceneryAirportSnapshot capture) =>
+            client.CompareAirportReference(capture,"ZBAD",Pack,Pack,expected.Fingerprint,Counts);
+        Assert.Equal(Counts,first.GroundReviewCounts);
+        Assert.Equal(FacilityComparison.NotCurrent,Compare(expected));
+        Assert.Equal(FacilityComparison.MatchesOperatorReference,Compare(first));
+        Assert.True(client.HasCurrentAirportComparison(first,"ZBAD",Pack));
+        Assert.False(first.OperationallyVerified);
+        Assert.Null(first.VerifiedSceneryPackage);
+        var second = await Acquire(client,native);
+        Assert.Equal(first.Fingerprint,second.Fingerprint);
+        Assert.NotEqual(first.RequestId,second.RequestId);
+        Assert.False(client.HasCurrentAirportComparison(first,"ZBAD",Pack));
+        Assert.Equal(FacilityComparison.NotCurrent,Compare(first));
+        Assert.Equal(FacilityComparison.MatchesOperatorReference,Compare(second));
+        Assert.False(client.HasCurrentAirportComparison(second,"ZBAD",Pack+"1"));
+        Assert.False(client.HasCurrentAirportComparison(second,"ZBAD",Pack));
+        Assert.Equal(FacilityComparison.NotCurrent,Compare(second));
+
+        var foreign = new FakeNative();
+        await using var other = new SimConnectNativeClient(foreign);
+        await other.StartAsync();
+        var elsewhere = await Acquire(other,foreign);
+        var third = await Acquire(client,native);
+        Assert.Equal(third.Fingerprint,elsewhere.Fingerprint);
+        Assert.Equal(FacilityComparison.NotCurrent,Compare(elsewhere));
+        Assert.Equal(FacilityComparison.MatchesOperatorReference,Compare(third));
+        client.ClearAirportComparison();
+        Assert.Equal(FacilityComparison.NotCurrent,Compare(third));
+    }
+
+    [Theory]
+    [InlineData("airport",FacilityComparison.IdentityMismatch)]
+    [InlineData("version",FacilityComparison.IdentityMismatch)]
+    [InlineData("priority",FacilityComparison.IdentityMismatch)]
+    [InlineData("relabel",FacilityComparison.IdentityMismatch)]
+    [InlineData("blank",FacilityComparison.IdentityMismatch)]
+    [InlineData("counts",FacilityComparison.ContentMismatch)]
+    [InlineData("sha",FacilityComparison.ContentMismatch)]
+    [InlineData("width",FacilityComparison.ContentMismatch)]
+    [InlineData("parking",FacilityComparison.ContentMismatch)]
+    public async Task EarlierMatchIsRevokedByReferenceMismatch(string issue, FacilityComparison expected)
+    {
+        var native = new FakeNative();
+        await using var client = new SimConnectNativeClient(native);
+        await client.StartAsync();
+        var capture = await Acquire(client,native);
+        Assert.Equal(FacilityComparison.MatchesOperatorReference,
+            client.CompareAirportReference(capture,"ZBAD",Pack,Pack,capture.Fingerprint,Counts));
+        var rows = ReviewedRows(79);
+        if (issue == "width") F(rows[1],64,70);
+        if (issue == "parking") F(rows[6],64,35);
+        var fingerprint = issue == "sha" ? new string('0',64) : Read(rows).Snapshot!.Fingerprint;
+        var identity = issue switch { "blank" => "TEST-SCENERY||", "relabel" => "OTHER|1.0|10", _ => Pack };
+        var current = issue switch { "version" => "TEST-SCENERY|2.0|10", "priority" => "TEST-SCENERY|1.0|11", _ => identity };
+        Assert.Equal(expected,client.CompareAirportReference(capture,
+            issue == "airport" ? "ZSJN" : "ZBAD",identity,current,fingerprint,issue == "counts" ? "1/2/3/1/0" : Counts));
+        Assert.False(client.HasCurrentAirportComparison(capture,"ZBAD",Pack));
+        Assert.Equal(FacilityComparison.NotCurrent,client.CompareAirportReference(capture,
+            "ZBAD",Pack,Pack,capture.Fingerprint,Counts));
+    }
+
+    [Theory]
+    [InlineData(0,0,true)]
+    [InlineData(299,299,true)]
+    [InlineData(-1,20,false)]
+    [InlineData(300,299,false)]
+    [InlineData(299,300,false)]
+    public void OperatorMatchExpiresOnEitherClock(int age, int elapsed, bool expected) =>
+        Assert.Equal(expected,SimConnectNativeClient.ComparisonFresh(TimeSpan.FromSeconds(age),TimeSpan.FromSeconds(elapsed)));
+
+    [Theory]
+    [InlineData("unlinked-runway")]
+    [InlineData("no-hold")]
+    [InlineData("disconnected-stand")]
+    [InlineData("collapsed-width")]
+    [InlineData("unnamed-taxi")]
+    public async Task MatchingDigestCannotPromoteIncompleteGroundEvidence(string issue)
+    {
+        var native = new FakeNative();
+        await using var client = new SimConnectNativeClient(native);
+        await client.StartAsync();
+        var capture = await Acquire(client,native,f =>
+        {
+            switch (issue)
+            {
+                case "unlinked-runway": U(f[^1],60,12); break;
+                case "no-hold": U(f[3],40,1); break;
+                case "disconnected-stand": F(f[5],56,0); break;
+                case "collapsed-width": F(f[4],56,0); break;
+                case "unnamed-taxi": f[7][40] = 0; break;
+            }
+        });
+        Assert.Equal(FacilityComparison.IncompleteGround,client.CompareAirportReference(capture,
+            "ZBAD",Pack,Pack,capture.Fingerprint,capture.GroundReviewCounts));
+        Assert.False(client.HasCurrentAirportComparison(capture,"ZBAD",Pack));
+        Assert.False(capture.OperationallyVerified);
+    }
+
+    [Theory]
+    [InlineData("reload")]
+    [InlineData("disconnect")]
+    [InlineData("invalid-request")]
+    public async Task SessionInvalidationRetiresAnyComparison(string issue)
+    {
+        var native = new FakeNative();
+        await using var client = new SimConnectNativeClient(native);
+        await client.StartAsync();
+        var capture = await Acquire(client,native);
+        Assert.Equal(FacilityComparison.MatchesOperatorReference,
+            client.CompareAirportReference(capture,"ZBAD",Pack,Pack,capture.Fingerprint,Counts));
+        if (issue == "reload")
+        {
+            var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            client.SourceChanged += (_,_) => changed.TrySetResult();
+            var reload = new byte[24]; U(reload,0,24); U(reload,8,6); U(reload,16,102);
+            native.Emit([reload]);
+            await changed.Task.WaitAsync(TimeSpan.FromSeconds(6));
+        }
+        else if (issue == "disconnect") await client.DisposeAsync();
+        else Assert.Null((await client.CaptureAirportFacilitiesAsync("?")).Snapshot);
+        Assert.False(client.HasCurrentAirportComparison(capture,"ZBAD",Pack));
+        Assert.Equal(FacilityComparison.NotCurrent,
+            client.CompareAirportReference(capture,"ZBAD",Pack,Pack,capture.Fingerprint,Counts));
+    }
+
     private sealed class FakeNative : ISimConnectNativeApi
     {
         private readonly ConcurrentQueue<byte[]> frames=new();
