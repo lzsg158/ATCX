@@ -62,13 +62,13 @@ public partial class FlightWindow
         if (driver is null || session is null) return;
         try
         {
-            altitudeAuditStore ??= new AltitudeAuditStore();
+            altitudeAuditStore ??= injectedAltitudeAuditStore ?? new AltitudeAuditStore();
             var writer = altitudeAuditStore.CreateSessionWriter(session.Flight);
-            driver.Automation.Clearances.AttachAltitudeAuditPersistence(writer, now);
+            driver.Automation.Clearances.AttachAltitudeAuditPersistence(writer.Save, now);
 
             // A prior run is offered only as historical audit + replay-ID floor.
             // No controller, clearance, readback, timer, phase or target is restored.
-            if (resumed) return;
+            if (resumed || !allowAltitudeAuditRestorePrompt) return;
             if (!altitudeAuditStore.TryLoadLatest(session.Flight, out var archive, out var error))
             {
                 if (error is not null)
