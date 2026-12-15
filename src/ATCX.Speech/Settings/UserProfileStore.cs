@@ -83,18 +83,35 @@ public sealed class UserProfileStore
         _ => true
     };
 
+    // An older client's schema and depth limits do not apply to a newer file.
+    // Inspect every root version token before deciding a damaged v1 can be
+    // replaced from backup. The streaming scan is bounded by the file cap;
+    // ordinary deserialization still enforces all v1 restrictions.
+    private static bool UnsupportedVersion(ReadOnlySpan<byte> bytes)
+    {
+        var preamble = System.Text.Encoding.UTF8.Preamble;
+        if (bytes.StartsWith(preamble)) bytes = bytes[preamble.Length..];
+        var reader = new Utf8JsonReader(bytes, new JsonReaderOptions { MaxDepth = Limit });
+        while (reader.Read())
+        {
+            if (reader.CurrentDepth != 1 || reader.TokenType != JsonTokenType.PropertyName ||
+                !reader.ValueTextEquals("Version"u8)) continue;
+            if (reader.Read() && (reader.TokenType != JsonTokenType.Number ||
+                !reader.TryGetInt32(out var version) || version != 1)) return true;
+        }
+        return false;
+    }
+
     // Legacy ControllerVoiceStore wrote an array of selections. Keep that exact
     // shape only for voices.json and use the same domain records in v1.
     private static (ProfileSource, UserProfile?) Parse(byte[] bytes, int slot, bool legacy)
     {
         try
         {
+            if (!legacy && UnsupportedVersion(bytes)) return (ProfileSource.Unsupported, null);
             using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 6 });
             var value = document.RootElement;
             if (!Unique(value)) return (ProfileSource.Damaged, null);
-            if (!legacy && value.ValueKind == JsonValueKind.Object && value.TryGetProperty("Version", out var version)
-                && version.ValueKind == JsonValueKind.Number && version.TryGetInt32(out var n) && n != 1)
-                return (ProfileSource.Unsupported, null);
             var seats = legacy ? value : value.GetProperty("Seats");
             if (seats.ValueKind != JsonValueKind.Array || seats.EnumerateArray().Any(s =>
                 s.ValueKind != JsonValueKind.Object || !s.TryGetProperty("Position", out var position) ||
@@ -113,25 +130,30 @@ public sealed class UserProfileStore
         return (ProfileSource.Damaged, null);
     }
 
-    private static async Task<byte[]?> ReadAsync(string file, CancellationToken ct)
+    private static async Task<(byte[]? Data, bool Oversized)> ReadAsync(string file, CancellationToken ct)
     {
         try
         {
             await using var input = new FileStream(file, FileMode.Open, FileAccess.Read,
                 FileShare.Read | FileShare.Delete, 4096, FileOptions.Asynchronous);
-            if (input.Length > Limit) return [];
-            var data = new byte[checked((int)input.Length)];
+            var length = input.Length;
+            if (length > Limit) return (null, true);
+            var data = new byte[checked((int)length)];
             await input.ReadExactlyAsync(data, ct).ConfigureAwait(false);
-            return data;
+            return (data, false);
         }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return null; }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return (null, false); }
     }
 
     public async Task<ProfileLoad> LoadAsync(int slot, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         var path = FileName(slot);
-        var data = await ReadAsync(path, ct).ConfigureAwait(false);
+        // Unknown oversized data must not masquerade as an empty recoverable
+        // file: a stale backup edit could otherwise overwrite the replacement.
+        ProfileLoad Blocked() => new(ProfileSource.Damaged, UserProfile.Default(slot), "oversized");
+        var (data, oversized) = await ReadAsync(path, ct).ConfigureAwait(false);
+        if (oversized) return Blocked();
         var fingerprint = data == null ? "-" : Convert.ToHexString(SHA256.HashData(data));
         if (data != null)
         {
@@ -139,7 +161,8 @@ public sealed class UserProfileStore
             if (profile != null || state == ProfileSource.Unsupported)
                 return new(state, profile ?? UserProfile.Default(slot), fingerprint);
         }
-        var backup = await ReadAsync(path + ".bak", ct).ConfigureAwait(false);
+        var (backup, oversizedBackup) = await ReadAsync(path + ".bak", ct).ConfigureAwait(false);
+        if (oversizedBackup) return Blocked();
         if (backup != null)
         {
             var (state, profile) = Parse(backup, slot, false);
@@ -147,8 +170,11 @@ public sealed class UserProfileStore
                 fingerprint + ":" + Convert.ToHexString(SHA256.HashData(backup)));
         }
         if (data != null) return new(ProfileSource.Damaged, UserProfile.Default(slot), fingerprint);
-        if (slot == 1 && await ReadAsync(Path.Combine(root, "voices.json"), ct).ConfigureAwait(false) is { } legacy)
+        if (slot == 1)
         {
+            var (legacy, oversizedLegacy) = await ReadAsync(Path.Combine(root, "voices.json"), ct).ConfigureAwait(false);
+            if (oversizedLegacy) return Blocked();
+            if (legacy is null) return new(ProfileSource.New, UserProfile.Default(slot), fingerprint);
             var (state, profile) = Parse(legacy, slot, true);
             return new(state, profile ?? UserProfile.Default(slot),
                 "legacy:" + Convert.ToHexString(SHA256.HashData(legacy)));
