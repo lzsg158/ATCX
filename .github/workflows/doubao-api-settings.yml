@@ -1,0 +1,42 @@
+name: Doubao API settings verification
+
+on:
+  push:
+    branches: [ "feature/doubao-api-settings" ]
+  pull_request:
+    branches: [ "integration/dot-joint-acceptance" ]
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'docs/AI-VOICE-PRO.md'
+      - '.github/workflows/doubao-api-settings.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Restore
+        run: dotnet restore ATCX.sln
+      - name: Release build
+        run: dotnet build ATCX.sln --configuration Release --no-restore
+      - name: Full test suite
+        run: dotnet test ATCX.sln --configuration Release --no-build --verbosity normal
+
+  windows-offline:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build and run WPF offline smoke (includes DPAPI credential tests)
+        run: dotnet run --project tests/ATCX.Desktop.Smoke -c Release
