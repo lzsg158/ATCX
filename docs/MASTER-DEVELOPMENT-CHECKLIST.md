@@ -80,6 +80,8 @@
 
 ## 4. AI Voice Pro (Dot owner; Issue #21; Draft PR #22)
 
+> Latest: PR #31 adds credential settings as a separate Draft child of #30; delivery reported, CI and independent review pending. Real voice and production trusted-controller authority remain open. See latest change log.
+
 > Snapshot 2026-12-15. PR #22 head `a59b815e2e514ccbbde2340a9d45b5c0e26b939f`, target `integration/core-vertical-navigation@53201cca`; 18 commits / 65 files. Draft, not merged.
 
 ### Code delivered on the feature branch
@@ -142,7 +144,7 @@ Current facility authority must use validated active MSFS 2024 scenery, never CS
 - [ ] Validate actual online multiplayer identity/visibility and cross-machine transport. Public MSFS lobby enumeration and player-account verification are not implemented.
 - [ ] Real high-density traffic, real 8-hour endurance, actual memory/frame-time profiling and disconnect/reconnect acceptance in both simulator versions.
 - [ ] Sync `feature/traffic-pro` to current `integration/core-vertical-navigation@53201cca` before final joint acceptance; do not modify PR #20 or `main`.
-- [ ] Ensure the latest `f6af4de8` Work delivery is incorporated into Dot's PR #30 candidate; PR #30 currently pins older Work commit `34aa1d49`.
+- [ ] Independently review latest `f6af4de8` Work delivery wiring in PR #30: Dot reports incorporation at `7fb11a38`, actual joint CI passed; final source review pending (historical candidate `34aa1d49` superseded).
 
 
 ## 6. Airport Ground Guidance Pro (Dot owner; Draft PR #10)
@@ -161,7 +163,7 @@ Current facility authority must use validated active MSFS 2024 scenery, never CS
 
 ### Actual GitHub Actions evidence and remaining gaps
 
-Current requirement supersedes older authored/CSV geometry proposals below: Ground/Tower must consume validated active-scene facilities only; no CSV override, merge or fallback. PR #27 diagnostic reader is not yet wired.
+Current requirement supersedes older authored/CSV geometry proposals below: Ground/Tower must consume validated active-scene facilities only; no CSV override, merge or fallback. PR #27 diagnostic reader wiring is reported in PR #30 at `7fb11a38`; independent review and real active-scene authority remain pending.
 
 - [x] Actions run `49360563470` executed: Release 868/868, 0 warnings / 0 errors.
 - [ ] Reuse existing CSV airport/runway base records; author only missing MSFS-scene-compatible taxiway/stand/hold-short/restricted-area geometry. Keep imported and authored provenance distinct.
@@ -221,6 +223,8 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 **Acceptance rule:** Legacy CSV has no write or fallback authority over current-scene airport facilities. The goal is exact correspondence with the active simulator scenery, not merely suppressing conflict warnings.
 
 ## 9. Integration and acceptance gates (Dot owner for delivery; total-development window for independent review)
+
+> Latest candidate `ccf02fe3`: actual CI 49425323675 passed; synthetic six-seat positive path and ground completion guards delivered. Final product NOT ACCEPTED; see latest change log. PR #31 remains a separate child, not incorporated.
 
 - [x] Canonical integration candidate `integration/core-vertical-navigation@53201cca` exists; PR #20 remains Draft and unmerged.
 - [x] PR #20 candidate: GitHub Actions run `49348564973` passed Linux Release 816/816 and Windows WPF smoke.
@@ -311,6 +315,8 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 - Next owners: lead developer reviews integration and voice safety evidence; Dot remains the voice feature owner pending authorized work; Work remains disabled until explicit user authorization. No new development instructions or merge approval issued.
 
 ## Change log
+
+- 2026-12-14 (Pacific): PR #30 advanced to `ccf02fe351add13dd318a7d0d507ad9cfc079a9b` (target `integration/core-vertical-navigation`), Draft/open, not merged. Dot [joint wiring handover](https://github.com/lzsg158/ATCX/pull/30#issuecomment-7717748353) at `7fb11a38` reports integration of Work `f6af4de8` and facility diagnostic `a630d752`, traffic capability/session binding and rejection of historical/unverified scenery previews. [CI 49421304243](https://github.com/lzsg158/ATCX/actions/runs/49421304243) and [CI 49425323675](https://github.com/lzsg158/ATCX/actions/runs/49425323675) both independently verified actual successful Release build/test, focused tests, Windows WPF, installer lifecycle and disposable package steps. Dot reports 1265/1265 and 121/121 at the earlier SHA; [latest handover](https://github.com/lzsg158/ATCX/pull/30#issuecomment-7718211519) reports independent cloud 1276/1276 and ground/Driver 72/72 at current SHA, not independently recounted or summed. Six-seat positive synthetic clearance/readback/handoff and ground completion binding delivered; default host remains advisory, production automatic authority and real active scenery validation remain open. New [PR #31](https://github.com/lzsg158/ATCX/pull/31) `feature/doubao-api-settings@dc51053fc0bbb83bcc6e5f52e24a788b87b831e1` targets `integration/dot-joint-acceptance@ccf02fe3`, Draft/open, one commit, 11 files. PR description reports masked TTS/ASR credentials, per-user Windows DPAPI, explicit service probes and offline smoke coverage; no PR/push workflow runs returned, no independent source review or real service/device acceptance. Owner attribution beyond repository author pending. 26 open Draft PRs, zero merged returned, 30 branches returned. Lead reviews #30/#31 and trust boundaries; Dot retains existing joint acceptance assignment; no new Work task. No real MSFS 2024 flight, human voice, online traffic, signing or release evidence. Prior historical snapshots retained.
 
 - 2026-12-14 (Pacific): Verified 25 open Draft PRs, zero merged, 29 branches, main `6b53e416`, Issues #14/#16/#17/#21 open and no later non-PR issue. PR #13 `f6af4de8` source authentication delivered; actual CI 49413995640 passed, Work reports 378/378, 91/91, 19/19; prior 49413822742 build/smoke failed. PR #27 `a630d752` diagnostic reader delivered; actual CI 49413211187 passed, Dot reports 858/858 and Windows facility 17/17. Both pending independent review and joint wiring. PR #30 unchanged, older traffic dependency and production authority remain blocking. Roadmap CI 49410001929 actually executed Restore/Build/Test successfully. Final simulator scope MSFS 2024 only, no real flight performed. Current sections 1–9 recount: 70 checked, 75 unchecked (145 total, includes historical MSFS 2020 unchecked gate); older totals are historical. No feature code, PR, Issue or other file changed by this maintenance.
 
