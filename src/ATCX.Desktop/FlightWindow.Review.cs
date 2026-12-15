@@ -88,7 +88,9 @@ public partial class FlightWindow
     private NavigationEvidence CurrentPlan()
     {
         var now = DateTimeOffset.UtcNow;
-        return AssessNavigation(now, session!.Inputs.Observe(now)).Review.Evidence;
+        var decision = AssessNavigation(now, session!.Inputs.Observe(now));
+        if (verticalEvidenceSource is ATCX.Core.Vertical.SimulatorVerticalSource live) live.Review(decision);
+        return decision.Review.Evidence;
     }
 
     private NavigationCompatibility AssessNavigation(DateTimeOffset now, FlightObservation observation)

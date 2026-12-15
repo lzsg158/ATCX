@@ -106,13 +106,18 @@ public partial class FlightWindow : Window
 
     public void Publish(FlightSample? sample) => Publish(sample, null, false);
 
-    internal void Publish(FlightSample? sample, SimulatorNavigation? gps, bool phaseHint)
+    internal ATCX.Core.Traffic.SeatTraffic? ReadVerticalTraffic(DateTimeOffset now) => session?.ObserveTraffic(now);
+
+    internal void Publish(FlightSample? sample, SimulatorNavigation? gps, bool phaseHint,
+        double? indicatedSpeedKnots = null)
     {
         var now = DateTimeOffset.UtcNow;
         var inputs = session?.Inputs ?? standbyInputs;
         if (sample is null) driver?.Recorder.TrafficUnavailable(now);
         inputs.Publish(FlightSource.Simulator, sample, now);
         SyncSimulator(inputs, now);
+        if (verticalEvidenceSource is SimulatorVerticalSource live)
+            live.Publish(inputs.Observe(now), sample, indicatedSpeedKnots);
         if (sample is null || !ReferenceEquals(sample, latest)) return;
         var source = sample.Simulator;
         if (source?.CanCorrelate != true) return;
@@ -393,6 +398,19 @@ public partial class FlightWindow : Window
                 VerticalAdvisoryStatus.NotApplicable => zh ? "当前阶段不适用。" : "Not applicable at this phase.",
                 _ => zh ? "数据未核验；继续报告与协调。" : "Unverified data; continue reporting and coordination."
             };
+        if (verticalEvidenceSource is SimulatorVerticalSource live && session is not null)
+        {
+            var observed = session.Inputs.Observe(now);
+            if (observed.Sample is { OnGround: false } sample &&
+                live.IndicatedSpeed(observed, now) is double ias)
+            {
+                state += $" ALT {sample.AltitudeFeet:0} ft · VS {sample.VerticalSpeedFpm:+0;-0;0} fpm · IAS {ias:0} kt.";
+                if (!vertical.TrustedInputs)
+                    state += zh ? " 仅实测值，未核验垂直计划。" : " Measurements only; vertical plan unverified.";
+            }
+            else if (observed.Sample is not { OnGround: true })
+                state += zh ? " 缺少同帧模拟器空中数据。" : " No correlated airborne simulator data.";
+        }
         if (vertical.Compliance.Cruise?.DeviationFeet is { } deviation)
             state += zh ? $" 巡航偏差 {deviation:+0.#;-0.#;0} ft。" : $" Cruise deviation {deviation:+0.#;-0.#;0} ft.";
         if (vertical.Tod?.EstimatedTopOfDescentNm is { } nm)
