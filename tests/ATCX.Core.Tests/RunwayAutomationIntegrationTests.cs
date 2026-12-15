@@ -537,4 +537,32 @@ public sealed class RunwayAutomationIntegrationTests
         Assert.Equal(ClearanceStatus.Interrupted, sim.Clearances.Current.Status);
         Assert.Equal(RunwayStatus.Unknown, sim.Runway.Inspect("ZBAD", "17L", Start.AddSeconds(5)));
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BackupRebindWithdrawsAuthorityButNotPhysicalOccupation(bool alreadyOnRunway)
+    {
+        var gate = new RunwaySafetyGate();
+        var sim = Resume(gate, FlightPhase.TaxiOut, true);
+        Authorize(sim, ClearanceKind.Cross, Origin);
+        if (alreadyOnRunway)
+        {
+            Frame(sim, 1, 10, FlightMilestoneKind.CrossingStarted);
+            Assert.Equal(ClearanceStatus.Executing, sim.Clearances.Current!.Status);
+        }
+        var when = Start.AddSeconds(1);
+        var inputs = sim.Session.Inputs;
+        var prior = inputs.Observe(when);
+        inputs.Publish(FlightSource.AircraftAdapter, prior.Sample, when);
+        inputs.Publish(FlightSource.AircraftAdapter, null, when);
+        Assert.Same(prior.Sample, inputs.Observe(when).Sample);
+        Assert.Equal(prior.SourceRevision, inputs.Observe(when).SourceRevision);
+
+        if (alreadyOnRunway) Frame(sim, 2, 12);
+        else Frame(sim, 2, 12, FlightMilestoneKind.CrossingStarted);
+        Assert.Equal(ClearanceStatus.Interrupted, sim.Clearances.Current!.Status);
+        Assert.Equal(RunwayStatus.Occupied, gate.Inspect("ZBAD", "17L", Start.AddSeconds(2)));
+        Assert.True(sim.Clearances.BlocksHandoff);
+    }
 }

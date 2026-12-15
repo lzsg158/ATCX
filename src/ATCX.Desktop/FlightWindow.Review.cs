@@ -88,7 +88,14 @@ public partial class FlightWindow
     private NavigationEvidence CurrentPlan()
     {
         var now = DateTimeOffset.UtcNow;
-        return AssessNavigation(now, session!.Inputs.Observe(now)).Review.Evidence;
+        var decision = AssessNavigation(now, session!.Inputs.Observe(now));
+        // Assess builds a fresh record every tick. Keep the original identity only
+        // within the exact same review, source revision, seat and session.
+        if (SameRouteScope() && decision.Review.Evidence == session.Navigation &&
+            decision.Status is CompatibilityStatus.MatchingRoute or CompatibilityStatus.MatchingLegs)
+            decision = decision with { Review = decision.Review with { Evidence = session.Navigation } };
+        if (verticalEvidenceSource is ATCX.Core.Vertical.SimulatorVerticalSource live) live.Review(decision);
+        return decision.Review.Evidence;
     }
 
     private NavigationCompatibility AssessNavigation(DateTimeOffset now, FlightObservation observation)

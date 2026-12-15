@@ -104,7 +104,8 @@ public sealed partial class ClearanceSession
             instruction.Instruction.Kind == kind && instruction.Owner == owner() &&
             instruction.OwnerRevision == ownerRevision() && !handoffPending() && !flight.Unable &&
             !flight.IsHolding && now < instruction.ExpiresAt && sample?.At > instruction.UpdatedAt &&
-            (observation.Mode, observation.SourceRevision) == observedSource;
+            (observation.Mode, observation.SourceRevision) == observedSource &&
+            ReferenceEquals(issuedBinding, observation.Binding);
 
         // A trusted explicit position takes precedence over the assigned strip.
         // With only a report/unknown position, protect the assigned strip but
@@ -138,6 +139,7 @@ public sealed partial class ClearanceSession
     {
         var live = flight.Inputs.Observe(now);
         return live.Sample != null && (live.Mode, live.SourceRevision) == observedSource &&
+            ReferenceEquals(issuedBinding, live.Binding) &&
             runwayLease?.Intact(now) == true && movement?.Kind switch
             {
                 ClearanceKind.Cross => flight.Phase == Current!.Phase && live.Sample.OnGround,

@@ -1,0 +1,96 @@
+name: Dot unified review
+on:
+  push:
+    branches: [feature/dot-unified-review]
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FOCUS: >-
+        SimulatedChannelDirectoryTests ProcedureChainTests ActiveSceneryFacilityTests GroundPlannerBoundaryTests
+        SimulatorVerticalSourceTests AutomaticSeatControllerTests SeatVoiceBoundaryTests JointTrafficRebindTests
+        VoiceReadbackOrderingTests LocalAtmosphereTests ReceiverLifecycleBoundaryTests SupervisedSeatTests
+        SimulatedCityAnnouncerTests SimulatedCityBoundaryIndexTests CityAdvisoryIsolationTests CityBoundarySnapshotTests
+        ProfileRecoveryVersionTests SimulatedCityTransitTests TransitIsolationTests ReviewedRouteDistanceTests
+        RouteMeasurementIsolationTests ReviewedRouteControllerTests RouteRebindIsolationTests
+        TrafficProAuthenticationTests JointGroundTrafficRecoveryTests AltitudeAuthorityTests VoiceJointReplayTests
+        RuntimeSourceTests InstructorSimulationControllerTests JointAdvisoryIsolationTests RunwayAutomationIntegrationTests
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify source
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build Release
+        run: dotnet build ATCX.sln -c Release
+      - name: Full regression
+        run: dotnet test ATCX.sln -c Release --no-build -m:1 --logger trx --results-directory "$RUNNER_TEMP/full"
+      - name: Focused regression
+        run: |
+          filter=$(printf 'FullyQualifiedName~%s|' $FOCUS)
+          dotnet test tests/ATCX.Core.Tests -c Release --no-build -m:1 --filter "${filter%|}" --logger trx --results-directory "$RUNNER_TEMP/focused"
+      - name: Validate test results
+        run: |
+          python3 -B - <<'PY'
+          import os, pathlib, xml.etree.ElementTree as ET
+          for group, floor in [('full', 1592), ('focused', 381)]:
+              reports = (pathlib.Path(os.environ['RUNNER_TEMP']) / group).glob('*.trx')
+              roots = [ET.parse(file) for file in reports]
+              cases = [case for root in roots for case in root.findall('.//{*}UnitTestResult')]
+              passed = sum(case.get('outcome') == 'Passed' for case in cases)
+              classes = {m.get('className').split('.')[-1] for root in roots for m in root.findall('.//{*}TestMethod')}
+              missing = set(os.environ['FOCUS'].split()) - classes
+              result = f"{os.environ['GITHUB_SHA']} {group}: {passed}/{len(cases)} passed"
+              print(result)
+              if passed != len(cases) or passed < floor or missing:
+                  raise SystemExit(f'Failed, skipped or missing tests. Missing suites: {sorted(missing)}')
+              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+                  print(result, file=summary)
+          PY
+      - name: Offline Python tests
+        run: |
+          python3 -B - <<'PY'
+          import unittest
+          for root in ['tools/voice-evaluation', 'installer', 'release', 'tools/acceptance']:
+              tests = unittest.TestLoader().discover(root)
+              result = unittest.TextTestRunner(verbosity=2).run(tests)
+              if not result.wasSuccessful() or result.skipped or not result.testsRun:
+                  raise SystemExit(f'Failed, skipped or empty suite: {root}')
+          PY
+      - name: City boundary importer checks
+        shell: bash
+        run: |
+          dotnet build tools/ATCX.CityBoundaryImport -c Release -m:1 -p:UseSharedCompilation=false
+          python3 -B tools/ATCX.CityBoundaryImport/test_import.py 2>&1 | tee "$RUNNER_TEMP/import-tests"
+          grep -Eq '^Ran [1-9][0-9]* tests? in ' "$RUNNER_TEMP/import-tests"
+          grep -Fx 'OK' "$RUNNER_TEMP/import-tests"
+
+  windows-offline:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify source
+        run: if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Unexpected checkout' }
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Windows WPF offline smoke
+        run: |
+          dotnet run --project tests/ATCX.Desktop.Smoke -c Release | Tee-Object -Variable smoke
+          if ($LASTEXITCODE -ne 0) { throw 'WPF offline smoke failed' }
+          foreach ($marker in 'WPF session,', 'Desktop vertical source', 'same-frame city,', 'runtime source registrations,') {
+            if (!($smoke -match "^PASS: $marker")) { throw "Missing smoke evidence: $marker" }
+          }

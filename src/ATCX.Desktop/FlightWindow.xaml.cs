@@ -106,13 +106,21 @@ public partial class FlightWindow : Window
 
     public void Publish(FlightSample? sample) => Publish(sample, null, false);
 
-    internal void Publish(FlightSample? sample, SimulatorNavigation? gps, bool phaseHint)
+    internal ATCX.Core.Traffic.SeatTraffic? ReadVerticalTraffic(DateTimeOffset now) => session?.ObserveTraffic(now);
+
+    internal void Publish(FlightSample? sample, SimulatorNavigation? gps, bool phaseHint,
+        double? indicatedSpeedKnots = null, ATCX.Core.Acc.GeoPoint? position = null)
     {
         var now = DateTimeOffset.UtcNow;
         var inputs = session?.Inputs ?? standbyInputs;
         if (sample is null) driver?.Recorder.TrafficUnavailable(now);
         inputs.Publish(FlightSource.Simulator, sample, now);
         SyncSimulator(inputs, now);
+        if (verticalEvidenceSource is SimulatorVerticalSource live)
+            live.Publish(inputs.Observe(now), sample, indicatedSpeedKnots);
+        routePosition = sample is not null && ReferenceEquals(sample, latest) && gps is not null && position is not null
+            ? new(sample, gps, position) : null;
+        if (routePosition is null && reviewedRoute is not null) WithdrawRoute();
         if (sample is null || !ReferenceEquals(sample, latest)) return;
         var source = sample.Simulator;
         if (source?.CanCorrelate != true) return;
@@ -128,6 +136,7 @@ public partial class FlightWindow : Window
         if (changed)
         {
             observedRevision = revision;
+            SuspendCityTrack();
             reviewNotBefore = sample?.At ?? now;
             comparisonRequest++;
             comparison = null;
@@ -231,6 +240,9 @@ public partial class FlightWindow : Window
     private async Task StopFlightAsync()
     {
         clock.Stop();
+        ResetCityTrack();
+        routePosition = null;
+        WithdrawRoute();
         StopVoice();
         var now = DateTimeOffset.UtcNow;
         // Ending a session withdraws authority; unconfirmed runway motion remains protected.
@@ -372,9 +384,11 @@ public partial class FlightWindow : Window
         driver.Automation.Clearances.RetryAltitudeAuditPersistence(now);
         var call = driver.Tick(now, Selected);
         SynchronizeVoice(now);
+        CheckCityTrack(now);
         if (call is not null) Display(call);
         ShowTraffic();
         ShowVertical(now);
+        ShowRouteDistance(now);
     }
 
     private void ShowVertical(DateTimeOffset now)
@@ -393,6 +407,19 @@ public partial class FlightWindow : Window
                 VerticalAdvisoryStatus.NotApplicable => zh ? "当前阶段不适用。" : "Not applicable at this phase.",
                 _ => zh ? "数据未核验；继续报告与协调。" : "Unverified data; continue reporting and coordination."
             };
+        if (verticalEvidenceSource is SimulatorVerticalSource live && session is not null)
+        {
+            var observed = session.Inputs.Observe(now);
+            if (observed.Sample is { OnGround: false } sample &&
+                live.IndicatedSpeed(observed, now) is double ias)
+            {
+                state += $" ALT {sample.AltitudeFeet:0} ft · VS {sample.VerticalSpeedFpm:+0;-0;0} fpm · IAS {ias:0} kt.";
+                if (!vertical.TrustedInputs)
+                    state += zh ? " 仅实测值，未核验垂直计划。" : " Measurements only; vertical plan unverified.";
+            }
+            else if (observed.Sample is not { OnGround: true })
+                state += zh ? " 缺少同帧模拟器空中数据。" : " No correlated airborne simulator data.";
+        }
         if (vertical.Compliance.Cruise?.DeviationFeet is { } deviation)
             state += zh ? $" 巡航偏差 {deviation:+0.#;-0.#;0} ft。" : $" Cruise deviation {deviation:+0.#;-0.#;0} ft.";
         if (vertical.Tod?.EstimatedTopOfDescentNm is { } nm)

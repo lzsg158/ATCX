@@ -23,6 +23,7 @@
    <RowDefinition Height="*"/><RowDefinition Height="Auto"/>
   </Grid.RowDefinitions>
   <DockPanel>
+   <Button DockPanel.Dock="Right" x:Name="OpenRuntimeSources" Content="数据源检查 / Sources" Click="ShowRuntimeSources"/>
    <ComboBox x:Name="Locale" DockPanel.Dock="Right" SelectedIndex="0" Padding="10,6" SelectionChanged="SwitchLanguage">
     <ComboBoxItem Content="普通话"/><ComboBoxItem Content="International English"/>
    </ComboBox>
@@ -51,9 +52,16 @@
    </StackPanel>
    <DockPanel Margin="0,6,0,0">
     <Button Content="核对机载快照" Click="LoadReview" ToolTip="导入 ATCX 核对 JSON，需与当前航班匹配且不超过 15 分钟。非机模直连。"/>
+    <Button x:Name="ReviewRouteButton" Content="核对航程" Click="ReviewRoute" ToolTip="独立核对直线航段和目的地标高。仅供模拟估算，非许可。"/>
     <Button Content="撤销快照" Click="ResetReview"/>
     <Button Content="导出诊断" Click="ExportDiagnostic" ToolTip="仅保存当前模拟状态和核对结果，不含账号和航路文本。"/>
     <TextBlock x:Name="ReviewStatus" TextWrapping="Wrap" Text="无有效机载快照"/>
+   </DockPanel>
+   <DockPanel Margin="0,5,0,0">
+    <Button x:Name="CityImport" Content="导入市界 · SIM" Click="LoadCityBoundaries"
+      ToolTip="仅限训练：按导入的 GeoJSON 市界进行普通话区调提示，不改变管制权或 COM。开始航班前导入。"/>
+    <Button x:Name="CityClear" Content="停用" Click="ClearCityBoundaries" ToolTip="撤销市界和本次播报"/>
+    <TextBlock x:Name="CityStatus" Text="逐城区调未启用 · 仅供模拟，不调谐 COM" TextTrimming="CharacterEllipsis"/>
    </DockPanel>
    <TextBlock TextTrimming="CharacterEllipsis" x:Name="PlanInfo" Margin="0,6" Text="未加载计划，可直接按机组报告训练。"/>
    <WrapPanel Margin="0,4">
@@ -73,6 +81,7 @@
    <StackPanel>
    <TextBlock x:Name="Summary" Text="等待开始  /  STANDBY" TextWrapping="Wrap" Foreground="#A5F3FC" FontWeight="SemiBold"/>
     <TextBlock x:Name="TrafficStatus" TextWrapping="Wrap" Foreground="#FCD48A"/>
+    <TextBlock x:Name="RouteDistanceStatus" TextWrapping="Wrap" Foreground="#A5F3FC"/>
     <TextBlock x:Name="VerticalStatus" Text="垂直监控待机 / Vertical advisory standby" TextWrapping="Wrap"
       Margin="0,4,0,0" Foreground="#FCD48A"/>
    </StackPanel>

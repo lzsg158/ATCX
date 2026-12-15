@@ -40,6 +40,15 @@ public sealed partial class VoiceReadbackBridge
 {
     private readonly IVoiceReadbackController? reviewer;
     private VoiceReadbackTicket? pending;
+    private CancellationTokenSource? checking;
+
+    private void Supersede()
+    {
+        pending = null;
+        // Private veto only: no provider callbacks are registered on this token.
+        checking?.Cancel();
+    }
+
     private long generation = -1, generationFloor, lastSequence = -1;
     private string? sessionId;
     public SimulationControllerDriver Driver { get; }
@@ -56,7 +65,7 @@ public sealed partial class VoiceReadbackBridge
     {
         if (generation < generationFloor) return null;
         generationFloor = generation;
-        pending = null;
+        Supersede();
         if (sessionId is not null && (string.IsNullOrWhiteSpace(sessionId) || sessionId.Length > 128))
             return null;
         if (generation != this.generation)
@@ -78,7 +87,7 @@ public sealed partial class VoiceReadbackBridge
         if (liveGeneration > generationFloor)
         {
             generationFloor = liveGeneration;
-            pending = null;
+            Supersede();
         }
         return ticket is not null && ReferenceEquals(ticket, pending) && liveGeneration == ticket.Generation;
     }
@@ -96,13 +105,15 @@ public sealed partial class VoiceReadbackBridge
     public VoiceReadbackReply Submit(VoiceReadbackTicket? ticket, long generation,
         SpeechRecognitionResult result, Language language, DateTimeOffset now)
     {
-        // A partial must not use the ticket, request a repeat, or reach the driver.
-        if (!result.IsFinal) return new(false, false, "");
+        // The host generation is authoritative even on a partial. In a bound session
+        // every update has its own sequence, as in ContinuousSpeechSession and VoiceTransport.
         if (!Bound(ticket, generation) || ticket is null ||
             result.SessionId != ticket.SessionId || result.Sequence <= lastSequence ||
             result.Timestamp < ticket.CapturedAt || result.Timestamp > now)
-            return Coordinate(language);
+            return result.IsFinal ? Coordinate(language) : new(false, false, "");
         lastSequence = result.Sequence;
+        // A partial advances ordering only. Never consume the ticket, prompt or reach Core.
+        if (!result.IsFinal) return new(false, false, "");
         return Verify(ticket, generation, AviationPhraseParser.Parse(result), language, now);
     }
 
@@ -117,11 +128,21 @@ public sealed partial class VoiceReadbackBridge
         if (!Bound(ticket, generation) || ticket is null ||
             !Enum.IsDefined(language) || now < ticket.CapturedAt) return Coordinate(language);
         pending = null;
-        var issued = ticket.Issued;
+        // A synchronous evidence provider can re-enter this serialized loop. A new
+        // capture (even on this channel) or newer generation vetoes the old attempt.
+        using var attempt = new CancellationTokenSource();
+        checking = attempt;
+        try { return Review(ticket.Issued, phrase, language, now, attempt.Token); }
+        finally { checking = null; }
+    }
+
+    private VoiceReadbackReply Review(ClearanceRecord issued, AviationPhrase? phrase, Language language,
+        DateTimeOffset now, CancellationToken superseded)
+    {
         var control = Driver.Automation.Clearances;
         if (!Current(issued, now) || reviewer is null) return Coordinate(language);
         control.Refresh(now); // Stale source/route/reservation/seat? Do not even request an old repeat.
-        if (!Current(issued, now)) return Coordinate(language);
+        if (superseded.IsCancellationRequested || !Current(issued, now)) return Coordinate(language);
 
         // Record equality covers Kind, Route, AltitudeFeet and Runway, including
         // nulls. Frequency, station and FL have no corresponding core fields. Never
@@ -133,14 +154,14 @@ public sealed partial class VoiceReadbackBridge
         {
             var reply = Coordinate(language);
             OnMismatch(issued, phrase, language, now, ref reply);
-            return reply;
+            return superseded.IsCancellationRequested ? Coordinate(language) : reply;
         }
 
         OperationalContext? context;
         try { context = reviewer.ReviewReadback(control.Flight, issued, now); }
         catch (Exception) { return Coordinate(language); }
-        if (context?.Authority != AuthorityMode.AuthorizedSimulation || !Current(issued, now) ||
-            !control.TryReadback(issued.Id, phrase.Callsign, echo, context, now))
+        if (superseded.IsCancellationRequested || context?.Authority != AuthorityMode.AuthorizedSimulation ||
+            !Current(issued, now) || !control.TryReadback(issued.Id, phrase.Callsign, echo, context, now, superseded))
             return Coordinate(language);
 
         // ClearanceRecovery emits the authoritative acceptance on the next heartbeat.

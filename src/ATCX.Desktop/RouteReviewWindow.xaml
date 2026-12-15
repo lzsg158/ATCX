@@ -1,0 +1,35 @@
+<Window x:Class="ATCX.Desktop.RouteReviewWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="模拟航程核对 / Route estimate"
+ Width="580" Height="610" MinWidth="460" MinHeight="440" WindowStartupLocation="CenterOwner">
+ <ScrollViewer VerticalScrollBarVisibility="Auto">
+  <StackPanel Margin="22">
+   <TextBlock x:Name="Identity" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
+   <TextBlock Text="仅估算已核对的直线航段。GPS 下一点不证明完整机载航路，非下降或航路许可。"
+       Margin="0,8" TextWrapping="Wrap"/>
+   <TextBox x:Name="Chain" IsReadOnly="True" FontFamily="Consolas" Height="130" VerticalScrollBarVisibility="Auto"/>
+   <TextBlock Text="独立核对：目的地 ICAO / 标高（ft）" Margin="0,10,0,4"/>
+   <StackPanel Orientation="Horizontal">
+    <TextBox x:Name="Airport" Width="90" MaxLength="4" CharacterCasing="Upper"/>
+    <TextBox x:Name="Elevation" Width="100" MaxLength="8" Margin="12,0"/>
+   </StackPanel>
+   <TextBlock Text="航路和标高来源 / 资料版本" Margin="0,10,0,4"/>
+   <StackPanel Orientation="Horizontal">
+    <TextBox x:Name="SourceName" Width="245" MaxLength="140"/>
+    <TextBox x:Name="SourceVersion" Width="120" MaxLength="64" Margin="12,0"/>
+   </StackPanel>
+   <TextBlock Text="生效 / 失效时间（UTC，yyyy-MM-dd HH:mm）" Margin="0,10,0,4"/>
+   <StackPanel Orientation="Horizontal">
+    <TextBox x:Name="Effective" Width="175" MaxLength="16"/>
+    <TextBox x:Name="Expires" Width="175" MaxLength="16" Margin="12,0"/>
+   </StackPanel>
+   <CheckBox x:Name="Confirmed" Margin="0,16,0,4">
+    <TextBlock Text="我已逐点核对当前模拟航路、直线航段、目的地标高和来源有效期。无等待、矢量、弧线或断点。" TextWrapping="Wrap"/>
+   </CheckBox>
+   <TextBlock x:Name="Problem" Foreground="DarkRed" TextWrapping="Wrap" Margin="0,4"/>
+   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+    <Button Content="取消" IsCancel="True" Padding="12,5"/>
+    <Button Content="仅显示估算" Click="Confirm" Padding="12,5" Margin="12,0,0,0"/>
+   </StackPanel>
+  </StackPanel>
+ </ScrollViewer>
+</Window>

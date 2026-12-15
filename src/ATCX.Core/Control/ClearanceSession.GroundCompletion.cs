@@ -7,7 +7,6 @@ public sealed partial class ClearanceSession
 {
     private bool requireGroundEndpoints;
     internal void RequireGroundEndpoints() => requireGroundEndpoints = true;
-    private object? issuedGroundBinding;
     private (ClearanceRecord Active, FlightObservation Stop)? groundEndpoint;
 
     // Only FlightAutomation's ordered, mailbox-bound milestone path supplies an endpoint.
@@ -35,7 +34,7 @@ public sealed partial class ClearanceSession
     private bool BoundStop(FlightObservation live, DateTimeOffset now) =>
         live is { Mode: TrackingMode.Simulator, Binding: not null,
             Sample: { Simulator.CanCorrelate: true, OnGround: true, GroundSpeedKnots: <= 1 } sample } &&
-        ReferenceEquals(issuedGroundBinding, live.Binding) && MatchesGroundSource(live, now) &&
+        ReferenceEquals(issuedBinding, live.Binding) && MatchesGroundSource(live, now) &&
         sample.IsUsable(now) && now - sample.At <= TimeSpan.FromSeconds(3);
 
     private bool GroundCompletionAllowed(ClearanceRecord active, DateTimeOffset now)
@@ -45,7 +44,7 @@ public sealed partial class ClearanceSession
         // Legacy untagged rehearsal frames only. A tagged but uncorrelatable simulator
         // (including missing load events) is never granted this compatibility path.
         if (!requireGroundEndpoints && live is { Mode: TrackingMode.Simulator, Sample.Simulator: null } &&
-            ReferenceEquals(issuedGroundBinding, live.Binding) && MatchesGroundSource(live, now)) return true;
+            ReferenceEquals(issuedBinding, live.Binding) && MatchesGroundSource(live, now)) return true;
         return groundEndpoint is { } proof && ReferenceEquals(proof.Active, active) &&
             BoundStop(live, now) && live.LastGroundMotion == proof.Stop.LastGroundMotion &&
             now - proof.Stop.Sample!.At <= TimeSpan.FromSeconds(3);

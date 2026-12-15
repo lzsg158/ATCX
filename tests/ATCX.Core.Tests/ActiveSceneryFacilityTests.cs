@@ -77,6 +77,12 @@ public sealed class ActiveSceneryFacilityTests
 
     [Theory]
     [InlineData("missing")]
+    [InlineData("missing-path")]
+    [InlineData("missing-hold-row")]
+    [InlineData("path-number")]
+    [InlineData("path-designator")]
+    [InlineData("parking-name")]
+    [InlineData("parking-suffix")]
     [InlineData("count")]
     [InlineData("parent")]
     [InlineData("duplicate")]
@@ -92,6 +98,12 @@ public sealed class ActiveSceneryFacilityTests
         var f=Frames();
         switch(error)
         {
+            case "missing-path": f=f.Where((_,i)=>i!=4).ToArray(); break;
+            case "missing-hold-row": f=f.Where((_,i)=>i!=3).ToArray(); break;
+            case "path-number": U(f[4],60,45); break;
+            case "path-designator": U(f[4],64,7); break;
+            case "parking-name": U(f[6],44,38); break;
+            case "parking-suffix": U(f[6],48,uint.MaxValue); break;
             case "missing": f=f[..^1]; break;
             case "count": U(f[2],36,1); break;
             case "parent": U(f[2],20,99); break;
@@ -107,6 +119,95 @@ public sealed class ActiveSceneryFacilityTests
         var result=Read(f);
         Assert.Equal(AirportFacilityStatus.Incomplete,result.Status);
         Assert.Null(result.Snapshot);
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(4, true)]
+    [InlineData(0, false)]
+    [InlineData(2, false)]
+    [InlineData(5, false)]
+    [InlineData(6, false)]
+    [InlineData(7, false)]
+    [InlineData(8, false)]
+    public void ParkingConnectivityUsesOnlyTaxiAndPath(int type, bool connected)
+    {
+        var f = Frames();
+        U(f[5],44,0); // Stand 0 -> normal point 0; only path 0 leads to hold point 1.
+        U(f[4],40,(uint)type);
+        var snapshot = Read(f.Reverse().ToArray()).Snapshot!;
+        var report = snapshot.GroundDiagnostics;
+        Assert.Equal(1, Assert.Single(report.HoldPointIndices));
+        Assert.Equal(connected, report.ParkingIndicesWithoutHoldConnection.Count == 0);
+        if (!connected) Assert.Equal(0, Assert.Single(report.ParkingIndicesWithoutHoldConnection));
+        Assert.False(snapshot.OperationallyVerified);
+    }
+
+    [Fact]
+    public void MissingHoldOrZeroWidthNeverProducesConnectivityOrApproval()
+    {
+        var f = Frames();
+        U(f[5],44,0);
+        F(f[4],56,0);
+        var first = Read(f).Snapshot!;
+        Assert.Single(first.GroundDiagnostics.ParkingIndicesWithoutHoldConnection);
+        F(f[4],56,20); U(f[3],40,1);
+        var second = Read(f).Snapshot!;
+        Assert.Empty(second.GroundDiagnostics.HoldPointIndices);
+        Assert.Single(second.GroundDiagnostics.ParkingIndicesWithoutHoldConnection);
+        Assert.False(second.OperationallyVerified);
+        Assert.Single(first.GroundDiagnostics.HoldPointIndices);
+    }
+
+    [Theory]
+    [InlineData(18, 1, 0)]
+    [InlineData(36, 2, 0)]
+    [InlineData(18, 2, null)]
+    [InlineData(0, 0, null)]
+    [InlineData(17, 1, null)]
+    public void OnlyUniqueExplicitRunwayEndsLinkToTheCurrentCapture(int number, int designator, int? expected)
+    {
+        var f = Frames();
+        U(f[4],40,2); U(f[4],60,(uint)number); U(f[4],64,(uint)designator);
+        var snapshot = Read(f).Snapshot!;
+        var link = Assert.Single(snapshot.GroundDiagnostics.RunwayLinks);
+        Assert.Equal(0, link.PathIndex);
+        Assert.Equal(expected, link.RunwayIndex);
+        Assert.False(snapshot.OperationallyVerified);
+        Assert.Null(snapshot.VerifiedSceneryPackage);
+        var json = System.Text.Json.JsonSerializer.SerializeToElement(snapshot);
+        Assert.Equal(0,json.GetProperty("GroundDiagnostics").GetProperty("RunwayLinks")[0].GetProperty("PathIndex").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(37, 4)]
+    [InlineData(44, 5)]
+    [InlineData(44, 6)]
+    public void CompassRunwaysWaterAndLetterDesignatorsAndGateZRemainDiagnostic(int number, int designator)
+    {
+        var f = Frames();
+        U(f[1],68,(uint)number); U(f[1],72,(uint)designator);
+        U(f[4],40,2); U(f[4],60,(uint)number); U(f[4],64,(uint)designator);
+        U(f[6],40,15); U(f[6],44,37); U(f[6],48,37);
+        var result = Read(f);
+        Assert.Equal(AirportFacilityStatus.CapturedUnverified,result.Status);
+        var capture = Assert.IsType<ActiveSceneryAirportSnapshot>(result.Snapshot);
+        Assert.Equal(0,Assert.Single(capture.GroundDiagnostics.RunwayLinks).RunwayIndex);
+        Assert.Equal(37,Assert.Single(capture.Parking).Suffix);
+        Assert.False(capture.OperationallyVerified);
+    }
+
+    [Fact]
+    public void DuplicateRunwayNamesDoNotResolveByProximityOrPacketOrder()
+    {
+        var f = Frames();
+        U(f[4],40,2); U(f[4],60,18); U(f[4],64,1);
+        U(f[0],64,2); U(f[1],36,2);
+        var duplicate = Frame(79,22,10,1,1,2,f[1][40..]);
+        D(duplicate,40,39.51);
+        var capture = Read([duplicate, ..f]).Snapshot!;
+        Assert.Null(Assert.Single(capture.GroundDiagnostics.RunwayLinks).RunwayIndex);
+        Assert.False(capture.OperationallyVerified);
     }
 
     [Fact]
@@ -208,6 +309,163 @@ public sealed class ActiveSceneryFacilityTests
         var result=await pending.WaitAsync(TimeSpan.FromSeconds(6));
         Assert.Equal(AirportFacilityStatus.SourceChanged,result.Status);
         Assert.Null(result.Snapshot);
+    }
+
+    private const string Pack = "TEST-SCENERY|1.0|10";
+    private const string Counts = "1/2/3/1/1";
+
+    private static byte[][] ReviewedRows(uint request)
+    {
+        var f = Frames(request);
+        U(f[0],72,3); // airport N_TAXI_PATHS
+        U(f[4],36,3); U(f[5],36,3);
+        var runway = f[4][40..];
+        U(runway,0,2); U(runway,20,18); U(runway,24,1);
+        return [..f,Frame(request,22,10,16,2,3,runway)];
+    }
+
+    private static async Task<ActiveSceneryAirportSnapshot> Acquire(SimConnectNativeClient client,
+        FakeNative native, Action<byte[][]>? alter = null)
+    {
+        var pending = client.CaptureAirportFacilitiesAsync("ZBAD");
+        var request = await native.Ticket();
+        var f = ReviewedRows(request);
+        alter?.Invoke(f);
+        native.Emit([..f,End(request)]);
+        return Assert.IsType<ActiveSceneryAirportSnapshot>((await pending.WaitAsync(TimeSpan.FromSeconds(6))).Snapshot);
+    }
+
+    [Fact]
+    public async Task LocalComparisonRequiresThisClientAndThisRequestEvenForIdenticalContents()
+    {
+        var native = new FakeNative();
+        await using var client = new SimConnectNativeClient(native);
+        await client.StartAsync();
+        var first = await Acquire(client,native);
+        var expected = Read(ReviewedRows(79)).Snapshot!;
+        FacilityComparison Compare(ActiveSceneryAirportSnapshot capture) =>
+            client.CompareAirportReference(capture,"ZBAD",Pack,Pack,expected.Fingerprint,Counts);
+        Assert.Equal(Counts,first.GroundReviewCounts);
+        Assert.Equal(FacilityComparison.NotCurrent,Compare(expected));
+        Assert.Equal(FacilityComparison.MatchesOperatorReference,Compare(first));
+        Assert.True(client.HasCurrentAirportComparison(first,"ZBAD",Pack));
+        Assert.False(first.OperationallyVerified);
+        Assert.Null(first.VerifiedSceneryPackage);
+        var second = await Acquire(client,native);
+        Assert.Equal(first.Fingerprint,second.Fingerprint);
+        Assert.NotEqual(first.RequestId,second.RequestId);
+        Assert.False(client.HasCurrentAirportComparison(first,"ZBAD",Pack));
+        Assert.Equal(FacilityComparison.NotCurrent,Compare(first));
+        Assert.Equal(FacilityComparison.MatchesOperatorReference,Compare(second));
+        Assert.False(client.HasCurrentAirportComparison(second,"ZBAD",Pack+"1"));
+        Assert.False(client.HasCurrentAirportComparison(second,"ZBAD",Pack));
+        Assert.Equal(FacilityComparison.NotCurrent,Compare(second));
+
+        var foreign = new FakeNative();
+        await using var other = new SimConnectNativeClient(foreign);
+        await other.StartAsync();
+        var elsewhere = await Acquire(other,foreign);
+        var third = await Acquire(client,native);
+        Assert.Equal(third.Fingerprint,elsewhere.Fingerprint);
+        Assert.Equal(FacilityComparison.NotCurrent,Compare(elsewhere));
+        Assert.Equal(FacilityComparison.MatchesOperatorReference,Compare(third));
+        client.ClearAirportComparison();
+        Assert.Equal(FacilityComparison.NotCurrent,Compare(third));
+    }
+
+    [Theory]
+    [InlineData("airport",FacilityComparison.IdentityMismatch)]
+    [InlineData("version",FacilityComparison.IdentityMismatch)]
+    [InlineData("priority",FacilityComparison.IdentityMismatch)]
+    [InlineData("relabel",FacilityComparison.IdentityMismatch)]
+    [InlineData("blank",FacilityComparison.IdentityMismatch)]
+    [InlineData("counts",FacilityComparison.ContentMismatch)]
+    [InlineData("sha",FacilityComparison.ContentMismatch)]
+    [InlineData("width",FacilityComparison.ContentMismatch)]
+    [InlineData("parking",FacilityComparison.ContentMismatch)]
+    public async Task EarlierMatchIsRevokedByReferenceMismatch(string issue, FacilityComparison expected)
+    {
+        var native = new FakeNative();
+        await using var client = new SimConnectNativeClient(native);
+        await client.StartAsync();
+        var capture = await Acquire(client,native);
+        Assert.Equal(FacilityComparison.MatchesOperatorReference,
+            client.CompareAirportReference(capture,"ZBAD",Pack,Pack,capture.Fingerprint,Counts));
+        var rows = ReviewedRows(79);
+        if (issue == "width") F(rows[1],64,70);
+        if (issue == "parking") F(rows[6],64,35);
+        var fingerprint = issue == "sha" ? new string('0',64) : Read(rows).Snapshot!.Fingerprint;
+        var identity = issue switch { "blank" => "TEST-SCENERY||", "relabel" => "OTHER|1.0|10", _ => Pack };
+        var current = issue switch { "version" => "TEST-SCENERY|2.0|10", "priority" => "TEST-SCENERY|1.0|11", _ => identity };
+        Assert.Equal(expected,client.CompareAirportReference(capture,
+            issue == "airport" ? "ZSJN" : "ZBAD",identity,current,fingerprint,issue == "counts" ? "1/2/3/1/0" : Counts));
+        Assert.False(client.HasCurrentAirportComparison(capture,"ZBAD",Pack));
+        Assert.Equal(FacilityComparison.NotCurrent,client.CompareAirportReference(capture,
+            "ZBAD",Pack,Pack,capture.Fingerprint,Counts));
+    }
+
+    [Theory]
+    [InlineData(0,0,true)]
+    [InlineData(299,299,true)]
+    [InlineData(-1,20,false)]
+    [InlineData(300,299,false)]
+    [InlineData(299,300,false)]
+    public void OperatorMatchExpiresOnEitherClock(int age, int elapsed, bool expected) =>
+        Assert.Equal(expected,SimConnectNativeClient.ComparisonFresh(TimeSpan.FromSeconds(age),TimeSpan.FromSeconds(elapsed)));
+
+    [Theory]
+    [InlineData("unlinked-runway")]
+    [InlineData("no-hold")]
+    [InlineData("disconnected-stand")]
+    [InlineData("collapsed-width")]
+    [InlineData("unnamed-taxi")]
+    public async Task MatchingDigestCannotPromoteIncompleteGroundEvidence(string issue)
+    {
+        var native = new FakeNative();
+        await using var client = new SimConnectNativeClient(native);
+        await client.StartAsync();
+        var capture = await Acquire(client,native,f =>
+        {
+            switch (issue)
+            {
+                case "unlinked-runway": U(f[^1],60,12); break;
+                case "no-hold": U(f[3],40,1); break;
+                case "disconnected-stand": F(f[5],56,0); break;
+                case "collapsed-width": F(f[4],56,0); break;
+                case "unnamed-taxi": f[7][40] = 0; break;
+            }
+        });
+        Assert.Equal(FacilityComparison.IncompleteGround,client.CompareAirportReference(capture,
+            "ZBAD",Pack,Pack,capture.Fingerprint,capture.GroundReviewCounts));
+        Assert.False(client.HasCurrentAirportComparison(capture,"ZBAD",Pack));
+        Assert.False(capture.OperationallyVerified);
+    }
+
+    [Theory]
+    [InlineData("reload")]
+    [InlineData("disconnect")]
+    [InlineData("invalid-request")]
+    public async Task SessionInvalidationRetiresAnyComparison(string issue)
+    {
+        var native = new FakeNative();
+        await using var client = new SimConnectNativeClient(native);
+        await client.StartAsync();
+        var capture = await Acquire(client,native);
+        Assert.Equal(FacilityComparison.MatchesOperatorReference,
+            client.CompareAirportReference(capture,"ZBAD",Pack,Pack,capture.Fingerprint,Counts));
+        if (issue == "reload")
+        {
+            var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            client.SourceChanged += (_,_) => changed.TrySetResult();
+            var reload = new byte[24]; U(reload,0,24); U(reload,8,6); U(reload,16,102);
+            native.Emit([reload]);
+            await changed.Task.WaitAsync(TimeSpan.FromSeconds(6));
+        }
+        else if (issue == "disconnect") await client.DisposeAsync();
+        else Assert.Null((await client.CaptureAirportFacilitiesAsync("?")).Snapshot);
+        Assert.False(client.HasCurrentAirportComparison(capture,"ZBAD",Pack));
+        Assert.Equal(FacilityComparison.NotCurrent,
+            client.CompareAirportReference(capture,"ZBAD",Pack,Pack,capture.Fingerprint,Counts));
     }
 
     private sealed class FakeNative : ISimConnectNativeApi

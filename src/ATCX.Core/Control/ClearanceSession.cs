@@ -39,6 +39,7 @@ public sealed partial class ClearanceSession
     private readonly RunwaySafetyGate? sharedGate;
     private NavigationEvidence? issuedNavigation;
     private (TrackingMode Mode, long Revision) observedSource;
+    private object? issuedBinding;
     private Func<DateTimeOffset, bool>? validateReservation;
     private Action<DateTimeOffset>? releaseReservation;
     private DateTimeOffset? lastEvent;
@@ -112,19 +113,26 @@ public sealed partial class ClearanceSession
     }
 
     public bool TryReadback(long id, string callsign, ClearanceInstruction echo, OperationalContext? context,
-        DateTimeOffset now)
+        DateTimeOffset now) => TryReadback(id, callsign, echo, context, now, CancellationToken.None);
+
+    /// <summary>A superseded request can veto but never grant a readback during synchronous evidence review.</summary>
+    public bool TryReadback(long id, string callsign, ClearanceInstruction echo, OperationalContext? context,
+        DateTimeOffset now, CancellationToken superseded)
     {
-        var accepted = TrackAltitude(AltitudeAction.Readback, id, echo, now, ReadbackCore(id, callsign, echo, context, now));
+        var accepted = TrackAltitude(AltitudeAction.Readback, id, echo, now,
+            ReadbackCore(id, callsign, echo, context, now, superseded));
         Recorder?.Readback(now, id, accepted);
         return accepted;
     }
 
     private bool ReadbackCore(long id, string callsign, ClearanceInstruction echo, OperationalContext? context,
-        DateTimeOffset now)
+        DateTimeOffset now, CancellationToken superseded)
     {
-        if (!Targets(id, callsign) || Current!.Status != ClearanceStatus.AwaitingReadback)
+        if (superseded.IsCancellationRequested || !Targets(id, callsign) || Current!.Status != ClearanceStatus.AwaitingReadback)
             return Deny(ClearanceFailure.OutOfOrder);
         if (!Recheck(context, now)) return false;
+        // Recheck can call a route verifier which replaces the input before returning.
+        if (superseded.IsCancellationRequested) return Deny(ClearanceFailure.OutOfOrder);
         if (echo != Current.Instruction)
         {
             OnMismatch();
@@ -368,13 +376,18 @@ public sealed partial class ClearanceSession
         var observation = flight.Inputs.Observe(now);
         var source = (observation.Mode, observation.SourceRevision);
         if (Open && source != observedSource) return false;
+        // A backup can attach and detach between issue and readback without
+        // changing the primary revision. Never carry pending authorization
+        // over that gap. Active taxi endpoints retain their own stop checks.
+        if (Current?.Status == ClearanceStatus.AwaitingReadback &&
+            !ReferenceEquals(issuedBinding, observation.Binding)) return false;
         if (observation.Sample is not { } sample ||
             sample.OnGround != (flight.Phase is FlightPhase.AtStand or FlightPhase.Pushback or
                 FlightPhase.TaxiOut or FlightPhase.TaxiIn)) return false;
         if (!Open)
         {
             observedSource = source;
-            issuedGroundBinding = value.Kind is ClearanceKind.Pushback or ClearanceKind.Taxi ? observation.Binding : null;
+            issuedBinding = observation.Binding;
             groundEndpoint = null;
         }
         if (NeedsNavigation(value) && flight.Navigation?.Compare(Flight) != NavigationMode.MatchingLabels)

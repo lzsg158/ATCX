@@ -144,4 +144,56 @@ public sealed class InstructorSimulationControllerTests
         source.Dispatch(new(old, InstructorAction.Issue, Ground, Review, new(ClearanceKind.HoldPosition)), Tick);
         Assert.Null(Core.Current);
     }
+
+    // Backup attach + detach can happen between two UI polls. The primary
+    // sample and its source revision do not identify that interruption.
+    private void RebindBetweenPulses()
+    {
+        var old = Shown.Observation;
+        session.Inputs.Publish(FlightSource.AircraftAdapter, old.Sample, time);
+        session.Inputs.Publish(FlightSource.AircraftAdapter, null, time);
+        var current = session.Inputs.Observe(time);
+        Assert.Same(old.Sample, current.Sample);
+        Assert.Equal(old.SourceRevision, current.SourceRevision);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ApprovalCannotFollowAnInterruptedMailbox(bool refreshFirst)
+    {
+        var old = Shown;
+        RebindBetweenPulses();
+        if (refreshFirst) Tick();
+        source.Dispatch(new(old, InstructorAction.Issue, Ground, Review, new(ClearanceKind.HoldPosition)), Tick);
+        Assert.Null(Core.Current);
+        Tick();
+        Assert.Null(Core.Current);
+        Issue(); // A fresh human decision on the next live view is still valid.
+    }
+
+    [Fact]
+    public void ReboundInvalidatesInstructorReadbackEvenWithUnchangedPrimarySample()
+    {
+        var ticket = Issue();
+        Decide(InstructorAction.RecheckReadback, Review);
+        RebindBetweenPulses();
+        Tick();
+        Assert.Null(source.ReviewReadback(Flight, ticket.Issued, time));
+        Assert.False(bridge.SubmitText(ticket, 1, Echo, En, time).Accepted);
+        Assert.NotEqual(ClearanceStatus.Active, Core.Current?.Status);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StaleApprovalCannotReachCoreWithOrWithoutAHeartbeat(bool refreshFirst)
+    {
+        var ticket = Issue();
+        Decide(InstructorAction.RecheckReadback, Review);
+        RebindBetweenPulses();
+        if (refreshFirst) Tick();
+        Assert.False(bridge.SubmitText(ticket, 1, Echo, En, time).Accepted);
+        Assert.Equal(ClearanceStatus.Interrupted, Core.Current?.Status);
+    }
 }

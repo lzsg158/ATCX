@@ -46,8 +46,9 @@ public partial class FlightWindow
         foreach (var row in seats)
             assignments.SetSelection(new(row.Position, row.Chinese?.Trim(), row.English?.Trim()));
         radio = new VoiceRadio(assignments);
-        readback = new VoiceReadbackBridge(session!, controller, runwayGate, resumedAt: resumed ? now : null);
+        readback = new VoiceReadbackBridge(session!, StartSeatCoordination(), runwayGate, resumedAt: resumed ? now : null);
         driver = readback.Driver;
+        receivingStation?.Show();
         nextMessage = pendingMessage = pendingDistress = 0;
         drafted = false;
         AckEmergency.IsEnabled = false;
@@ -96,6 +97,7 @@ public partial class FlightWindow
 
     private void StopVoice()
     {
+        StopSeatCoordination();
         AbortListening();
         CancelClearanceSound();
         (controller as InstructorSimulationController)?.Reset();
@@ -157,6 +159,7 @@ public partial class FlightWindow
     {
         if (driver is null) return;
         var live = driver.Automation;
+        receivingStation?.Present(live, (controller as InstructorSimulationController)?.Latest, now);
         var binding = (live.Handoffs.Owner, live.Handoffs.Id);
         if (seatBinding != binding)
         {
@@ -194,6 +197,11 @@ public partial class FlightWindow
         SynchronizeVoice(now);
         var live = driver.Automation;
         var current = live.Clearances.Current;
+        if (receivingStation is not null && routeServices is null && emergencyKey is null &&
+            live.Handoffs.Owner == ControllerPosition.Clearance && contact.Phase == FlightPhase.AtStand)
+            contact = contact with { Message = contact.Message + (Cn
+                ? " 未接入独立航路审核服务，不能自动签发航路许可，请继续报告位置和意向。"
+                : " No independent route service. Automatic route clearance unavailable. Report position and intentions.") };
         var issued = current is { Status: ClearanceStatus.AwaitingReadback } && ContainsInstruction(contact, current)
             ? current : null;
         // The Core contact reporting lane can differ from the actual owner during
