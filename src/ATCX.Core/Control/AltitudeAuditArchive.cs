@@ -32,6 +32,15 @@ public sealed partial class ClearanceSession
         if (AltitudeAudit.Count > 0) PersistAltitudeAudit(now);
     }
 
+    /// <summary>Retry a failed durable write. A previously interrupted clearance
+    /// is never revived; this only allows a later, newly issued instruction after storage recovers.</summary>
+    public bool RetryAltitudeAuditPersistence(DateTimeOffset now)
+    {
+        if (altitudeAuditPersistence is null || IsLate(now)) return false;
+        PersistAltitudeAudit(now);
+        return !AltitudeAuditPersistenceFaulted;
+    }
+
     private byte[] SerializeAltitudeAudit(DateTimeOffset now)
     {
         var capturedAt = flight.AltitudeHistory.AsOf is { } asOf && asOf > now ? asOf : now;
