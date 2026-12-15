@@ -68,7 +68,8 @@ public partial class FlightWindow
 
             // A prior run is offered only as historical audit + replay-ID floor.
             // No controller, clearance, readback, timer, phase or target is restored.
-            if (resumed || !altitudeAuditStore.TryLoadLatest(session.Flight, out var archive, out var error))
+            if (resumed) return;
+            if (!altitudeAuditStore.TryLoadLatest(session.Flight, out var archive, out var error))
             {
                 if (error is not null)
                     Feedback.Text = "无法读取上一趟航班的高度审计；旧档案已保留，本次将建立独立记录。";
