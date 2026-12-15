@@ -1,0 +1,45 @@
+name: Vertical altitude audit persistence verification
+
+on:
+  push:
+    branches: [ "feature/vertical-audit-persistence" ]
+  pull_request:
+    branches: [ "feature/doubao-api-settings" ]
+    paths:
+      - 'src/ATCX.Core/**'
+      - 'src/ATCX.Desktop/**'
+      - 'tests/ATCX.Core.Tests/**'
+      - 'tests/ATCX.Desktop.Smoke/**'
+      - '.github/workflows/vertical-audit-persistence.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Restore
+        run: dotnet restore ATCX.sln
+      - name: Release build
+        run: dotnet build ATCX.sln --configuration Release --no-restore
+      - name: Full test suite
+        run: dotnet test ATCX.sln --configuration Release --no-build --verbosity normal
+      - name: Installer policy tests
+        run: python -B -m unittest discover -s installer -v
+
+  windows-offline:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build and run Windows offline smoke
+        run: dotnet run --project tests/ATCX.Desktop.Smoke -c Release
