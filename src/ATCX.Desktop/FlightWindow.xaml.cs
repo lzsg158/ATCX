@@ -109,7 +109,7 @@ public partial class FlightWindow : Window
     internal ATCX.Core.Traffic.SeatTraffic? ReadVerticalTraffic(DateTimeOffset now) => session?.ObserveTraffic(now);
 
     internal void Publish(FlightSample? sample, SimulatorNavigation? gps, bool phaseHint,
-        double? indicatedSpeedKnots = null)
+        double? indicatedSpeedKnots = null, ATCX.Core.Acc.GeoPoint? position = null)
     {
         var now = DateTimeOffset.UtcNow;
         var inputs = session?.Inputs ?? standbyInputs;
@@ -118,6 +118,9 @@ public partial class FlightWindow : Window
         SyncSimulator(inputs, now);
         if (verticalEvidenceSource is SimulatorVerticalSource live)
             live.Publish(inputs.Observe(now), sample, indicatedSpeedKnots);
+        routePosition = sample is not null && ReferenceEquals(sample, latest) && gps is not null && position is not null
+            ? new(sample, gps, position) : null;
+        if (routePosition is null && reviewedRoute is not null) WithdrawRoute();
         if (sample is null || !ReferenceEquals(sample, latest)) return;
         var source = sample.Simulator;
         if (source?.CanCorrelate != true) return;
@@ -236,6 +239,8 @@ public partial class FlightWindow : Window
     private async Task StopFlightAsync()
     {
         clock.Stop();
+        routePosition = null;
+        WithdrawRoute();
         StopVoice();
         var now = DateTimeOffset.UtcNow;
         // Ending a session withdraws authority; unconfirmed runway motion remains protected.
@@ -380,6 +385,7 @@ public partial class FlightWindow : Window
         if (call is not null) Display(call);
         ShowTraffic();
         ShowVertical(now);
+        ShowRouteDistance(now);
     }
 
     private void ShowVertical(DateTimeOffset now)

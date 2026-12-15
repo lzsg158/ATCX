@@ -51,6 +51,7 @@
    </StackPanel>
    <DockPanel Margin="0,6,0,0">
     <Button Content="核对机载快照" Click="LoadReview" ToolTip="导入 ATCX 核对 JSON，需与当前航班匹配且不超过 15 分钟。非机模直连。"/>
+    <Button x:Name="ReviewRouteButton" Content="核对航程" Click="ReviewRoute" ToolTip="独立核对直线航段和目的地标高。仅供模拟估算，非许可。"/>
     <Button Content="撤销快照" Click="ResetReview"/>
     <Button Content="导出诊断" Click="ExportDiagnostic" ToolTip="仅保存当前模拟状态和核对结果，不含账号和航路文本。"/>
     <TextBlock x:Name="ReviewStatus" TextWrapping="Wrap" Text="无有效机载快照"/>
@@ -73,6 +74,7 @@
    <StackPanel>
    <TextBlock x:Name="Summary" Text="等待开始  /  STANDBY" TextWrapping="Wrap" Foreground="#A5F3FC" FontWeight="SemiBold"/>
     <TextBlock x:Name="TrafficStatus" TextWrapping="Wrap" Foreground="#FCD48A"/>
+    <TextBlock x:Name="RouteDistanceStatus" TextWrapping="Wrap" Foreground="#A5F3FC"/>
     <TextBlock x:Name="VerticalStatus" Text="垂直监控待机 / Vertical advisory standby" TextWrapping="Wrap"
       Margin="0,4,0,0" Foreground="#FCD48A"/>
    </StackPanel>
