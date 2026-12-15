@@ -1,5 +1,6 @@
 name: Dot cross-module acceptance
 on:
+  workflow_dispatch:
   push:
     branches: [integration/dot-joint-acceptance]
   pull_request:
@@ -8,7 +9,7 @@ permissions:
   contents: read
 jobs:
   release:
-    if: github.event_name == 'push' || github.head_ref == 'integration/dot-joint-acceptance'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.head_ref == 'integration/dot-joint-acceptance'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -33,7 +34,7 @@ jobs:
           dotnet-version: 8.0.x
       - run: dotnet run --project tests/ATCX.Desktop.Smoke -c Release
   windows-installer:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -52,8 +53,9 @@ jobs:
           }
       - run: python -B installer/lifecycle.py
 
+  # Deliberately manual-only. Feature integration pushes must not create release candidates.
   windows-package-check:
-    if: github.event_name == 'push'
+    if: github.event_name == 'workflow_dispatch'
     needs: [release, windows-offline, windows-installer]
     runs-on: windows-latest
     timeout-minutes: 25
