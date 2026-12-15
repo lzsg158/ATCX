@@ -43,7 +43,7 @@ public sealed class AltitudeAuditStore
         if (!Directory.Exists(directory)) return false;
 
         var files = Directory.EnumerateFiles(directory, "*.audit.dpapi")
-            .OrderByDescending(Path.GetFileName, StringComparer.Ordinal)
+            .OrderByDescending(file => Path.GetFileName(file), StringComparer.Ordinal)
             .ToArray();
         if (files.Length == 0) return false;
 
