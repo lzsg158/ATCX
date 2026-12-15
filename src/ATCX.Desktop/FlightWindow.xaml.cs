@@ -1,4 +1,8 @@
 using ATCX.Core.Plans;
+using ATCX.Speech.Doubao;
+using ATCX.Speech.VoicePro;
+using ATCX.Speech.Audio;
+using ATCX.Audio.Windows;
 using System.Windows.Controls.Primitives;
 using System.Text.RegularExpressions;
 using System.Windows;
@@ -20,6 +24,9 @@ public partial class FlightWindow : Window
         session?.ObserveTraffic(DateTimeOffset.UtcNow)?.Describe(Selected) ?? "";
     private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly IReadOnlyList<SeatRow> seats;
+    private readonly DoubaoCredentialSettings doubaoCredentials;
+    private readonly AltitudeAuditStore? injectedAltitudeAuditStore;
+    private readonly bool allowAltitudeAuditRestorePrompt;
     private NavigationEvidence plan = new();
     private FlightContinuityEngine? session;
     // A single gate per host. Without a trusted provider, no runway evidence is published.
@@ -38,9 +45,32 @@ public partial class FlightWindow : Window
     private int planRevision;
     private AtcLanguage Selected => Locale.SelectedIndex == 0 ? AtcLanguage.ChineseMandarin : AtcLanguage.InternationalEnglish;
 
+    private static string FirstNonBlank(params string?[] values) =>
+        values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim() ?? string.Empty;
+
     public FlightWindow(IReadOnlyList<SeatRow> rows)
+        : this(rows, new DoubaoCredentialSettings(), null, allowAltitudeAuditRestorePrompt: true) { }
+
+    public FlightWindow(IReadOnlyList<SeatRow> rows, DoubaoCredentialSettings credentials)
+        : this(rows, credentials, null, allowAltitudeAuditRestorePrompt: true) { }
+
+    public FlightWindow(IReadOnlyList<SeatRow> rows, DoubaoCredentialSettings credentials,
+        AltitudeAuditStore? auditStore, bool allowAltitudeAuditRestorePrompt = true)
     {
         seats = rows;
+        doubaoCredentials = credentials ?? new DoubaoCredentialSettings();
+        injectedAltitudeAuditStore = auditStore;
+        this.allowAltitudeAuditRestorePrompt = allowAltitudeAuditRestorePrompt;
+        var environment = DoubaoTtsOptions.FromEnvironment();
+        var ttsOptions = new DoubaoTtsOptions
+        {
+            ApiKey = FirstNonBlank(doubaoCredentials.TtsApiKey, environment.ApiKey),
+            ResourceId = FirstNonBlank(doubaoCredentials.TtsResourceId, environment.ResourceId),
+            Model = environment.Model,
+            OutputFormat = environment.OutputFormat,
+            SampleRate = environment.SampleRate
+        };
+        voice = new FlightVoice(new DoubaoTtsProvider(ttsOptions), new WindowsAudioOutput(new RadioEffectSettings()));
         InitializeComponent();
         Pilot.ItemsSource = FlightDialogue.Vocabulary(Selected);
         clock.Tick += (_, _) => Pulse();
@@ -190,6 +220,7 @@ public partial class FlightWindow : Window
             ? "未核验模拟场景和飞机身份，无法恢复遗留跑道占用。"
             : "Scenario and aircraft identity unverified. Prior runway occupancy cannot be recovered.");
         if (sender == ResumeButton) Write("ATCX", "已按确认恢复训练阶段，重新核对导航及遥测。");
+        ConfigureAltitudeAuditPersistence(now, sender == ResumeButton);
         clock.Start();
         Pulse();
     }
@@ -338,6 +369,7 @@ public partial class FlightWindow : Window
         if (session is null || driver is null) return;
         session.Navigation = CurrentPlan();
         var now = DateTimeOffset.UtcNow;
+        driver.Automation.Clearances.RetryAltitudeAuditPersistence(now);
         var call = driver.Tick(now, Selected);
         SynchronizeVoice(now);
         if (call is not null) Display(call);
@@ -371,6 +403,10 @@ public partial class FlightWindow : Window
         }
         if ((int)vertical.Compliance.Alerts != 0)
             state += zh ? " 存在高度或速度事项，需复核。" : " Review altitude or speed observations.";
+        if (driver.Automation.Clearances.AltitudeAuditPersistenceFaulted)
+            state += zh
+                ? " 高度审计无法安全保存；高度许可已暂停，请检查本机磁盘权限和空间。"
+                : " Altitude audit could not be saved; altitude clearances are suspended. Check local disk access and space.";
         VerticalStatus.Text = label + state;
     }
 

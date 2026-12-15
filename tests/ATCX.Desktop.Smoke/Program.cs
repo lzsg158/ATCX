@@ -1,4 +1,5 @@
 using System.Windows;
+using System.IO;
 using System.Windows.Controls;
 using ATCX.Core.Continuity;
 using ATCX.Core.Acc;
@@ -11,9 +12,13 @@ internal static class Program
     [STAThread]
     private static void Main()
     {
+        CredentialStoreSmoke.Check();
+        AltitudeAuditStoreSmoke.Check();
         // In-process WPF control events only. Do not open the microphone, network or simulator.
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var flight = new FlightWindow(Array.Empty<SeatRow>()) { Traffic = new TrafficPicture() };
+        var auditRoot = Path.Combine(Path.GetTempPath(), "ATCX-Desktop-Audit-Host-" + Guid.NewGuid().ToString("N"));
+        var flight = new FlightWindow(Array.Empty<SeatRow>(), new DoubaoCredentialSettings(),
+            new AltitudeAuditStore(auditRoot), allowAltitudeAuditRestorePrompt: false) { Traffic = new TrafficPicture() };
         var picture = new TrafficPicture(out var registry);
         var provider = registry.Register("Training", AccTrafficSource.MultiplayerAircraft, TrafficAccess.Evidence);
         var client = picture.OpenSimConnectSession();
@@ -28,6 +33,10 @@ internal static class Program
         var proof = new TrafficEvidence("SIM-12", "CCA1234", AccTrafficSource.MultiplayerAircraft, "Training", now);
         var binding = client.Capture(provider, proof.TrackId) ?? throw new Exception("Missing observation");
         var main = new MainWindow();
+        if (main.FindName("TtsApiKey") is not PasswordBox || main.FindName("AsrApiKey") is not PasswordBox ||
+            main.FindName("SaveDoubaoCredentialsButton") is not Button || main.FindName("TestTtsButton") is not Button ||
+            main.FindName("TestAsrButton") is not Button)
+            throw new Exception("Doubao credential controls missing from Desktop settings.");
         if (main.Traffic is TrafficPicture || main.UpdateTrafficEvidence([proof]) ||
             main.UpdateTrafficEvidence(provider, binding, proof) ||
             main.UpdateTrafficProvider("Training", now, [new(nearby, LinkedSimObjectId: 12)]) ||
@@ -121,6 +130,7 @@ internal static class Program
         manager.Close();
         radar.Close();
         flight.Close();
+        if (Directory.Exists(auditRoot)) Directory.Delete(auditRoot, recursive: true);
         app.Shutdown();
         Console.WriteLine("PASS: WPF session, plan editor, radar initialization and bilingual gate-to-gate control events.");
     }

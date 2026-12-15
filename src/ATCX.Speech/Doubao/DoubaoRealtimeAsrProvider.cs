@@ -12,6 +12,7 @@ public sealed record DoubaoAsrOptions(
     string Delay = "high",
     int SilenceDurationMilliseconds = 800)
 {
+    public string ApiKey { get; init; } = string.Empty;
     public const string ApiKeyEnvironmentVariable = "ATCX_SPEECH_DOUBAO_ASR_API_KEY";
     public static readonly Uri Endpoint = new("wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime");
 
@@ -52,7 +53,9 @@ public sealed class DoubaoRealtimeAsrProvider : IAsrProvider
     {
         ArgumentNullException.ThrowIfNull(audio);
         ArgumentNullException.ThrowIfNull(options);
-        var apiKey = Environment.GetEnvironmentVariable(DoubaoAsrOptions.ApiKeyEnvironmentVariable);
+        var apiKey = string.IsNullOrWhiteSpace(_options.ApiKey)
+            ? Environment.GetEnvironmentVariable(DoubaoAsrOptions.ApiKeyEnvironmentVariable)
+            : _options.ApiKey;
         if (string.IsNullOrWhiteSpace(apiKey))
             throw new InvalidOperationException(
                 $"Missing Doubao ASR API key. Set {DoubaoAsrOptions.ApiKeyEnvironmentVariable}.");

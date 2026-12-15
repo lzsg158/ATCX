@@ -53,7 +53,8 @@ public sealed partial class ClearanceSession
 
     private bool VerticalAuthorityValid(ClearanceInstruction instruction, DateTimeOffset now) =>
         !IsAltitude(instruction) ||
-        (flight.AltitudeSession == altitudeSession && !runwaySession.Retired &&
+        (!AltitudeAuditPersistenceFaulted &&
+         flight.AltitudeSession == altitudeSession && !runwaySession.Retired &&
          VerticalOwnerValid?.Invoke(now) != false &&
          (!flight.LastGoAroundAt.HasValue || VerticalReentryValid?.Invoke(instruction.Kind, now) == true) &&
          (!Open || issuedAfterMissedApproach == flight.LastGoAroundAt));
@@ -102,7 +103,10 @@ public sealed partial class ClearanceSession
         var seat = Current.Owner;
         if (!Check(instruction, seat, context, now)) return Reject(Failure);
         Finish(ClearanceStatus.Cancelled, now, newId);
-        return Publish(newId, instruction, seat, now, expectedId);
+        var published = Publish(newId, instruction, seat, now, expectedId);
+        var persistenceFailed = AltitudeAuditPersistenceFaulted;
+        if (persistenceFailed && Open && !IsLate(now)) Advance(now);
+        return published && !persistenceFailed;
     }
 
     // Only an already acknowledged instruction may follow compatible motion.
@@ -206,7 +210,10 @@ public sealed partial class ClearanceSession
         if (!success && (IsAltitude(instruction) || IsAltitude(Current?.Instruction) ||
             (id > 0 && id == LastAltitudeId)))
             Journal(action, id, instruction, now, failure: failure ?? Failure);
-        return success;
+        var persistenceFailed = AltitudeAuditPersistenceFaulted;
+        if (persistenceFailed && Open && IsAltitude(Current?.Instruction) && !IsLate(now))
+            Advance(now); // Withdraw any pending/active altitude authority immediately.
+        return success && !persistenceFailed;
     }
 
     private void Journal(AltitudeAction action, long id, ClearanceInstruction? instruction, DateTimeOffset now,
@@ -225,5 +232,6 @@ public sealed partial class ClearanceSession
         var watermark = history.AsOf;
         if (lastEvent is { } time && (!watermark.HasValue || time > watermark)) watermark = time;
         flight.AltitudeHistory = new(history.Entries.Add(entry), issued ? id : history.LastId, watermark);
+        PersistAltitudeAudit(now);
     }
 }

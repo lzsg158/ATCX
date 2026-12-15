@@ -63,11 +63,16 @@ def check(root, tag, commit, previous):
     print('Content inventory verified. This does not establish signer trust or release approval.')
 
 
+def notes_path(tag):
+    specific = Path(__file__).with_name(f'notes-{tag}.md')
+    return specific if specific.is_file() else Path(__file__).with_name('notes-template.md')
+
+
 def prepare(root, tag, commit, previous):
     if not re.fullmatch('[0-9a-f]{40}', commit) or commit == '0' * 40 or version(tag) <= version(previous):
         raise ValueError('Invalid release identity')
     build(tag, root)
-    notes = Path(__file__).with_name('notes-template.md').read_text(encoding='utf-8')
+    notes = notes_path(tag).read_text(encoding='utf-8')
     notes = notes.replace('{version}', tag).replace('{source}', commit).replace('{previous}', previous)
     with (root / NOTES).open('x', encoding='utf-8', newline='\n') as report:
         report.write(notes)
