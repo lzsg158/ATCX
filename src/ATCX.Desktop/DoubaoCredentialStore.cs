@@ -7,7 +7,15 @@ namespace ATCX.Desktop;
 public sealed record DoubaoCredentialSettings(
     string TtsApiKey = "",
     string AsrApiKey = "",
-    string TtsResourceId = "");
+    string TtsResourceId = "")
+{
+    // Records include all positional properties in their generated ToString().
+    // Never allow a diagnostic interpolation to reveal credentials.
+    public override string ToString() =>
+        $"DoubaoCredentialSettings {{ TtsApiKey = {(string.IsNullOrEmpty(TtsApiKey) ? "<empty>" : "<redacted>")}, " +
+        $"AsrApiKey = {(string.IsNullOrEmpty(AsrApiKey) ? "<empty>" : "<redacted>")}, " +
+        $"TtsResourceId = {TtsResourceId} }}";
+}
 
 /// <summary>Per-Windows-user DPAPI storage for Doubao API credentials.</summary>
 public sealed class DoubaoCredentialStore
