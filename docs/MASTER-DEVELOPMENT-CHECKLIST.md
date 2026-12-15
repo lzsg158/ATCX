@@ -80,7 +80,7 @@
 
 ## 4. AI Voice Pro (Dot owner; Issue #21; Draft PR #22)
 
-> Latest: PR #31 adds credential settings as a separate Draft child of #30; delivery reported, CI and independent review pending. Real voice and production trusted-controller authority remain open. See latest change log.
+> Latest: PR #31 is a separate Draft child of #30 at `d738704a`, based on `integration/dot-joint-acceptance@ccf02fe`. Its Release/full tests, Windows DPAPI smoke, disposable installer lifecycle and 0.2.0 unsigned candidate packaging passed Actions run `49432450980`. Independent source review, real Doubao account/device tests, MSFS 2024 acceptance and production signing remain open.
 
 > Snapshot 2026-12-15. PR #22 head `a59b815e2e514ccbbde2340a9d45b5c0e26b939f`, target `integration/core-vertical-navigation@53201cca`; 18 commits / 65 files. Draft, not merged.
 
@@ -99,6 +99,7 @@
 - [x] Fixed scorer unsafe-accept accounting: accepted without final or with any required parameter mismatch is unsafe; regressions added — Python scorer 6/6; commit `992ee124`.
 - [x] Desktop **supervised-training** host registers `InstructorSimulationController` and `IVoiceReadbackController` when `ATCX_SUPERVISED_TRAINING=1`; default launch remains advisory. Instructor station independently rechecks evidence and Core validates exact readback — 13 focused tests; commit `e5f8ced6`.
 - [x] PR #22 synchronized to current integration base `53201cca` via `3aa5e7a4`; PR base now points to `integration/core-vertical-navigation`.
+- [x] PR #31 separate Draft child adds TTS/ASR API Key settings, Windows DPAPI CurrentUser storage, diagnostic secret redaction, selected-voice TTS test, bounded ASR microphone test and operator setup guide. Its Actions run `49432450980` passed Release/full tests, Windows DPAPI smoke, install/upgrade/repair/blocked-downgrade/rollback/uninstall lifecycle and 0.2.0 candidate inventory verification. Artifact `ATCX-0.2.0-unsigned-candidate` is a review candidate only; no live service/device or MSFS 2024 acceptance is claimed.
 
 ### Actual GitHub Actions evidence
 
@@ -257,8 +258,8 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 ### Repository and CI state verified
 
 - `main` remains `6b53e416df8b9ed7e6619d12256af4f1998a7760`; PR #30 candidate is 224 commits ahead of main. No code from the joint candidate has been merged into main.
-- All 25 PRs currently listed by GitHub remain open Draft; 0 merged.
-- Current sections 1–9: 68 checklist items have code/CI evidence, 63 remain open (131 total). This is not a product-completion percentage.
+- All 26 PRs currently listed by GitHub remain open Draft; 0 merged.
+- Current sections 1–9: 69 checklist items have code/CI evidence, 63 remain open (132 total). This is not a product-completion percentage.
 - PR #30 CI passed: Release 1215/1215, 0 warnings / 0 errors; voice scorer 6/6, installer policy 5/5, packaging 8/8; Windows WPF smoke and Windows Runner installer lifecycle passed.
 - PR #13 latest head is `1450d027`, but PR #30/report still pins Work Traffic `34aa1d49`; the latest Work commit is not in the joint candidate.
 - Main branch API currently reports branch protection disabled.
@@ -282,7 +283,7 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 
 ## Current execution focus
 
-**Latest 2026-12-14 Pacific update (supersedes older snapshots below):** total developer independently reviews PR #13 `f6af4de8` and PR #27 `a630d752`; Dot's existing PR #30 task is to wire reviewed Traffic and validated scenery interfaces, prove no CSV fallback, and run synchronized CCA1234 synthetic regression. No new instructions issued. PR #30 remains `cff862b3`; P0 production six-seat controller, live voice/online traffic and MSFS 2024 acceptance remain open. Cabin paused. No merge or release approval.
+**Latest 2026-12-15 update (supersedes older snapshots below):** PR #31 `d738704a` is a Draft child of PR #30's `ccf02fe3` integration candidate. Actions `49432450980` passed Release/full tests, Windows DPAPI smoke, disposable installer lifecycle and versioned 0.2.0 unsigned candidate packaging. This completes the code/CI portion of the Doubao settings task only; real TTS/ASR account/device testing, MSFS 2024 full-flight acceptance and trusted production signing remain open. PR #30 remains Draft; P0 production six-seat controller, latest Traffic synchronization, validated active scenery and live online traffic remain open. Cabin paused. No merge or release approval.
 
 1. **Ownership:** Dot owns items 4, 6, 7, 8 and 9; Work owns item 5. The total-development window performs independent review, trust-boundary checks, integration oversight and final approval.
 2. PR #22: scorer fix and supervised instructor host are delivered; Actions `49360363138` passed 1042/1042 plus scorer 6/6 and Windows WPF smoke. Real voice/device/MSFS remains open.
@@ -294,7 +295,7 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 
 ## Verified repository snapshot — 2026-12-15 (UTC+8)
 
-- Current module sections 1–9 contain **131 tracked checklist items: 68 with code/CI evidence and 63 still open**. This is an implementation-evidence ratio, not a released-feature percentage; real MSFS/device/online-provider acceptance remains separately unchecked.
+- Current module sections 1–9 contain **132 tracked checklist items: 69 with code/CI evidence and 63 still open**. This is an implementation-evidence ratio, not a released-feature percentage; real MSFS/device/online-provider acceptance remains separately unchecked.
 
 - PR #10: `a12c50d2` → integration/core-vertical-navigation; Draft; CI 868/868.
 - PR #13: `1450d027` → parallel/i-integration; Draft; CI 359/359, traffic 54/54, Windows WPF passed; still needs sync. Fixed-base joint branch `485c121d` CI 863/863.
@@ -303,6 +304,7 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 - PR #23: `da35c561` → integration/core-vertical-navigation; Cabin requirements only, awaiting user approval.
 - PR #24: `d95c1e82` Installer; PR #25: `8a94d062` Release Packaging; PR #26: `26499a24` Flight Recorder; PR #27: `dabd3557` Aviation Data Governance; PR #28: `ee1baaaa` User Settings; PR #29: `02f39a99` Flight Replay. All Draft, not merged.
 - PR #30: `cff862b3` → integration/core-vertical-navigation; 74 commits / 148 files; Release 1215/1215, Windows WPF smoke and Windows installer lifecycle job passed. It still pins Work `34aa1d49`, so latest `1450d027` remains to be incorporated.
+- PR #31: `d738704a` → integration/dot-joint-acceptance at `ccf02fe3`; Draft; Actions 49432450980 passed Release/full tests, Windows DPAPI smoke, disposable installer lifecycle and unsigned 0.2.0 candidate packaging. Real Doubao/MSFS acceptance and production signing remain open.
 - PRs #1–#30 remain Draft/open unless individually stated otherwise; none merged in this review. `main` unchanged. Historical snapshots below are retained for audit and are not current status.
  
 ## Historical repository snapshot — 2026-12-14 (Pacific time)
@@ -316,7 +318,7 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 
 ## Change log
 
-- 2026-12-14 (Pacific): PR #30 advanced to `ccf02fe351add13dd318a7d0d507ad9cfc079a9b` (target `integration/core-vertical-navigation`), Draft/open, not merged. Dot [joint wiring handover](https://github.com/lzsg158/ATCX/pull/30#issuecomment-7717748353) at `7fb11a38` reports integration of Work `f6af4de8` and facility diagnostic `a630d752`, traffic capability/session binding and rejection of historical/unverified scenery previews. [CI 49421304243](https://github.com/lzsg158/ATCX/actions/runs/49421304243) and [CI 49425323675](https://github.com/lzsg158/ATCX/actions/runs/49425323675) both independently verified actual successful Release build/test, focused tests, Windows WPF, installer lifecycle and disposable package steps. Dot reports 1265/1265 and 121/121 at the earlier SHA; [latest handover](https://github.com/lzsg158/ATCX/pull/30#issuecomment-7718211519) reports independent cloud 1276/1276 and ground/Driver 72/72 at current SHA, not independently recounted or summed. Six-seat positive synthetic clearance/readback/handoff and ground completion binding delivered; default host remains advisory, production automatic authority and real active scenery validation remain open. New [PR #31](https://github.com/lzsg158/ATCX/pull/31) `feature/doubao-api-settings@dc51053fc0bbb83bcc6e5f52e24a788b87b831e1` targets `integration/dot-joint-acceptance@ccf02fe3`, Draft/open, one commit, 11 files. PR description reports masked TTS/ASR credentials, per-user Windows DPAPI, explicit service probes and offline smoke coverage; no PR/push workflow runs returned, no independent source review or real service/device acceptance. Owner attribution beyond repository author pending. 26 open Draft PRs, zero merged returned, 30 branches returned. Lead reviews #30/#31 and trust boundaries; Dot retains existing joint acceptance assignment; no new Work task. No real MSFS 2024 flight, human voice, online traffic, signing or release evidence. Prior historical snapshots retained.
+- 2026-12-14 (Pacific): PR #30 advanced to `ccf02fe351add13dd318a7d0d507ad9cfc079a9b` (target `integration/core-vertical-navigation`), Draft/open, not merged. Dot [joint wiring handover](https://github.com/lzsg158/ATCX/pull/30#issuecomment-7717748353) at `7fb11a38` reports integration of Work `f6af4de8` and facility diagnostic `a630d752`, traffic capability/session binding and rejection of historical/unverified scenery previews. [CI 49421304243](https://github.com/lzsg158/ATCX/actions/runs/49421304243) and [CI 49425323675](https://github.com/lzsg158/ATCX/actions/runs/49425323675) both independently verified actual successful Release build/test, focused tests, Windows WPF, installer lifecycle and disposable package steps. Dot reports 1265/1265 and 121/121 at the earlier SHA; [latest handover](https://github.com/lzsg158/ATCX/pull/30#issuecomment-7718211519) reports independent cloud 1276/1276 and ground/Driver 72/72 at current SHA, not independently recounted or summed. Six-seat positive synthetic clearance/readback/handoff and ground completion binding delivered; default host remains advisory, production automatic authority and real active scenery validation remain open. New [PR #31](https://github.com/lzsg158/ATCX/pull/31) `feature/doubao-api-settings@d738704a9171c972ab01e144df45c62447962e50` targets `integration/dot-joint-acceptance@ccf02fe3`, Draft/open, 16 files, 16 commits ahead of its base. It adds DPAPI-backed TTS/ASR credentials, key-redacted diagnostics, service-test UI, Chinese operator guide and 0.2.0 candidate packaging. [Actions 49432450980](https://github.com/lzsg158/ATCX/actions/runs/49432450980) passed Release/full tests, Windows offline DPAPI smoke, disposable Windows install/upgrade/repair/blocked-downgrade/rollback/uninstall lifecycle, candidate build and inventory verification. Artifact `ATCX-0.2.0-unsigned-candidate` (ID `16830212919`) was produced; installer SHA-256 `7ca11f1205e80d06c74fa1dfbc86506868ec7db423c396006a0ca0476d1d8f90`. It remains unsigned and not approved for production. Real Doubao account/device tests, MSFS 2024 acceptance, trusted publisher signing and independent source review remain open. PR #30/#31 remain Draft; no PR merged and main unchanged.
 
 - 2026-12-14 (Pacific): Verified 25 open Draft PRs, zero merged, 29 branches, main `6b53e416`, Issues #14/#16/#17/#21 open and no later non-PR issue. PR #13 `f6af4de8` source authentication delivered; actual CI 49413995640 passed, Work reports 378/378, 91/91, 19/19; prior 49413822742 build/smoke failed. PR #27 `a630d752` diagnostic reader delivered; actual CI 49413211187 passed, Dot reports 858/858 and Windows facility 17/17. Both pending independent review and joint wiring. PR #30 unchanged, older traffic dependency and production authority remain blocking. Roadmap CI 49410001929 actually executed Restore/Build/Test successfully. Final simulator scope MSFS 2024 only, no real flight performed. Current sections 1–9 recount: 70 checked, 75 unchecked (145 total, includes historical MSFS 2020 unchecked gate); older totals are historical. No feature code, PR, Issue or other file changed by this maintenance.
 
