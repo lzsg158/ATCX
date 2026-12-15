@@ -230,6 +230,8 @@ public sealed partial class SimConnectNativeClient : IAsyncDisposable
             titleRequested = TryOptional(() => RegisterOptionalFields(handle, Title,
                 [("TITLE", "NULL", String128)]), "TITLE");
             gpsRequested = TryOptional(() => RegisterGps(handle), "GPS");
+            atmosphereAvailable = loadEvents && titleRequested &&
+                TryOptional(() => RegisterAtmosphere(handle), "Local atmosphere");
             var com = radioRequested = TryOptional(() => RegisterTelemetry(handle, Radio, RadioVariables), "COM");
             identityEnabled = TryOptional(() => RegisterIdentity(handle), "ATC identity");
             if (identityEnabled)
@@ -257,6 +259,7 @@ public sealed partial class SimConnectNativeClient : IAsyncDisposable
                 var dispatchHr = native.SimConnect_CallDispatch(handle, DispatchCallback, IntPtr.Zero);
                 if (dispatchHr < HResultOk)
                     Marshal.ThrowExceptionForHR(dispatchHr);
+                if (!linked.IsCancellationRequested) PumpAtmosphere(handle);
                 if (positionsComplete && metadataChanged)
                 {
                     metadataChanged = false;
@@ -295,6 +298,7 @@ public sealed partial class SimConnectNativeClient : IAsyncDisposable
                 catch { /* Preserve the original connection/dispatch failure. */ }
             }
             connected = false;
+            ClearAtmosphere();
             InvalidateFacility();
             SetState("Disconnected");
             if (!connectionStarted.Task.IsCompleted)
@@ -318,6 +322,7 @@ public sealed partial class SimConnectNativeClient : IAsyncDisposable
 
     private void InvalidateSource()
     {
+        ClearAtmosphere();
         title = null;
         gps = null;
         phaseHint = null;
@@ -418,6 +423,11 @@ public sealed partial class SimConnectNativeClient : IAsyncDisposable
         }
         if (header.MessageId != ReceiveSimObjectData) return;
         ExpireSource(DateTimeOffset.UtcNow);
+        if (pendingAtmosphere?.Id == requestId)
+        {
+            ReceiveAtmosphere(data, size, requestId);
+            return;
+        }
         if (renewing || requestId < requestOffset) return;
         requestId -= requestOffset;
         if (Marshal.ReadInt32(data, 20) != requestId) return;
