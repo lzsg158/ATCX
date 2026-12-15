@@ -21,6 +21,7 @@ namespace ATCX.Desktop;
 public partial class FlightWindow
 {
     private readonly FlightVoice voice;
+    private AltitudeAuditStore? altitudeAuditStore;
     private VoiceDiagnostics? voiceLog;
     private VoiceTransport? transport;
     private VoiceRadio? radio;
@@ -54,6 +55,42 @@ public partial class FlightWindow
         seatBinding = (driver.Automation.Handoffs.Owner, driver.Automation.Handoffs.Id);
         if (Speak.IsChecked == true) EnableVoice(Speak, new RoutedEventArgs());
         else AudioInfo.Text = Cn ? "仅文字" : "Text only";
+    }
+
+    private void ConfigureAltitudeAuditPersistence(DateTimeOffset now, bool resumed)
+    {
+        if (driver is null || session is null) return;
+        try
+        {
+            altitudeAuditStore ??= new AltitudeAuditStore();
+            var writer = altitudeAuditStore.CreateSessionWriter(session.Flight);
+            driver.Automation.Clearances.AttachAltitudeAuditPersistence(writer, now);
+
+            // A prior run is offered only as historical audit + replay-ID floor.
+            // No controller, clearance, readback, timer, phase or target is restored.
+            if (resumed || !altitudeAuditStore.TryLoadLatest(session.Flight, out var archive, out var error))
+            {
+                if (error is not null)
+                    Feedback.Text = "无法读取上一趟航班的高度审计；旧档案已保留，本次将建立独立记录。";
+                return;
+            }
+
+            var answer = MessageBox.Show(this,
+                "发现同一航班身份的历史高度审计。是否恢复历史记录和许可编号水位？\n\n只恢复审计历史；不会恢复任何管制席位、有效许可、复诵、计时器、飞行阶段或飞行目标。",
+                "ATCX 高度审计恢复", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (answer != MessageBoxResult.Yes) return;
+
+            if (!driver.Automation.Clearances.TryRestoreAltitudeAudit(archive, now, confirmed: true))
+                Feedback.Text = "历史高度审计未通过校验或无法持久化；没有恢复任何许可。";
+            else
+                Feedback.Text = "历史审计已恢复；所有旧许可均已失效，必须重新签发并复诵。";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+            ArgumentException or NotSupportedException)
+        {
+            driver.Automation.Clearances.MarkAltitudeAuditPersistenceUnavailable();
+            Feedback.Text = "本机高度审计存储不可用，已暂停高度许可；文字报告和其他非高度功能仍可使用。";
+        }
     }
 
     private void StopVoice()
