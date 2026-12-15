@@ -24,7 +24,7 @@ jobs:
       - run: python3 -B -m unittest discover -s installer -v
       - run: python3 -B -m unittest discover -s release -v
   windows-offline:
-    if: github.event_name == 'push' || github.head_ref == 'integration/dot-joint-acceptance'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.head_ref == 'integration/dot-joint-acceptance'
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
