@@ -12,13 +12,49 @@ public sealed partial class ClearanceSession
     private sealed record Archive(int Version, FlightIdentity Flight, DateTimeOffset CapturedAt,
         long LastId, ImmutableList<AltitudeAuditEntry> Entries);
 
+    private Func<byte[], bool>? altitudeAuditPersistence;
+
+    /// <summary>True when the configured durable audit writer failed. While faulted,
+    /// altitude authority fails closed; runway and text reporting remain independent.</summary>
+    public bool AltitudeAuditPersistenceFaulted { get; private set; }
+
+    /// <summary>Attach the trusted host's durable writer before controller activity.
+    /// The writer receives an immutable, historical-only snapshot; it never receives a live permit.</summary>
+    public void AttachAltitudeAuditPersistence(Func<byte[], bool> persist, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(persist);
+        if (altitudeAuditPersistence is not null)
+            throw new InvalidOperationException("Altitude audit persistence is already attached.");
+        altitudeAuditPersistence = persist;
+        if (AltitudeAudit.Count > 0) PersistAltitudeAudit(now);
+    }
+
+    private byte[] SerializeAltitudeAudit(DateTimeOffset now)
+    {
+        var capturedAt = flight.AltitudeHistory.AsOf is { } asOf && asOf > now ? asOf : now;
+        return JsonSerializer.SerializeToUtf8Bytes(new Archive(1, Flight, capturedAt.ToUniversalTime(),
+            LastAltitudeId, flight.AltitudeHistory.Entries));
+    }
+
+    private void PersistAltitudeAudit(DateTimeOffset now)
+    {
+        if (altitudeAuditPersistence is null) return;
+        try
+        {
+            AltitudeAuditPersistenceFaulted = !altitudeAuditPersistence(SerializeAltitudeAudit(now));
+        }
+        catch (Exception)
+        {
+            AltitudeAuditPersistenceFaulted = true;
+        }
+    }
+
     public byte[] ExportAltitudeAudit(DateTimeOffset now)
     {
         if (IsLate(now) || flight.AltitudeSession != altitudeSession)
             throw new InvalidOperationException("Cannot export a prior altitude session or time.");
         Advance(now);
-        return JsonSerializer.SerializeToUtf8Bytes(new Archive(1, Flight, now.ToUniversalTime(),
-            LastAltitudeId, flight.AltitudeHistory.Entries));
+        return SerializeAltitudeAudit(now);
     }
 
     /// <summary>Explicit import to an empty session only. Recover append history and replay
@@ -55,6 +91,6 @@ public sealed partial class ClearanceSession
         if (last != saved.LastId) return false;
         flight.AltitudeHistory = new(saved.Entries, last, now);
         BindAltitudeHistory();
-        return true;
+        return !AltitudeAuditPersistenceFaulted;
     }
 }
