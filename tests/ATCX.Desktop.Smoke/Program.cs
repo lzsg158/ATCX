@@ -12,9 +12,12 @@ internal static class Program
     private static void Main()
     {
         CredentialStoreSmoke.Check();
+        AltitudeAuditStoreSmoke.Check();
         // In-process WPF control events only. Do not open the microphone, network or simulator.
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var flight = new FlightWindow(Array.Empty<SeatRow>()) { Traffic = new TrafficPicture() };
+        var auditRoot = Path.Combine(Path.GetTempPath(), "ATCX-Desktop-Audit-Host-" + Guid.NewGuid().ToString("N"));
+        var flight = new FlightWindow(Array.Empty<SeatRow>(), new DoubaoCredentialSettings(),
+            new AltitudeAuditStore(auditRoot), allowAltitudeAuditRestorePrompt: false) { Traffic = new TrafficPicture() };
         var picture = new TrafficPicture(out var registry);
         var provider = registry.Register("Training", AccTrafficSource.MultiplayerAircraft, TrafficAccess.Evidence);
         var client = picture.OpenSimConnectSession();
@@ -126,6 +129,7 @@ internal static class Program
         manager.Close();
         radar.Close();
         flight.Close();
+        if (Directory.Exists(auditRoot)) Directory.Delete(auditRoot, recursive: true);
         app.Shutdown();
         Console.WriteLine("PASS: WPF session, plan editor, radar initialization and bilingual gate-to-gate control events.");
     }
