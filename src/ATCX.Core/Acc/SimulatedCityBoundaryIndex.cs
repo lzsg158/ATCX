@@ -6,7 +6,7 @@ namespace ATCX.Core.Acc;
 /// <summary>Local, unverified administrative polygons for simulated announcements only.
 /// No nearest-city guess, frequency, airport, sector, handoff or clearance authority.
 /// Source and license are declarations, not independently attested facts.</summary>
-public sealed class SimulatedCityBoundaryIndex
+public sealed partial class SimulatedCityBoundaryIndex
 {
     public const int MaximumBytes = 32 * 1024 * 1024;
     private readonly Entry[] entries;

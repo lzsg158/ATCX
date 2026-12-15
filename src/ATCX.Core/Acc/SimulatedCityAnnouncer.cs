@@ -6,7 +6,7 @@ namespace ATCX.Core.Acc;
 /// <summary>Training advisory only. Channel remains an opaque SIM identifier, never a radio command.</summary>
 public sealed record SimulatedCityCall(string CityId, string Name, string Channel, string Text, string Spoken);
 
-/// <summary>One serialized simulator flight. No interpolation, nearest city, seat transfer or clearance.</summary>
+/// <summary>One serialized simulator flight. Interpolated history never supplies an active city or clearance.</summary>
 public sealed class SimulatedCityAnnouncer
 {
     private readonly SimulatedCityBoundaryIndex boundaries;
@@ -17,6 +17,11 @@ public sealed class SimulatedCityAnnouncer
     private string? candidate, announced;
     private (double Latitude, double Longitude) position;
 
+    private FlightSample? previousFix;
+
+    // Per observation, not a replay queue. Read immediately after Observe, including a null call.
+    public IReadOnlyList<SimulatedCityTransit> Transits { get; private set; } = [];
+    public bool SegmentUnverified { get; private set; }
     public SimulatedCityCall? Current { get; private set; }
 
     public SimulatedCityAnnouncer(SimulatedCityBoundaryIndex boundaries, string callsign)
@@ -33,12 +38,17 @@ public sealed class SimulatedCityAnnouncer
     {
         Current = null;
         candidate = null;
+        previousFix = null;
+        Transits = [];
+        SegmentUnverified = false;
     }
 
     public SimulatedCityCall? Observe(FlightObservation observation, FlightSample? sample,
         double latitude, double longitude, FlightPhase phase, ControllerPosition owner, long seatId,
         bool suspended, DateTimeOffset now)
     {
+        Transits = [];
+        SegmentUnverified = false;
         if (observation is not { Mode: TrackingMode.Simulator, Binding: not null, SourceRevision: > 0 } ||
             sample is not { Simulator.CanCorrelate: true } || !ReferenceEquals(sample, observation.Sample) ||
             !sample.IsUsable(now) || now - sample.At > TimeSpan.FromSeconds(3) ||
@@ -72,6 +82,14 @@ public sealed class SimulatedCityAnnouncer
             if (position != (latitude, longitude)) Suspend();
             return null;
         }
+        if (previousFix is { } prior)
+        {
+            var path = now - prior.At <= TimeSpan.FromSeconds(3)
+                ? boundaries.Trace(position, prior, (latitude, longitude), sample) : null;
+            SegmentUnverified = path is null;
+            Transits = path ?? [];
+        }
+        previousFix = sample;
         position = (latitude, longitude);
         // Two distinct, contiguous fixes avoid triggering on a single GPS/border excursion.
         if (candidate != city.Id)
