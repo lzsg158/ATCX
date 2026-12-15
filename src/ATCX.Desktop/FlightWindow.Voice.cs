@@ -46,8 +46,9 @@ public partial class FlightWindow
         foreach (var row in seats)
             assignments.SetSelection(new(row.Position, row.Chinese?.Trim(), row.English?.Trim()));
         radio = new VoiceRadio(assignments);
-        readback = new VoiceReadbackBridge(session!, controller, runwayGate, resumedAt: resumed ? now : null);
+        readback = new VoiceReadbackBridge(session!, StartSeatCoordination(), runwayGate, resumedAt: resumed ? now : null);
         driver = readback.Driver;
+        receivingStation?.Show();
         nextMessage = pendingMessage = pendingDistress = 0;
         drafted = false;
         AckEmergency.IsEnabled = false;
@@ -96,6 +97,7 @@ public partial class FlightWindow
 
     private void StopVoice()
     {
+        StopSeatCoordination();
         AbortListening();
         CancelClearanceSound();
         (controller as InstructorSimulationController)?.Reset();
@@ -157,6 +159,7 @@ public partial class FlightWindow
     {
         if (driver is null) return;
         var live = driver.Automation;
+        receivingStation?.Present(live, (controller as InstructorSimulationController)?.Latest, now);
         var binding = (live.Handoffs.Owner, live.Handoffs.Id);
         if (seatBinding != binding)
         {

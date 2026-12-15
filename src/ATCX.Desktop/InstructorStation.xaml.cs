@@ -27,6 +27,13 @@ public partial class InstructorStation : Window
         Closed += (_, _) => source.Close(pulse);
     }
 
+    internal void UseReceivingDesk(bool separate)
+    {
+        shown = null;
+        Operation.ItemsSource = Enum.GetValues<InstructorAction>().Where(action => !separate ||
+            action is not (InstructorAction.Accept or InstructorAction.CompleteHandoff)).ToArray();
+    }
+
     private void Refresh(object sender, RoutedEventArgs e)
     {
         pulse();
