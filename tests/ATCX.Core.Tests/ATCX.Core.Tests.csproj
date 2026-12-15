@@ -16,6 +16,7 @@
     <ProjectReference Include="../../src/ATCX.Speech/ATCX.Speech.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../../src/ATCX.SimConnect.Windows/ActiveSceneryAirportSnapshot.cs" Link="ActiveSceneryAirportSnapshot.cs" />
     <!-- Compile the same decoder for cross-platform tests. Do not invoke the native DLL. -->
     <Compile Include="../../src/ATCX.SimConnect.Windows/SimConnectNativeClient.cs" Link="SimConnectNativeClient.cs" />
   </ItemGroup>
