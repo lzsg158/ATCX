@@ -128,6 +128,7 @@ public partial class FlightWindow : Window
         if (changed)
         {
             observedRevision = revision;
+            SuspendCityTrack();
             reviewNotBefore = sample?.At ?? now;
             comparisonRequest++;
             comparison = null;
@@ -231,6 +232,7 @@ public partial class FlightWindow : Window
     private async Task StopFlightAsync()
     {
         clock.Stop();
+        ResetCityTrack();
         StopVoice();
         var now = DateTimeOffset.UtcNow;
         // Ending a session withdraws authority; unconfirmed runway motion remains protected.
@@ -372,6 +374,7 @@ public partial class FlightWindow : Window
         driver.Automation.Clearances.RetryAltitudeAuditPersistence(now);
         var call = driver.Tick(now, Selected);
         SynchronizeVoice(now);
+        CheckCityTrack(now);
         if (call is not null) Display(call);
         ShowTraffic();
         ShowVertical(now);

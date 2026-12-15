@@ -288,7 +288,8 @@ public partial class MainWindow : Window
                             Simulator = new(telemetry.Generation, telemetry.SelectedFamilyId,
                                 telemetry.AircraftTitle, telemetry.LoadEventsAvailable)
                         };
-                        flightWindow?.Publish(sample, telemetry.Gps, telemetry.FbwPhaseHint.HasValue);
+                        flightWindow?.PublishPositionedSample(sample, telemetry.LatitudeDegrees, telemetry.LongitudeDegrees,
+                            telemetry.Gps, telemetry.FbwPhaseHint.HasValue);
                         if (telemetry.LatitudeDegrees is >= -90 and <= 90 &&
                             telemetry.LongitudeDegrees is >= -180 and <= 180 &&
                             telemetry.TrueHeadingDegrees is >= 0 and < 360 && sample.IsUsable(DateTimeOffset.UtcNow))
@@ -300,7 +301,11 @@ public partial class MainWindow : Window
                         }
                         else ResetGroundScene();
                     }
-                    else ResetGroundScene();
+                    else
+                    {
+                        flightWindow?.SuspendCityTrack();
+                        ResetGroundScene();
+                    }
                     TelemetryText.Text = $"位置 {telemetry.LatitudeDegrees:F4}, {telemetry.LongitudeDegrees:F4}  |  高度 {telemetry.AltitudeFeet:F0} ft\n空速 {telemetry.IndicatedAirspeedKnots:F0} kt  |  航向 {telemetry.TrueHeadingDegrees:F0}°  |  垂直速度 {telemetry.VerticalSpeedFpm:F0} fpm\nCOM1 {telemetry.Com1ActiveMhz:F3} / {telemetry.Com1StandbyMhz:F3} MHz  |  COM2 {telemetry.Com2ActiveMhz:F3} / {telemetry.Com2StandbyMhz:F3} MHz";
                     TelemetryText.Text += $"\n标题推断 {telemetry.DetectedFamily} · 适配配置 {telemetry.SelectedFamilyId ?? "通用"}";
                     TelemetryText.Text += telemetry.Gps is { } gps && gps.Fresh(DateTimeOffset.UtcNow)

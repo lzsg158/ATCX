@@ -51,5 +51,6 @@ internal static class SimulatedChannelSmoke
         }
         finally { viewer.Close(); }
         Console.WriteLine("PASS: read-only SIM channel directory from settings.");
+        SimulatedCityEntrySmoke.Check();
     }
 }

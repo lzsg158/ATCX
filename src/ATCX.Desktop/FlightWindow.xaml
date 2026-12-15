@@ -55,6 +55,12 @@
     <Button Content="导出诊断" Click="ExportDiagnostic" ToolTip="仅保存当前模拟状态和核对结果，不含账号和航路文本。"/>
     <TextBlock x:Name="ReviewStatus" TextWrapping="Wrap" Text="无有效机载快照"/>
    </DockPanel>
+   <DockPanel Margin="0,5,0,0">
+    <Button x:Name="CityImport" Content="导入市界 · SIM" Click="LoadCityBoundaries"
+      ToolTip="仅限训练：按导入的 GeoJSON 市界进行普通话区调提示，不改变管制权或 COM。开始航班前导入。"/>
+    <Button x:Name="CityClear" Content="停用" Click="ClearCityBoundaries" ToolTip="撤销市界和本次播报"/>
+    <TextBlock x:Name="CityStatus" Text="逐城区调未启用 · 仅供模拟，不调谐 COM" TextTrimming="CharacterEllipsis"/>
+   </DockPanel>
    <TextBlock TextTrimming="CharacterEllipsis" x:Name="PlanInfo" Margin="0,6" Text="未加载计划，可直接按机组报告训练。"/>
    <WrapPanel Margin="0,4">
     <Button Content="开始航班" x:Name="StartButton" Click="StartFlight"/>
