@@ -197,6 +197,11 @@ public partial class FlightWindow
         SynchronizeVoice(now);
         var live = driver.Automation;
         var current = live.Clearances.Current;
+        if (receivingStation is not null && routeServices is null && emergencyKey is null &&
+            live.Handoffs.Owner == ControllerPosition.Clearance && contact.Phase == FlightPhase.AtStand)
+            contact = contact with { Message = contact.Message + (Cn
+                ? " 未接入独立航路审核服务，不能自动签发航路许可，请继续报告位置和意向。"
+                : " No independent route service. Automatic route clearance unavailable. Report position and intentions.") };
         var issued = current is { Status: ClearanceStatus.AwaitingReadback } && ContainsInstruction(contact, current)
             ? current : null;
         // The Core contact reporting lane can differ from the actual owner during

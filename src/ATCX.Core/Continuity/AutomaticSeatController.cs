@@ -42,6 +42,8 @@ public sealed class AutomaticSeatController : ISimulationController
         }
     }
 
+    public bool RouteReviewPending => source.RouteReviewPending;
+
     public bool VerifyReference(FlightIdentity flight, NavigationEvidence navigation,
         ClearanceInstruction instruction) => source.VerifyReference(flight, navigation, instruction);
 

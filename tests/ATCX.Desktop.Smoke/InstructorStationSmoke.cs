@@ -89,6 +89,8 @@ internal static class InstructorStationSmoke
             pilot = (ComboBox)flight.FindName("Pilot");
             Click(flight, "StartButton");
             var receiver = flight.OwnedWindows.OfType<ReceiverStation>().Single();
+            if (!((TextBox)flight.FindName("Transcript")).Text.Contains("未接入独立航路审核服务", StringComparison.Ordinal))
+                throw new Exception("Missing route services must be visible without manufacturing a clearance.");
             if (((ComboBox)station.FindName("Operation")).Items.Contains(InstructorAction.Accept))
                 throw new Exception("Issuing instructor can still act as receiving station.");
             flight.Publish(new(DateTimeOffset.UtcNow, true, 50, 0, 0)
