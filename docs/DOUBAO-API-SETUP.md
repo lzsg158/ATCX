@@ -25,7 +25,7 @@
 
 密钥保存位置：
 
-`%LOCALAPPDATA%\\ATCX\\Secrets\\doubao.credentials.dpapi`
+`%LOCALAPPDATA%\ATCX\Secrets\doubao.credentials.dpapi`
 
 密钥由 Windows DPAPI 的 CurrentUser 范围加密。ATCX 不会把 API Key 写入普通音色配置 JSON、源码、诊断日志或发布包。密钥只对保存它的 Windows 用户配置可解密。不要把 API Key 粘贴到聊天、Issue、PR、截图或源码中。
 
