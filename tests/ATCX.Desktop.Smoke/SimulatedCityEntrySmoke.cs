@@ -18,13 +18,13 @@ internal static class SimulatedCityEntrySmoke
         var pilot = (ComboBox)window.FindName("Pilot");
         const string phrase = "CCA1234，请联系衡水区调，频率160.775。";
         int Calls() => transcript.Text.Split(phrase, StringSplitOptions.None).Length - 1;
-        void Frame(long generation)
+        void Frame(long generation, double longitude = 116.5)
         {
             // Simulate distinct timestamps on low-resolution Windows clocks.
             Thread.Sleep(30);
             var sample = new FlightSample(DateTimeOffset.UtcNow, false, 25000, 0, 400)
                 { Simulator = new(generation, null, "A320") };
-            window.PublishPositionedSample(sample, 39.5, 116.5);
+            window.PublishPositionedSample(sample, 39.5, longitude);
         }
         try
         {
@@ -32,7 +32,11 @@ internal static class SimulatedCityEntrySmoke
                 {"type":"FeatureCollection","atcx":{"source":"https://example.org/test","license":"Synthetic",
                  "version":"test","effectiveUtc":"2020-01-01T00:00:00Z","expiresUtc":"2099-01-01T00:00:00Z","crs":"WGS84"},
                  "features":[{"type":"Feature","properties":{"city_id":"CN-131100"},"geometry":{"type":"Polygon",
-                 "coordinates":[[[116,39],[117,39],[117,40],[116,40],[116,39]]]}}]}
+                 "coordinates":[[[116,39],[116.50001,39],[116.50001,40],[116,40],[116,39]]]}},
+                 {"type":"Feature","properties":{"city_id":"CN-370100"},"geometry":{"type":"Polygon",
+                 "coordinates":[[[116.50001,39],[116.50003,39],[116.50003,40],[116.50001,40],[116.50001,39]]]}},
+                 {"type":"Feature","properties":{"city_id":"CN-430100"},"geometry":{"type":"Polygon",
+                 "coordinates":[[[116.50003,39],[117,39],[117,40],[116.50003,40],[116.50003,39]]]}}]}
                 """u8.ToArray());
             window.RegisterSimulatedCityBoundaries(SimulatedCityBoundaryIndex.Load(stream));
             Click("StartButton");
@@ -53,8 +57,15 @@ internal static class SimulatedCityEntrySmoke
             Frame(2);
             if (Calls() != 1 || !status.Text.Contains("SIM-160.775"))
                 throw new Exception("Reconnect repeated or lost the confirmed city.");
+            Frame(2, 116.50004);
+            if (!transcript.Text.Contains("估算途经") || !transcript.Text.Contains("济南区调（SIM-192.125）") ||
+                transcript.Text.Contains("请联系济南区调") || transcript.Text.Contains("请联系长沙区调"))
+                throw new Exception("A fully crossed SIM city must be history only, not a late contact.");
+            Frame(2, 116.50004);
+            if (!transcript.Text.Contains("请联系长沙区调") || !status.Text.Contains("SIM-193.175"))
+                throw new Exception("Destination needs its own second fix after a transit.");
             Click("CityClear");
-            if (status.Text.Contains("160.775")) throw new Exception("Disabled city still active.");
+            if (status.Text.Contains("160.775") || status.Text.Contains("193.175")) throw new Exception("Disabled city still active.");
             Click("EndButton");
         }
         finally { window.Close(); }

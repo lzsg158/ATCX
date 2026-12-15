@@ -137,16 +137,20 @@ public partial class FlightWindow
         cityTrack ??= new(cityBoundaries, session.Flight.Callsign);
         var entry = cityTrack.Observe(observation, sample, latitude, longitude, session.Phase,
             live.Handoffs.Owner, live.Handoffs.Id, !CityEligible, now);
+        // Departed cities are ordered history, never late contact commands or TTS.
+        foreach (var transit in cityTrack.Transits)
+            Write("SIM · 估算途经", $"{transit.Name}区调（{transit.Channel}），仅作航迹记录。");
+        var segmentInfo = cityTrack.SegmentUnverified ? " · 两点间航迹未核实" : "";
         cityAt = sample.At;
         citySeat = live.Handoffs.Id;
         if (cityTrack.Current is not { } current)
         {
             StopCitySound();
             CityStatus.Text = now >= cityBoundaries.ExpiresUtc ? "SIM · 市界已过期，停止播报" :
-                CityEligible ? "SIM · 市界未确认或资料缺失，不推测城市" : "SIM · 等待区调席和有效位置";
+                CityEligible ? "SIM · 市界未确认或资料缺失，不推测城市" + segmentInfo : "SIM · 等待区调席和有效位置";
             return;
         }
-        CityStatus.Text = $"SIM · {current.Name}区调 {current.Channel} · 仅模拟，不调谐 COM";
+        CityStatus.Text = $"SIM · {current.Name}区调 {current.Channel} · 仅模拟，不调谐 COM{segmentInfo}";
         if (entry is null)
         {
             if (CityAudioAllowed) RenewCitySound();
