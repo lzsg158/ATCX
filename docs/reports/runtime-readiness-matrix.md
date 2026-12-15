@@ -2,6 +2,15 @@
 
 **未放行。** 这是[固定总表](https://github.com/lzsg158/ATCX/blob/454dca1ff504222cfec2b964e887861b1601ed10/docs/MASTER-DEVELOPMENT-CHECKLIST.md)第 1–9 节的逐项交叉索引，不修改总表或替代审批。原表 147 行中 78 行有既有标记、69 行未勾；其中 **68 行需跟进，1 行为已排除的历史范围**。只验收 MSFS 2024。此处的分类是下一步，不是功能完成率，也不代表必须重写 69 个功能。
 
+## 最新统一候选核对（2026-12-15 05:24 UTC）
+
+- [Draft PR #48](https://github.com/lzsg158/ATCX/pull/48) 固定提交 `cd18e88978eb03b70eaab3e296d221fc4d3510f6`，父基线仍为 `integration/dot-joint-acceptance@5e63b9462dc2c2f7354a3212932ce3b0111041b0`。改动 102 个文件（约 +10,067 / -64 行）；将 #33–#47 的非工作流改动集中到同一候选，并以 `.github/workflows/dot-joint-review.yml` 取代四份旧分散工作流。
+- [统一候选 push CI](https://github.com/lzsg158/ATCX/actions/runs/49470784333)：Release 构建通过，全量 **1625/1625**、专项 **458/458**，离线 Python 工具测试及 Windows WPF 离线冒烟通过。
+- [PR 验证 CI](https://github.com/lzsg158/ATCX/actions/runs/49470789185)：Release、完整测试和 Windows 离线冒烟通过；`windows-installer-candidate` 为 skipped。没有生成正式安装包、签名或发布。
+- #48 仍为 Draft、未合并、没有独立审核批准；`main` 仍为 `6b53e416`，联合基线仍为 `5e63b946`。来源 PR #33–#47 目前仍全部开放且为 Draft，尚未标记为 superseded/closed。
+- 本候选只证明离线构建和自动化回归。城市名录有 720 个键，但随代码分发的真实市界为 **0/720**；默认桌面没有生产级垂直规划提供者，六席为受监督/手动接收流程；MSFS 2024 门到门、真实豆包设备、真实 AI 与双机联机仍未验收。
+- 总清单仍为 **147 项：78 项有代码/CI 证据，69 项未完成**。本轮不因 #48 的 CI 通过而新增勾选。
+
 ## 已核对的起点
 
 - [Draft #30](https://github.com/lzsg158/ATCX/pull/30) 基线 [5e63b946](https://github.com/lzsg158/ATCX/commit/5e63b9462dc2c2f7354a3212932ce3b0111041b0) 的 [Release 日志](https://github.com/lzsg158/ATCX/actions/runs/49442495803/job/152195198115)：0 警告、0 错误；全量 1279/1279，专项 132/132 是子集，Python 语音/安装/打包策略分别 6、5、10 项通过。[Windows 离线冒烟](https://github.com/lzsg158/ATCX/actions/runs/49442495803/job/152195197962) 与 [Runner 安装生命周期](https://github.com/lzsg158/ATCX/actions/runs/49442495803/job/152195197497) 实际执行通过；[打包检查](https://github.com/lzsg158/ATCX/actions/runs/49442495803/job/152196567094) 跳过。**以上均是基线，不是新提交或实测成绩。**
@@ -9,7 +18,7 @@
 - 对比 [#13 f6af4de8](https://github.com/lzsg158/ATCX/pull/13) 与该基线的 Git 文件摘要：TrafficPicture、TrafficRegistration、TrafficProAuthenticationTests 相同；MainWindow.Traffic、SimConnectNativeClient、TrafficProNativeTests 不同，需审实际接线。对比 [#27 a630d752](https://github.com/lzsg158/ATCX/pull/27)：ActiveSceneryAirportSnapshot、ActiveSceneryFacilityTests 相同，Desktop 诊断与原生客户端不同。**不能把代码相同视为全分支已合入或实机通过。**
 - [#33](https://github.com/lzsg158/ATCX/pull/33) 的模拟频道目录不证明真实频率、沿途城市交接或 COM 调谐。第 8 节的实际加载地景规则优先于 4、6、9 节旧 CSV 合成描述；缺项须显式停用相关引导，不以估计数据补齐。
 
-## 本轮独立分支证据（2026-12-15 04:22:49 UTC 快照）
+## 历史分支快照（2026-12-15 04:22:49 UTC；已由统一候选 #48 汇总，保留作来源记录）
 
 以下五个 PR 均基于 #30 的 `5e63b946`，保持 Draft、未合并，本轮未打包或发布。表中为各自固定 SHA 的 push CI；通过指实际运行的 Release 全量、Python 策略及 Windows WPF 离线冒烟，不能相加为一次联合验收，也不代表实机通过。原表行号仅标示相关工作，未自动关闭。
 
