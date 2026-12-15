@@ -1,0 +1,50 @@
+name: ATCX virtual channels
+"on":
+  push:
+    branches: [feature/dot-national-sim-channels]
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build Release
+        run: dotnet build ATCX.sln -c Release
+      - name: Full Core regression
+        run: dotnet test tests/ATCX.Core.Tests -c Release --no-build --logger "console;verbosity=normal" --logger "trx;LogFileName=core.trx" --results-directory TestResults
+      - name: Virtual channel tests
+        run: dotnet test tests/ATCX.Core.Tests -c Release --no-build --filter "FullyQualifiedName~SimulatedChannelDirectoryTests" --logger "console;verbosity=normal" --logger "trx;LogFileName=channels.trx" --results-directory TestResults
+      - name: Require nonempty passing test runs
+        run: |
+          python3 - <<'PY'
+          from xml.etree import ElementTree
+          for name in ("core", "channels"):
+              counters = ElementTree.parse(f"TestResults/{name}.trx").find(".//{*}Counters")
+              if counters is None:
+                  raise SystemExit(f"Missing counters: {name}")
+              total = int(counters.attrib["total"])
+              passed = int(counters.attrib["passed"])
+              print(f"{name}: {passed}/{total} passed")
+              if total == 0 or passed != total:
+                  raise SystemExit(f"Empty or incomplete test run: {name}")
+          PY
+  windows-offline:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Desktop offline smoke including virtual channel lookup
+        run: dotnet run --project tests/ATCX.Desktop.Smoke -c Release

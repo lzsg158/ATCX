@@ -33,6 +33,7 @@ internal static class Program
         var proof = new TrafficEvidence("SIM-12", "CCA1234", AccTrafficSource.MultiplayerAircraft, "Training", now);
         var binding = client.Capture(provider, proof.TrackId) ?? throw new Exception("Missing observation");
         var main = new MainWindow();
+        SimulatedChannelSmoke.Check(main);
         if (main.FindName("TtsApiKey") is not PasswordBox || main.FindName("AsrApiKey") is not PasswordBox ||
             main.FindName("SaveDoubaoCredentialsButton") is not Button || main.FindName("TestTtsButton") is not Button ||
             main.FindName("TestAsrButton") is not Button)
