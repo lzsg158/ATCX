@@ -36,7 +36,9 @@ public sealed partial class ClearanceSession
     /// is never revived; this only allows a later, newly issued instruction after storage recovers.</summary>
     public bool RetryAltitudeAuditPersistence(DateTimeOffset now)
     {
-        if (altitudeAuditPersistence is null || IsLate(now)) return false;
+        if (altitudeAuditPersistence is null) return false;
+        if (!AltitudeAuditPersistenceFaulted) return true;
+        if (IsLate(now)) return false;
         PersistAltitudeAudit(now);
         return !AltitudeAuditPersistenceFaulted;
     }
