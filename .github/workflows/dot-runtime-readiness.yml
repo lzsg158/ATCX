@@ -1,0 +1,64 @@
+name: ATCX runtime readiness (offline only)
+
+on:
+  push:
+    branches:
+      - feature/dot-runtime-readiness
+      - feature/dot-runtime-seats
+      - feature/dot-runtime-vertical
+      - feature/dot-runtime-nav
+      - feature/dot-runtime-ground
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: dotnet build ATCX.sln -c Release
+      - name: Full offline regression
+        run: dotnet test ATCX.sln -c Release --no-build --logger "console;verbosity=normal" --logger trx --results-directory "$RUNNER_TEMP/atcx-results"
+      - name: Verify executed tests against PR 30 baseline (5e63b946)
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import xml.etree.ElementTree as ET
+
+          cases = []
+          for report in (pathlib.Path(os.environ["RUNNER_TEMP"]) / "atcx-results").glob("*.trx"):
+              cases.extend(ET.parse(report).findall(".//{*}UnitTestResult"))
+          passed = sum(case.get("outcome") == "Passed" for case in cases)
+          result = f"Offline Release at {os.environ['GITHUB_SHA']}: {passed}/{len(cases)} passed"
+          print(result)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              print(result, file=summary)
+          if passed < 1279 or passed != len(cases):
+              raise SystemExit("Missing results, regression in test count or non-passing tests")
+          PY
+      - run: python3 -B -m unittest discover -s tools/voice-evaluation -v
+      - run: python3 -B -m unittest discover -s installer -v
+      - run: python3 -B -m unittest discover -s release -v
+  windows-offline:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Windows WPF offline smoke (not MSFS or live devices)
+        run: dotnet run --project tests/ATCX.Desktop.Smoke -c Release
