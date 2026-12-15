@@ -552,7 +552,14 @@ public partial class MainWindow : Window
             Status.Text = "请先输入或保存 TTS API Key。";
             return;
         }
-        await RunPreviewAsync(true);
+        // Prefer the explicitly selected library voice for an API connectivity test;
+        // fall back to the configured seat voice when the library has no selection.
+        if (VoiceResults.SelectedItem is VoiceOption)
+            await RunPreviewAsync(false);
+        else if (TargetSeat.SelectedItem is SeatRow)
+            await RunPreviewAsync(true);
+        else
+            Status.Text = "请先从音色库选择一个音色，或先为当前席位配置音色 ID。";
     }
 
     private async void TestAsrConnection(object sender, RoutedEventArgs e)
