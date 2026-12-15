@@ -77,6 +77,12 @@ public sealed class ActiveSceneryFacilityTests
 
     [Theory]
     [InlineData("missing")]
+    [InlineData("missing-path")]
+    [InlineData("missing-hold-row")]
+    [InlineData("path-number")]
+    [InlineData("path-designator")]
+    [InlineData("parking-name")]
+    [InlineData("parking-suffix")]
     [InlineData("count")]
     [InlineData("parent")]
     [InlineData("duplicate")]
@@ -92,6 +98,12 @@ public sealed class ActiveSceneryFacilityTests
         var f=Frames();
         switch(error)
         {
+            case "missing-path": f=f.Where((_,i)=>i!=4).ToArray(); break;
+            case "missing-hold-row": f=f.Where((_,i)=>i!=3).ToArray(); break;
+            case "path-number": U(f[4],60,45); break;
+            case "path-designator": U(f[4],64,7); break;
+            case "parking-name": U(f[6],44,38); break;
+            case "parking-suffix": U(f[6],48,uint.MaxValue); break;
             case "missing": f=f[..^1]; break;
             case "count": U(f[2],36,1); break;
             case "parent": U(f[2],20,99); break;
@@ -107,6 +119,95 @@ public sealed class ActiveSceneryFacilityTests
         var result=Read(f);
         Assert.Equal(AirportFacilityStatus.Incomplete,result.Status);
         Assert.Null(result.Snapshot);
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(4, true)]
+    [InlineData(0, false)]
+    [InlineData(2, false)]
+    [InlineData(5, false)]
+    [InlineData(6, false)]
+    [InlineData(7, false)]
+    [InlineData(8, false)]
+    public void ParkingConnectivityUsesOnlyTaxiAndPath(int type, bool connected)
+    {
+        var f = Frames();
+        U(f[5],44,0); // Stand 0 -> normal point 0; only path 0 leads to hold point 1.
+        U(f[4],40,(uint)type);
+        var snapshot = Read(f.Reverse().ToArray()).Snapshot!;
+        var report = snapshot.GroundDiagnostics;
+        Assert.Equal(1, Assert.Single(report.HoldPointIndices));
+        Assert.Equal(connected, report.ParkingIndicesWithoutHoldConnection.Count == 0);
+        if (!connected) Assert.Equal(0, Assert.Single(report.ParkingIndicesWithoutHoldConnection));
+        Assert.False(snapshot.OperationallyVerified);
+    }
+
+    [Fact]
+    public void MissingHoldOrZeroWidthNeverProducesConnectivityOrApproval()
+    {
+        var f = Frames();
+        U(f[5],44,0);
+        F(f[4],56,0);
+        var first = Read(f).Snapshot!;
+        Assert.Single(first.GroundDiagnostics.ParkingIndicesWithoutHoldConnection);
+        F(f[4],56,20); U(f[3],40,1);
+        var second = Read(f).Snapshot!;
+        Assert.Empty(second.GroundDiagnostics.HoldPointIndices);
+        Assert.Single(second.GroundDiagnostics.ParkingIndicesWithoutHoldConnection);
+        Assert.False(second.OperationallyVerified);
+        Assert.Single(first.GroundDiagnostics.HoldPointIndices);
+    }
+
+    [Theory]
+    [InlineData(18, 1, 0)]
+    [InlineData(36, 2, 0)]
+    [InlineData(18, 2, null)]
+    [InlineData(0, 0, null)]
+    [InlineData(17, 1, null)]
+    public void OnlyUniqueExplicitRunwayEndsLinkToTheCurrentCapture(int number, int designator, int? expected)
+    {
+        var f = Frames();
+        U(f[4],40,2); U(f[4],60,(uint)number); U(f[4],64,(uint)designator);
+        var snapshot = Read(f).Snapshot!;
+        var link = Assert.Single(snapshot.GroundDiagnostics.RunwayLinks);
+        Assert.Equal(0, link.PathIndex);
+        Assert.Equal(expected, link.RunwayIndex);
+        Assert.False(snapshot.OperationallyVerified);
+        Assert.Null(snapshot.VerifiedSceneryPackage);
+        var json = System.Text.Json.JsonSerializer.SerializeToElement(snapshot);
+        Assert.Equal(0,json.GetProperty("GroundDiagnostics").GetProperty("RunwayLinks")[0].GetProperty("PathIndex").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(37, 4)]
+    [InlineData(44, 5)]
+    [InlineData(44, 6)]
+    public void CompassRunwaysWaterAndLetterDesignatorsAndGateZRemainDiagnostic(int number, int designator)
+    {
+        var f = Frames();
+        U(f[1],68,(uint)number); U(f[1],72,(uint)designator);
+        U(f[4],40,2); U(f[4],60,(uint)number); U(f[4],64,(uint)designator);
+        U(f[6],40,15); U(f[6],44,37); U(f[6],48,37);
+        var result = Read(f);
+        Assert.Equal(AirportFacilityStatus.CapturedUnverified,result.Status);
+        var capture = Assert.IsType<ActiveSceneryAirportSnapshot>(result.Snapshot);
+        Assert.Equal(0,Assert.Single(capture.GroundDiagnostics.RunwayLinks).RunwayIndex);
+        Assert.Equal(37,Assert.Single(capture.Parking).Suffix);
+        Assert.False(capture.OperationallyVerified);
+    }
+
+    [Fact]
+    public void DuplicateRunwayNamesDoNotResolveByProximityOrPacketOrder()
+    {
+        var f = Frames();
+        U(f[4],40,2); U(f[4],60,18); U(f[4],64,1);
+        U(f[0],64,2); U(f[1],36,2);
+        var duplicate = Frame(79,22,10,1,1,2,f[1][40..]);
+        D(duplicate,40,39.51);
+        var capture = Read([duplicate, ..f]).Snapshot!;
+        Assert.Null(Assert.Single(capture.GroundDiagnostics.RunwayLinks).RunwayIndex);
+        Assert.False(capture.OperationallyVerified);
     }
 
     [Fact]
