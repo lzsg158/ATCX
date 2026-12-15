@@ -14,6 +14,8 @@ internal static class InstructorStationSmoke
     {
         const string setting = "ATCX_SUPERVISED_TRAINING";
         var saved = Environment.GetEnvironmentVariable(setting);
+        const string separate = "ATCX_SUPERVISED_SEATS";
+        var savedSeparate = Environment.GetEnvironmentVariable(separate);
         var main = new MainWindow();
         static void Click(Window w, string name) =>
             ((Button)w.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -21,16 +23,19 @@ internal static class InstructorStationSmoke
         {
             main.Show();
             Environment.SetEnvironmentVariable(setting, null);
+            Environment.SetEnvironmentVariable(separate, "1");
             Click(main, "OpenTraining");
             var advisory = main.OwnedWindows.OfType<FlightWindow>().Single();
             Click(advisory, "StartButton");
             if (advisory.OwnedWindows.OfType<InstructorStation>().Any() ||
+                advisory.OwnedWindows.OfType<ReceiverStation>().Any() ||
                 !((TextBox)advisory.FindName("Transcript")).Text.Contains("未接入模拟管制器", StringComparison.Ordinal))
                 throw new Exception("Default launch must be advisory.");
             Click(advisory, "EndButton");
             advisory.Close();
 
             Environment.SetEnvironmentVariable(setting, "1");
+            Environment.SetEnvironmentVariable(separate, null);
             Click(main, "OpenTraining");
             var flight = main.OwnedWindows.OfType<FlightWindow>().Single();
             var station = flight.OwnedWindows.OfType<InstructorStation>().Single();
@@ -76,11 +81,87 @@ internal static class InstructorStationSmoke
                 throw new Exception("Core did not accept an independently reviewed readback.");
             Click(flight, "EndButton");
             flight.Close();
+
+            Environment.SetEnvironmentVariable(separate, "1");
+            Click(main, "OpenTraining");
+            flight = main.OwnedWindows.OfType<FlightWindow>().Single();
+            station = flight.OwnedWindows.OfType<InstructorStation>().Single();
+            pilot = (ComboBox)flight.FindName("Pilot");
+            Click(flight, "StartButton");
+            var receiver = flight.OwnedWindows.OfType<ReceiverStation>().Single();
+            if (!((TextBox)flight.FindName("Transcript")).Text.Contains("未接入独立航路审核服务", StringComparison.Ordinal))
+                throw new Exception("Missing route services must be visible without manufacturing a clearance.");
+            if (((ComboBox)station.FindName("Operation")).Items.Contains(InstructorAction.Accept))
+                throw new Exception("Issuing instructor can still act as receiving station.");
+            flight.Publish(new(DateTimeOffset.UtcNow, true, 50, 0, 0)
+                { Simulator = new(1, "A320", "Synthetic A320") });
+            Click(station, "RefreshFrame");
+            Submit("正在推出");
+            Click(station, "RefreshFrame");
+            if (!((Button)receiver.FindName("Accept")).IsEnabled ||
+                ((Button)receiver.FindName("Complete")).IsEnabled)
+                throw new Exception("The active handoff did not reach the receiving console.");
+            ((ComboBox)receiver.FindName("Actor")).SelectedItem = ControllerPosition.Ground;
+            Click(receiver, "Accept");
+            Click(station, "RefreshFrame");
+            if (!((Button)receiver.FindName("Complete")).IsEnabled)
+                throw new Exception("Separate receiver acceptance was not observed.");
+            ((ComboBox)receiver.FindName("Actor")).SelectedItem = ControllerPosition.Ground;
+            Click(receiver, "Complete");
+            Click(station, "RefreshFrame");
+            if (!((TextBlock)receiver.FindName("Situation")).Text.Contains("Owner: Ground", StringComparison.Ordinal))
+                throw new Exception("Core did not transfer to Ground after separate confirmation.");
+            Click(flight, "EndButton");
+            if (receiver.IsVisible) throw new Exception("Receiver survived the flight.");
+            flight.Close();
+
+            // Registration is not evidence. The configured pair must remain inactive
+            // without a matching imported navigation snapshot and primary aircraft.
+            Click(main, "OpenTraining");
+            flight = main.OwnedWindows.OfType<FlightWindow>().Single();
+            var issuer = new RouteProbe();
+            var reviewer = new RouteProbe();
+            try
+            {
+                flight.RegisterReviewedRouteServices(issuer, issuer);
+                throw new Exception("The issuer was allowed to approve its own route.");
+            }
+            catch (ArgumentException) { }
+            flight.RegisterReviewedRouteServices(issuer, reviewer);
+            Click(flight, "StartButton");
+            try
+            {
+                flight.RegisterReviewedRouteServices(new RouteProbe(), new RouteProbe());
+                throw new Exception("Route service substitution during a flight.");
+            }
+            catch (InvalidOperationException) { }
+            station = flight.OwnedWindows.OfType<InstructorStation>().Single();
+            receiver = flight.OwnedWindows.OfType<ReceiverStation>().Single();
+            flight.Publish(new(DateTimeOffset.UtcNow, true, 50, 0, 0)
+                { Simulator = new(1, "A320", "Synthetic A320") });
+            Click(station, "RefreshFrame");
+            var log = ((TextBox)flight.FindName("Transcript")).Text;
+            if (!log.Contains("航路许可暂缓", StringComparison.Ordinal) ||
+                log.Contains("未接入独立航路审核服务", StringComparison.Ordinal) ||
+                log.Contains("模拟指令", StringComparison.Ordinal) || issuer.Calls != 0 || reviewer.Calls != 0)
+                throw new Exception("Registered providers must not replace missing navigation evidence.");
+            Click(flight, "EndButton");
+            if (receiver.IsVisible) throw new Exception("Reviewed flight retained a live receiver.");
+            flight.Close();
+            Console.WriteLine("PASS: supervised route pair isolation and missing-navigation refusal.");
         }
         finally
         {
             Environment.SetEnvironmentVariable(setting, saved);
+            Environment.SetEnvironmentVariable(separate, savedSeparate);
             main.Close();
         }
+    }
+
+    private sealed class RouteProbe : ISimulationRouteAuthority, ISimulationRouteReviewer
+    {
+        public int Calls { get; private set; }
+        public RouteOrder? Authorize(RouteCheck check) { Calls++; return null; }
+        public RouteProof? Review(RouteCheck check) { Calls++; return null; }
     }
 }

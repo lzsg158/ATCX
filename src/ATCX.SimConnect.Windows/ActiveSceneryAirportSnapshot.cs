@@ -24,6 +24,67 @@ public sealed record AirportFacilityParking(int Type, int Name, int Suffix, uint
 public sealed record AirportFacilityFrequency(int Type, int Hertz, string Name);
 public sealed record AirportFacilityApproach(int Type, int Suffix, int RunwayNumber, int RunwayDesignator);
 
+// Indices refer to this capture alone. Neither topology nor a path label proves
+// that a hold protects a particular strip, or that a vehicle can safely traverse it.
+public sealed record FacilityRunwayLink(int PathIndex, int? RunwayIndex);
+public sealed record FacilityGroundDiagnostics(
+    IReadOnlyList<FacilityRunwayLink> RunwayLinks,
+    IReadOnlyList<int> HoldPointIndices,
+    IReadOnlyList<int> ParkingIndicesWithoutHoldConnection)
+{
+    internal static FacilityGroundDiagnostics Inspect(ActiveSceneryAirportSnapshot capture)
+    {
+        // Do not choose the nearest runway or break duplicate designators by row order.
+        var ends = new Dictionary<(int, int), int?>();
+        void Register(int number, int designator, int index)
+        {
+            if (number == 0) return;
+            if (!ends.TryAdd((number, designator), index)) ends[(number, designator)] = null;
+        }
+        for (int i = 0; i < capture.Runways.Count; i++)
+        {
+            var runway = capture.Runways[i];
+            Register(runway.Primary, runway.PrimaryDesignator, i);
+            Register(runway.Secondary, runway.SecondaryDesignator, i);
+        }
+
+        // Undirected connectivity only. Flood from the hold points along TAXI and PATH.
+        // RUNWAY, PARKING, CLOSED, road, vehicle and painted lines are never shortcuts.
+        var links = new List<FacilityRunwayLink>();
+        var points = capture.TaxiPoints;
+        var graph = new List<int>?[points.Count];
+        for (int i = 0; i < capture.TaxiPaths.Count; i++)
+        {
+            var edge = capture.TaxiPaths[i];
+            if (edge.Type == 2)
+                links.Add(new(i, ends.GetValueOrDefault((edge.RunwayNumber, edge.RunwayDesignator))));
+            if (edge.Type is not (1 or 4) || edge.WidthMetres <= 0 ||
+                points[edge.Start].Type == 0 || points[edge.End].Type == 0) continue;
+            (graph[edge.Start] ??= []).Add(edge.End);
+            (graph[edge.End] ??= []).Add(edge.Start);
+        }
+        var holds = Enumerable.Range(0, points.Count).Where(i => points[i].IsHoldShort).ToArray();
+        var reached = new bool[points.Count];
+        var queue = new Queue<int>(holds);
+        foreach (var hold in holds) reached[hold] = true;
+        while (queue.TryDequeue(out var point))
+        {
+            if (graph[point] is not { } neighbors) continue;
+            foreach (var next in neighbors)
+                if (!reached[next]) { reached[next] = true; queue.Enqueue(next); }
+        }
+        // Use the decoder's point -> parking layout. A stand is a terminal,
+        // never a bridge between otherwise disconnected taxiway components.
+        var connected = new bool[capture.Parking.Count];
+        foreach (var edge in capture.TaxiPaths)
+            if (edge.Type == 3 && edge.WidthMetres > 0 && reached[edge.Start])
+                connected[edge.End] = true;
+
+        return new(links.AsReadOnly(), Array.AsReadOnly(holds),
+            Array.AsReadOnly(Enumerable.Range(0, connected.Length).Where(i => !connected[i]).ToArray()));
+    }
+}
+
 // A complete SDK response is evidence of what SimConnect returned, not a verified visual scenery match.
 // No public constructor or conversion from catalogs, CSV, or an exported JSON file.
 public sealed class ActiveSceneryAirportSnapshot
@@ -51,7 +112,12 @@ public sealed class ActiveSceneryAirportSnapshot
         Departures = Freeze(data[AirportFacilityKind.Departure], FacilityCapture.DisplayText);
         Approaches = Freeze(data[AirportFacilityKind.Approach], b => new AirportFacilityApproach(
             FacilityCapture.I32(b,0),FacilityCapture.I32(b,4),FacilityCapture.I32(b,8),FacilityCapture.I32(b,12)));
+        GroundDiagnostics = FacilityGroundDiagnostics.Inspect(this);
     }
+    public FacilityGroundDiagnostics GroundDiagnostics { get; }
+    // Independent hand-check of coverage in addition to the digest over exact raw rows.
+    public string GroundReviewCounts => FormattableString.Invariant(
+        $"{Runways.Count}/{TaxiPoints.Count}/{TaxiPaths.Count}/{Parking.Count}/{GroundDiagnostics.HoldPointIndices.Count}");
     private static IReadOnlyList<T> Freeze<T>(byte[][] rows, Func<byte[],T> project) =>
         Array.AsReadOnly(rows.Select(project).ToArray());
 
@@ -181,7 +247,8 @@ internal sealed class FacilityCapture(string icao, long generation, uint request
             I32(b,32) is >= 0 and <= 6 && I32(b,40) is >= 0 and <= 6) &&
             points.All(b => I32(b,0) is 0 or 1 or 2 or 4 or 5 or 6 &&
                 I32(b,4) is 0 or 1 && Bias(F32(b,8)) && Bias(F32(b,12))) &&
-            parking.All(b => I32(b,0) is >= 0 and <= 15 && Heading(F32(b,16)) &&
+            parking.All(b => I32(b,0) is >= 0 and <= 15 && I32(b,4) is >= 0 and <= 37 &&
+                I32(b,8) is >= 0 and <= 37 && Heading(F32(b,16)) &&
                 Positive(F32(b,20)) && Bias(F32(b,24)) && Bias(F32(b,28))) &&
             d[AirportFacilityKind.TaxiPath].All(b =>
             {
@@ -191,6 +258,7 @@ internal sealed class FacilityCapture(string icao, long generation, uint request
                 return type is >= 0 and <= 8 && start >= 0 && start < points.Length && end >= 0 &&
                     end < (type == 3 ? parking.Length : points.Length) &&
                     (type == 3 || start != end) &&
+                    I32(b,20) is >= 0 and <= 44 && I32(b,24) is >= 0 and <= 6 &&
                     (type != 1 || U32(b,12) < d[AirportFacilityKind.TaxiName].Length) &&
                     float.IsFinite(F32(b,16)) && F32(b,16) >= 0;
             });
@@ -206,8 +274,95 @@ internal sealed class FacilityCapture(string icao, long generation, uint request
     internal static double F64(ReadOnlySpan<byte> b,int i) => BinaryPrimitives.ReadDoubleLittleEndian(b[i..]);
 }
 
+// Outcomes for local visual comparison only. No runway status, authority token,
+// verified scenery package or operational clearance can be obtained through this API.
+public enum FacilityComparison { NotCurrent, IdentityMismatch, ContentMismatch, IncompleteGround, MatchesOperatorReference }
+
 public sealed partial class SimConnectNativeClient
 {
+    private ActiveSceneryAirportSnapshot? currentFacility;
+    private string? comparedPackage;
+    private long facilityReceivedAt;
+    private static readonly TimeSpan ComparisonWindow = TimeSpan.FromMinutes(5);
+
+    // The operator supplies a previously reviewed reference and the independently
+    // observed active package ID/version/order. Neither is read from a capture file.
+    // The capture itself must be the exact object just delivered by THIS client.
+    public FacilityComparison CompareAirportReference(ActiveSceneryAirportSnapshot snapshot,
+        string reviewedIcao, string reviewedPackage, string observedPackage,
+        string reviewedFingerprint, string reviewedCounts)
+    {
+        lock (facilityGate)
+        {
+            if (!CurrentFacility(snapshot)) return FacilityComparison.NotCurrent;
+            var previous = comparedPackage;
+            // A mismatched reference consumes this capture. Never re-label it
+            // under another scenery package, even if both typed fields agree.
+            comparedPackage = null;
+            currentFacility = null;
+            if (snapshot.Icao != reviewedIcao || reviewedPackage != observedPackage ||
+                (previous != null && previous != observedPackage) ||
+                !ValidPackage(observedPackage)) return FacilityComparison.IdentityMismatch;
+            if (snapshot.Fingerprint != reviewedFingerprint || snapshot.GroundReviewCounts != reviewedCounts)
+                return FacilityComparison.ContentMismatch;
+
+            var ground = snapshot.GroundDiagnostics;
+            if (ground.HoldPointIndices.Count == 0 || ground.ParkingIndicesWithoutHoldConnection.Count != 0 ||
+                ground.RunwayLinks.Any(x => x.RunwayIndex == null) ||
+                ground.RunwayLinks.Select(x => x.RunwayIndex).Distinct().Count() != snapshot.Runways.Count ||
+                snapshot.Runways.Any(r => r.Primary == 0 || r.Secondary == 0 || r.WidthMetres >= r.LengthMetres) ||
+                !snapshot.TaxiPaths.Any(p => p.Type == 1) ||
+                snapshot.TaxiPaths.Any(p => (p.Type is 1 or 2 or 3 or 4 && p.WidthMetres <= 0) ||
+                    (p.Type == 1 && string.IsNullOrWhiteSpace(snapshot.TaxiNames[(int)p.NameIndex]))))
+                return FacilityComparison.IncompleteGround;
+            currentFacility = snapshot;
+            comparedPackage = observedPackage;
+            return FacilityComparison.MatchesOperatorReference;
+        }
+
+        static bool ValidPackage(string value)
+        {
+            if (value is not { Length: > 0 and <= 192 } || value.Any(char.IsControl)) return false;
+            var fields = value.Split('|');
+            return fields.Length == 3 && fields.All(x => x.Length > 0 && x == x.Trim());
+        }
+    }
+
+    public bool HasCurrentAirportComparison(ActiveSceneryAirportSnapshot snapshot, string icao, string package)
+    {
+        lock (facilityGate)
+        {
+            if (comparedPackage != null && comparedPackage == package && CurrentFacility(snapshot) &&
+                snapshot.Icao == icao) return true;
+            if (comparedPackage != null) currentFacility = null;
+            comparedPackage = null;
+            return false;
+        }
+    }
+
+    public void ClearAirportComparison()
+    {
+        lock (facilityGate)
+        {
+            comparedPackage = null;
+            currentFacility = null;
+        }
+    }
+
+    private bool CurrentFacility(ActiveSceneryAirportSnapshot? snapshot)
+    {
+        if (snapshot == null || !ReferenceEquals(snapshot,currentFacility) || !connected ||
+            !loadEvents || stop.IsCancellationRequested || pendingFacility != null ||
+            snapshot.Generation != Generation || snapshot.RequestId != facilityRequest) return false;
+        if (ComparisonFresh(DateTimeOffset.UtcNow - snapshot.CapturedAtUtc,
+            System.Diagnostics.Stopwatch.GetElapsedTime(facilityReceivedAt))) return true;
+        currentFacility = null;
+        return false;
+    }
+
+    internal static bool ComparisonFresh(TimeSpan age, TimeSpan elapsed) =>
+        age >= TimeSpan.Zero && age < ComparisonWindow && elapsed >= TimeSpan.Zero && elapsed < ComparisonWindow;
+
     private sealed class PendingFacility(string icao, long generation, uint request)
     {
         internal readonly string Icao = icao;
@@ -227,13 +382,13 @@ public sealed partial class SimConnectNativeClient
     public Task<AirportFacilityResult> CaptureAirportFacilitiesAsync(string icao)
     {
         icao = icao?.Trim().ToUpperInvariant() ?? "";
-        if (icao.Length != 4 || icao.Any(c => !(c is >= 'A' and <= 'Z' or >= '0' and <= '9')))
-            return Task.FromResult(new AirportFacilityResult(AirportFacilityStatus.Incomplete,"Expected one four-character airport ICAO."));
         lock (facilityGate)
         {
+            InvalidateFacility();
+            if (icao.Length != 4 || icao.Any(c => !(c is >= 'A' and <= 'Z' or >= '0' and <= '9')))
+                return Task.FromResult(new AirportFacilityResult(AirportFacilityStatus.Incomplete,"Expected one four-character airport ICAO."));
             if (!connected || stop.IsCancellationRequested || facilityRequest == 0x7fffffff)
                 return Task.FromResult(new AirportFacilityResult(AirportFacilityStatus.Unsupported,"SimConnect facility capture unavailable."));
-            InvalidateFacility();
             var read = pendingFacility = new(icao,Generation,++facilityRequest);
             return read.Result.Task;
         }
@@ -243,6 +398,8 @@ public sealed partial class SimConnectNativeClient
     {
         lock (facilityGate)
         {
+            currentFacility = null;
+            comparedPackage = null;
             if (pendingFacility is { } read)
                 CompleteFacility(read,new(AirportFacilityStatus.SourceChanged,"Airport or simulator source changed."));
         }
@@ -251,6 +408,9 @@ public sealed partial class SimConnectNativeClient
     private void CompleteFacility(PendingFacility read, AirportFacilityResult result)
     {
         pendingFacility = null;
+        currentFacility = result.Snapshot;
+        comparedPackage = null;
+        facilityReceivedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         read.Result.TrySetResult(result);
     }
 

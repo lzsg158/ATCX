@@ -180,11 +180,16 @@ public sealed class FlightInputs
         }
     }
 
-    public FlightObservation Observe(DateTimeOffset now)
+    public FlightObservation Observe(DateTimeOffset now) => Read(now, expire: true);
+
+    // Diagnostic polling must never rotate or withdraw the live flight binding.
+    internal FlightObservation Peek(DateTimeOffset now) => Read(now, expire: false);
+
+    private FlightObservation Read(DateTimeOffset now, bool expire)
     {
         lock (gate)
         {
-            ExpireSimulator(now);
+            if (expire) ExpireSimulator(now);
             FlightSample? Latest(FlightSource source) =>
                 recent.TryGetValue(source, out var sample) && sample.IsUsable(now) ? sample : null;
             var primary = Latest(FlightSource.Simulator);

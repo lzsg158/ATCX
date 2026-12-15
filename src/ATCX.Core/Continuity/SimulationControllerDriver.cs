@@ -24,6 +24,9 @@ public sealed record SimulationFrame(FlightCheckpoint State, NavigationEvidence 
 /// movement, or treat matching AIRAC labels as a reviewed route reference.</summary>
 public interface ISimulationController
 {
+    // A controller may request a fixed, bilingual continuity prompt only.
+    // No free text, credentials or permission are carried by this flag.
+    bool RouteReviewPending => false;
     SimulationInput? Poll(SimulationFrame frame);
     bool VerifyReference(FlightIdentity flight, NavigationEvidence navigation, ClearanceInstruction instruction);
 }
@@ -137,7 +140,18 @@ public sealed class SimulationControllerDriver
         };
         SimulationInput? input = null;
         verificationFailed = false;
-        try { input = source?.Poll(frame); }
+        var promptRoute = false;
+        try
+        {
+            input = source?.Poll(frame);
+            if (input is null && frame.State.Phase == FlightPhase.AtStand &&
+                frame.Owner == ControllerPosition.Clearance && frame.Target is null &&
+                frame.AwaitingReview is null && source?.RouteReviewPending == true)
+            {
+                awaitingReview = ClearanceKind.Route;
+                promptRoute = true;
+            }
+        }
         catch (Exception)
         {
             // Fail closed; recovery requires an explicit link-up and fresh inputs.
@@ -150,6 +164,10 @@ public sealed class SimulationControllerDriver
         {
             if (!ReferenceEquals(input.Frame, frame))
                 accepted = control.DeclineVerticalEnvelope(input, now, ClearanceFailure.OutOfOrder);
+            else if (input is SimulationInput.Offer or SimulationInput.Respond or
+                SimulationInput.Issue { Instruction.Kind: ClearanceKind.Route } ||
+                input is SimulationInput.Finish && frame.Current?.Instruction.Kind == ClearanceKind.Route)
+                accepted = DecisionFrameCurrent(frame, now) && Dispatch(input, now);
             else if (input is SimulationInput.Movement observation)
             {
                 movement = Automation.Observe(observation.Milestone, now, language);
@@ -161,6 +179,7 @@ public sealed class SimulationControllerDriver
         // Always run the heartbeat, including on provider faults and invalid input.
         var heartbeat = Automation.Tick(now, language);
         var call = movement ?? heartbeat;
+        if (promptRoute) call ??= session.Contact(now, language);
         if (movement is not null && heartbeat is not null && movement.Message != heartbeat.Message)
             call = movement with { Message = movement.Message + " " + heartbeat.Message };
 
@@ -241,6 +260,27 @@ public sealed class SimulationControllerDriver
                 (route ? "Route" : "Approach") + " clearance withheld. Report position and intentions, verify data and request a new review.";
         }
         return note is null ? call : call with { Message = call.Message + " " + note };
+    }
+
+    // A callback can return the original frame while its source, navigation
+    // or seat has changed during Poll. Never rebase a decision onto that state.
+    // Advisory/manual workflows with unchanged empty observations stay valid.
+    private bool DecisionFrameCurrent(SimulationFrame frame, DateTimeOffset now)
+    {
+        var session = Automation.Session;
+        var seats = Automation.Handoffs;
+        var live = session.Inputs.Observe(now);
+        return !closed && !session.IsLate(now) && frame.State.Phase == session.Phase &&
+            frame.State.IsHolding == session.IsHolding && frame.State.Unable == session.Unable &&
+            frame.State.LastGoAroundAt == session.LastGoAroundAt &&
+            ReferenceEquals(frame.Navigation, session.Navigation) &&
+            ReferenceEquals(frame.Current, Automation.Clearances.Current) &&
+            frame.Connected == Automation.Clearances.Connected && frame.Owner == seats.Owner &&
+            frame.Target == seats.Target && frame.HandoffId == seats.Id &&
+            frame.HandoffStatus == seats.Pending?.Status && frame.Observation.Mode == live.Mode &&
+            frame.Observation.SourceRevision == live.SourceRevision &&
+            ReferenceEquals(frame.Observation.Sample, live.Sample) &&
+            ReferenceEquals(frame.Observation.Binding, live.Binding);
     }
 
     private bool Dispatch(SimulationInput input, DateTimeOffset now)

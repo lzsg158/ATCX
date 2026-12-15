@@ -70,7 +70,7 @@ public sealed class InstructorSimulationController : IVoiceReadbackController
         displayed.HandoffId == current.HandoffId && displayed.HandoffStatus == current.HandoffStatus &&
         displayed.VerticalOwner == current.VerticalOwner && displayed.Navigation == current.Navigation &&
         ReferenceEquals(displayed.Current, current.Current) &&
-        displayed.Observation.SourceRevision == current.Observation.SourceRevision &&
+        displayed.Observation.SharesStreamWith(current.Observation) &&
         displayed.Observation.Sample?.Simulator == current.Observation.Sample?.Simulator &&
         Fresh(displayed, current.State.CapturedAt) && Fresh(current, current.State.CapturedAt);
 

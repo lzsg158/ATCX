@@ -10,6 +10,7 @@ using System.Windows;
 using System.Windows.Controls;
 using ATCX.Core.Domain;
 using ATCX.Core.Traffic;
+using ATCX.Core.Vertical;
 using ATCX.Speech.Doubao;
 using ATCX.SimConnect.Windows;
 
@@ -71,10 +72,30 @@ public partial class MainWindow : Window
         airportGroundMapWindow?.ShowLiveTrack(null, null);
     }
 
+    private IVerticalSimulationSource? verticalPlanning;
+
+    // Trusted host composition only. Neither an imported plan nor a pilot action can
+    // install planning evidence. A window must not swap authority during a flight.
+    public void RegisterVerticalPlanningSource(IVerticalSimulationSource source)
+    {
+        Dispatcher.VerifyAccess();
+        ArgumentNullException.ThrowIfNull(source);
+        if (flightWindow is not null) throw new InvalidOperationException("Register planning before opening a flight.");
+        verticalPlanning = source;
+    }
+
     private void OpenFlight(object sender, RoutedEventArgs e)
     {
         if (flightWindow is not null) { flightWindow.Activate(); return; }
-        flightWindow = new FlightWindow(rows, doubaoCredentials) { Owner = this, Traffic = Traffic };
+        flightWindow = new FlightWindow(rows, doubaoCredentials)
+        {
+            Owner = this, Traffic = Traffic,
+            CurrentRouteGeneration = generation => simConnectClient is { IsConnected: true } active &&
+                active.Generation == generation
+        };
+        flightWindow.RegisterVerticalEvidence(new SimulatorVerticalSource(
+            generation => simConnectClient is { IsConnected: true } current && current.Generation == generation,
+            flightWindow.ReadVerticalTraffic, verticalPlanning));
         flightWindow.Closed += (_, _) => flightWindow = null;
         // An explicit instructor station is the only source of simulation actions.
         // SimConnect, the pilot window, text, ASR and the AI cannot enable this mode.
@@ -288,7 +309,8 @@ public partial class MainWindow : Window
                             Simulator = new(telemetry.Generation, telemetry.SelectedFamilyId,
                                 telemetry.AircraftTitle, telemetry.LoadEventsAvailable)
                         };
-                        flightWindow?.Publish(sample, telemetry.Gps, telemetry.FbwPhaseHint.HasValue);
+                        flightWindow?.PublishPositionedSample(sample, telemetry.LatitudeDegrees, telemetry.LongitudeDegrees,
+                            telemetry.Gps, telemetry.FbwPhaseHint.HasValue, telemetry.IndicatedAirspeedKnots);
                         if (telemetry.LatitudeDegrees is >= -90 and <= 90 &&
                             telemetry.LongitudeDegrees is >= -180 and <= 180 &&
                             telemetry.TrueHeadingDegrees is >= 0 and < 360 && sample.IsUsable(DateTimeOffset.UtcNow))
@@ -300,7 +322,12 @@ public partial class MainWindow : Window
                         }
                         else ResetGroundScene();
                     }
-                    else ResetGroundScene();
+                    else
+                    {
+                        flightWindow?.Publish(null);
+                        flightWindow?.SuspendCityTrack();
+                        ResetGroundScene();
+                    }
                     TelemetryText.Text = $"位置 {telemetry.LatitudeDegrees:F4}, {telemetry.LongitudeDegrees:F4}  |  高度 {telemetry.AltitudeFeet:F0} ft\n空速 {telemetry.IndicatedAirspeedKnots:F0} kt  |  航向 {telemetry.TrueHeadingDegrees:F0}°  |  垂直速度 {telemetry.VerticalSpeedFpm:F0} fpm\nCOM1 {telemetry.Com1ActiveMhz:F3} / {telemetry.Com1StandbyMhz:F3} MHz  |  COM2 {telemetry.Com2ActiveMhz:F3} / {telemetry.Com2StandbyMhz:F3} MHz";
                     TelemetryText.Text += $"\n标题推断 {telemetry.DetectedFamily} · 适配配置 {telemetry.SelectedFamilyId ?? "通用"}";
                     TelemetryText.Text += telemetry.Gps is { } gps && gps.Fresh(DateTimeOffset.UtcNow)
