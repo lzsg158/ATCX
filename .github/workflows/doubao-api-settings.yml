@@ -1,6 +1,7 @@
-name: Doubao API settings verification
+name: Doubao API settings verification and installer candidate
 
 on:
+  workflow_dispatch:
   push:
     branches: [ "feature/doubao-api-settings" ]
   pull_request:
@@ -9,7 +10,11 @@ on:
       - 'src/**'
       - 'tests/**'
       - 'docs/AI-VOICE-PRO.md'
+      - 'docs/DOUBAO-API-SETUP.md'
+      - 'installer/**'
+      - 'release/**'
       - '.github/workflows/doubao-api-settings.yml'
+      - 'ATCX.sln'
 
 permissions:
   contents: read
@@ -17,18 +22,26 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Restore
         run: dotnet restore ATCX.sln
       - name: Release build
         run: dotnet build ATCX.sln --configuration Release --no-restore
       - name: Full test suite
         run: dotnet test ATCX.sln --configuration Release --no-build --verbosity normal
+      - name: Installer and release policy tests
+        run: |
+          python -B -m unittest discover -s installer -v
+          python -B -m unittest discover -s release -v
+          python -B -m unittest discover -s tools/voice-evaluation -v
 
   windows-offline:
     runs-on: windows-latest
@@ -40,3 +53,50 @@ jobs:
           dotnet-version: 8.0.x
       - name: Build and run WPF offline smoke (includes DPAPI credential tests)
         run: dotnet run --project tests/ATCX.Desktop.Smoke -c Release
+
+  windows-installer-candidate:
+    needs: [release, windows-offline]
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Release build and full tests on Windows
+        run: |
+          dotnet restore ATCX.sln
+          dotnet build ATCX.sln --configuration Release --no-restore
+          dotnet test ATCX.sln --configuration Release --no-build --verbosity normal
+      - name: Installer and release policy tests
+        run: |
+          python -B -m unittest discover -s installer -v
+          python -B -m unittest discover -s release -v
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\\Inno Setup 6\\ISCC.exe")) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup install failed' }
+          }
+      - name: Build versioned unsigned release candidate
+        shell: pwsh
+        run: |
+          python -B release/package.py prepare release-test 0.2.0 "$env:GITHUB_SHA" 0.1.0
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate packaging failed' }
+      - name: Verify candidate inventory and unsigned status
+        shell: pwsh
+        run: |
+          ./release/verify.ps1 -Directory release-test -Version 0.2.0 -Previous 0.1.0 -Commit $env:GITHUB_SHA -UnsignedCandidate
+          if ($LASTEXITCODE -ne 0) { throw 'Unsigned candidate verification failed' }
+          Get-FileHash release-test/ATCX-Setup.exe -Algorithm SHA256 | Format-List
+      - name: Upload unsigned installer candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: ATCX-0.2.0-unsigned-candidate
+          path: release-test/
+          if-no-files-found: error
+          retention-days: 30
