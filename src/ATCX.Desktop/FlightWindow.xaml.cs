@@ -360,6 +360,7 @@ public partial class FlightWindow : Window
         if (session is null || driver is null) return;
         session.Navigation = CurrentPlan();
         var now = DateTimeOffset.UtcNow;
+        driver.Automation.Clearances.RetryAltitudeAuditPersistence(now);
         var call = driver.Tick(now, Selected);
         SynchronizeVoice(now);
         if (call is not null) Display(call);
