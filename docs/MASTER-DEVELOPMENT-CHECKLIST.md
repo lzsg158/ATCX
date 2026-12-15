@@ -53,7 +53,7 @@
 - [x] Cruise altitude deviation monitor implemented with 8 regression tests on the controlled feature branch (CI passed).
 - [ ] Integrate the reviewed cruise altitude monitor into the canonical integration branch through an approved PR.
 - [x] Explicit cleared-altitude lifecycle manager implemented on the controlled feature branch: issue, amend, revoke, expiry, revision conflict protection and audit history (17 focused test cases; CI passed).
-- [ ] Integrate the clearance lifecycle manager with ATC Core / Vertical Management and persistent storage through an approved integration change.
+- [x] Integrate the clearance lifecycle manager with ATC Core / Vertical Management and persistent storage — PR #32 added Windows CurrentUser DPAPI per-run atomic audit persistence, audit-only explicit restore and fail-closed storage faults; PR #32 merged into PR #31, then PR #31 merged into the joint candidate `integration/dot-joint-acceptance@5e63b946`. Post-merge CI #49442495803 passed Release/full 1279/1279, Windows offline smoke and installer lifecycle; package candidate job was skipped. PR #30 itself remains Draft pending broader integration review.
 - [x] Aircraft-aware climb/descent performance estimator implemented with altitude/weight performance-grid interpolation, wind-adjusted groundspeed, explicit clearance matching and stale-data guards (12 focused tests; CI passed). Uses supplied aircraft profiles; no validated real-aircraft profile dataset is included yet.
 - [ ] Populate and validate aircraft-specific performance profiles from traceable aircraft data sources; confirm values against aircraft documentation and simulator telemetry.
 - [x] TOD recomputation on route, wind, speed, altitude or destination changes — recalculated from each fresh route/telemetry snapshot; 6 focused tests / 14 cases cover route revision, equal-distance reroute, destination diversion, current/forecast wind, groundspeed, altitude, data revision, invalidation and recovery; present in `integration/core-vertical-navigation@53201cca`; full joint CI #49425323675 passed 1276/1276 at `ccf02fe3`.
@@ -81,7 +81,7 @@
 
 ## 4. AI Voice Pro (Dot owner; Issue #21; Draft PR #22)
 
-> Latest: PR #31 is a separate Draft child of #30 at `d738704a`, based on `integration/dot-joint-acceptance@ccf02fe`. Its Release/full tests, Windows DPAPI smoke, disposable installer lifecycle and 0.2.0 unsigned candidate packaging passed Actions run `49432450980`. Independent source review, real Doubao account/device tests, MSFS 2024 acceptance and production signing remain open.
+> Latest: PR #32 and PR #31 are merged into PR #30's joint candidate; current head `integration/dot-joint-acceptance@5e63b946`. Post-merge Actions #49442495803 passed Release/full 1279/1279, Windows offline smoke and installer lifecycle; automatic package-check was skipped. PR #30 remains Draft and unmerged to `integration/core-vertical-navigation`; real Doubao account/device tests and MSFS 2024 acceptance remain open.
 
 > Snapshot 2026-12-15. PR #22 head `a59b815e2e514ccbbde2340a9d45b5c0e26b939f`, target `integration/core-vertical-navigation@53201cca`; 18 commits / 65 files. Draft, not merged.
 
@@ -100,7 +100,7 @@
 - [x] Fixed scorer unsafe-accept accounting: accepted without final or with any required parameter mismatch is unsafe; regressions added — Python scorer 6/6; commit `992ee124`.
 - [x] Desktop **supervised-training** host registers `InstructorSimulationController` and `IVoiceReadbackController` when `ATCX_SUPERVISED_TRAINING=1`; default launch remains advisory. Instructor station independently rechecks evidence and Core validates exact readback — 13 focused tests; commit `e5f8ced6`.
 - [x] PR #22 synchronized to current integration base `53201cca` via `3aa5e7a4`; PR base now points to `integration/core-vertical-navigation`.
-- [x] PR #31 separate Draft child adds TTS/ASR API Key settings, Windows DPAPI CurrentUser storage, diagnostic secret redaction, selected-voice TTS test, bounded ASR microphone test and operator setup guide. Its Actions run `49432450980` passed Release/full tests, Windows DPAPI smoke, install/upgrade/repair/blocked-downgrade/rollback/uninstall lifecycle and 0.2.0 candidate inventory verification. Artifact `ATCX-0.2.0-unsigned-candidate` is a review candidate only; no live service/device or MSFS 2024 acceptance is claimed.
+- [x] PR #31 and child PR #32 merged into the PR #30 joint candidate at `5e63b946`: Doubao TTS/ASR credentials, Windows DPAPI CurrentUser storage, key redaction, explicit TTS/ASR tests, Chinese setup guide, per-run altitude audit persistence, history-only restore and fail-closed storage behavior. Post-merge Actions #49442495803 passed Release/full 1279/1279, Windows offline smoke and installer lifecycle; package-check skipped. Real Doubao service/device and MSFS 2024 acceptance remain open.
 
 ### Actual GitHub Actions evidence
 
@@ -226,7 +226,7 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 
 ## 9. Integration and acceptance gates (Dot owner for delivery; total-development window for independent review)
 
-> Latest candidate `ccf02fe3`: actual CI 49425323675 passed; synthetic six-seat positive path and ground completion guards delivered. Final product NOT ACCEPTED; see latest change log. PR #31 remains a separate child, not incorporated.
+> Latest joint candidate `5e63b946`: PR #31/#32 changes integrated; post-merge CI #49442495803 passed 1279/1279, Windows offline smoke and installer lifecycle. Final product NOT ACCEPTED; PR #30 still open to canonical integration base; real MSFS 2024 flight remains unperformed.
 
 - [x] Canonical integration candidate `integration/core-vertical-navigation@53201cca` exists; PR #20 remains Draft and unmerged.
 - [x] PR #20 candidate: GitHub Actions run `49348564973` passed Linux Release 816/816 and Windows WPF smoke.
@@ -259,8 +259,8 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 ### Repository and CI state verified
 
 - `main` remains `6b53e416df8b9ed7e6619d12256af4f1998a7760`; PR #30 candidate is 224 commits ahead of main. No code from the joint candidate has been merged into main.
-- All 26 PRs currently listed by GitHub remain open Draft; 0 merged.
-- Current sections 1–9: 77 checklist items have code/CI evidence, 70 remain open (147 total). This is not a product-completion percentage.
+- GitHub currently lists 27 PRs: 25 open Draft and 2 merged (#31, #32); PR #30 remains open Draft.
+- Current sections 1–9: 78 checklist items have code/CI evidence, 69 remain open (147 total). This is not a product-completion percentage.
 - PR #30 CI passed: Release 1215/1215, 0 warnings / 0 errors; voice scorer 6/6, installer policy 5/5, packaging 8/8; Windows WPF smoke and Windows Runner installer lifecycle passed.
 - PR #13 latest head is `1450d027`, but PR #30/report still pins Work Traffic `34aa1d49`; the latest Work commit is not in the joint candidate.
 - Main branch API currently reports branch protection disabled.
@@ -284,7 +284,7 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 
 ## Current execution focus
 
-**Latest 2026-12-15 update (supersedes older snapshots below):** PR #31 `d738704a` is a Draft child of PR #30's `ccf02fe3` integration candidate. Actions `49432450980` passed Release/full tests, Windows DPAPI smoke, disposable installer lifecycle and versioned 0.2.0 unsigned candidate packaging. This completes the code/CI portion of the Doubao settings task only; real TTS/ASR account/device testing, MSFS 2024 full-flight acceptance and trusted production signing remain open. PR #30 remains Draft; P0 production six-seat controller, latest Traffic synchronization, validated active scenery and live online traffic remain open. Cabin paused. No merge or release approval.
+**Latest 2026-12-15 update (supersedes older snapshots below):** PR #32 merged into PR #31; PR #31 merged into PR #30's joint candidate `integration/dot-joint-acceptance@5e63b946`. Post-merge Actions `49442495803` passed Release/full tests 1279/1279, Windows offline smoke and installer lifecycle; automatic package-check was skipped. The candidate remains unmerged to `integration/core-vertical-navigation`; no formal release is approved. Real Doubao account/device tests, production six-seat authority, live traffic/scenery and MSFS 2024 full-flight acceptance remain open. Main unchanged at `6b53e416`.
 
 1. **Ownership:** Dot owns items 4, 6, 7, 8 and 9; Work owns item 5. The total-development window performs independent review, trust-boundary checks, integration oversight and final approval.
 2. PR #22: scorer fix and supervised instructor host are delivered; Actions `49360363138` passed 1042/1042 plus scorer 6/6 and Windows WPF smoke. Real voice/device/MSFS remains open.
@@ -296,7 +296,7 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 
 ## Verified repository snapshot — 2026-12-15 (UTC+8)
 
-- Current module sections 1–9 contain **147 tracked checklist items: 77 with code/CI evidence and 70 still open**. This is an implementation-evidence ratio, not a released-feature percentage; real MSFS/device/online-provider acceptance remains separately unchecked.
+- Current module sections 1–9 contain **147 tracked checklist items: 78 with code/CI evidence and 69 still open**. This is an implementation-evidence ratio, not a released-feature percentage; real MSFS/device/online-provider acceptance remains separately unchecked.
 
 - PR #10: `a12c50d2` → integration/core-vertical-navigation; Draft; CI 868/868.
 - PR #13: `1450d027` → parallel/i-integration; Draft; CI 359/359, traffic 54/54, Windows WPF passed; still needs sync. Fixed-base joint branch `485c121d` CI 863/863.
@@ -305,7 +305,7 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 - PR #23: `da35c561` → integration/core-vertical-navigation; Cabin requirements only, awaiting user approval.
 - PR #24: `d95c1e82` Installer; PR #25: `8a94d062` Release Packaging; PR #26: `26499a24` Flight Recorder; PR #27: `dabd3557` Aviation Data Governance; PR #28: `ee1baaaa` User Settings; PR #29: `02f39a99` Flight Replay. All Draft, not merged.
 - PR #30: `cff862b3` → integration/core-vertical-navigation; 74 commits / 148 files; Release 1215/1215, Windows WPF smoke and Windows installer lifecycle job passed. It still pins Work `34aa1d49`, so latest `1450d027` remains to be incorporated.
-- PR #31: `d738704a` → integration/dot-joint-acceptance at `ccf02fe3`; Draft; Actions 49432450980 passed Release/full tests, Windows DPAPI smoke, disposable installer lifecycle and unsigned 0.2.0 candidate packaging. Real Doubao/MSFS acceptance and production signing remain open.
+- PR #31: merged into `integration/dot-joint-acceptance` via candidate merge `5e63b946`; PR #32 was merged into PR #31 first. Post-merge Actions 49442495803 passed 1279/1279, Windows offline smoke and installer lifecycle; package-check skipped. Real Doubao/MSFS acceptance remains open.
 - PRs #1–#30 remain Draft/open unless individually stated otherwise; none merged in this review. `main` unchanged. Historical snapshots below are retained for audit and are not current status.
  
 ## Historical repository snapshot — 2026-12-14 (Pacific time)
