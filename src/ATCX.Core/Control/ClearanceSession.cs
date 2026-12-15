@@ -112,19 +112,26 @@ public sealed partial class ClearanceSession
     }
 
     public bool TryReadback(long id, string callsign, ClearanceInstruction echo, OperationalContext? context,
-        DateTimeOffset now)
+        DateTimeOffset now) => TryReadback(id, callsign, echo, context, now, CancellationToken.None);
+
+    /// <summary>A superseded request can veto but never grant a readback during synchronous evidence review.</summary>
+    public bool TryReadback(long id, string callsign, ClearanceInstruction echo, OperationalContext? context,
+        DateTimeOffset now, CancellationToken superseded)
     {
-        var accepted = TrackAltitude(AltitudeAction.Readback, id, echo, now, ReadbackCore(id, callsign, echo, context, now));
+        var accepted = TrackAltitude(AltitudeAction.Readback, id, echo, now,
+            ReadbackCore(id, callsign, echo, context, now, superseded));
         Recorder?.Readback(now, id, accepted);
         return accepted;
     }
 
     private bool ReadbackCore(long id, string callsign, ClearanceInstruction echo, OperationalContext? context,
-        DateTimeOffset now)
+        DateTimeOffset now, CancellationToken superseded)
     {
-        if (!Targets(id, callsign) || Current!.Status != ClearanceStatus.AwaitingReadback)
+        if (superseded.IsCancellationRequested || !Targets(id, callsign) || Current!.Status != ClearanceStatus.AwaitingReadback)
             return Deny(ClearanceFailure.OutOfOrder);
         if (!Recheck(context, now)) return false;
+        // Recheck can call a route verifier which replaces the input before returning.
+        if (superseded.IsCancellationRequested) return Deny(ClearanceFailure.OutOfOrder);
         if (echo != Current.Instruction)
         {
             OnMismatch();
