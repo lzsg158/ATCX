@@ -14,6 +14,8 @@ internal static class InstructorStationSmoke
     {
         const string setting = "ATCX_SUPERVISED_TRAINING";
         var saved = Environment.GetEnvironmentVariable(setting);
+        const string separate = "ATCX_SUPERVISED_SEATS";
+        var savedSeparate = Environment.GetEnvironmentVariable(separate);
         var main = new MainWindow();
         static void Click(Window w, string name) =>
             ((Button)w.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -21,16 +23,19 @@ internal static class InstructorStationSmoke
         {
             main.Show();
             Environment.SetEnvironmentVariable(setting, null);
+            Environment.SetEnvironmentVariable(separate, "1");
             Click(main, "OpenTraining");
             var advisory = main.OwnedWindows.OfType<FlightWindow>().Single();
             Click(advisory, "StartButton");
             if (advisory.OwnedWindows.OfType<InstructorStation>().Any() ||
+                advisory.OwnedWindows.OfType<ReceiverStation>().Any() ||
                 !((TextBox)advisory.FindName("Transcript")).Text.Contains("未接入模拟管制器", StringComparison.Ordinal))
                 throw new Exception("Default launch must be advisory.");
             Click(advisory, "EndButton");
             advisory.Close();
 
             Environment.SetEnvironmentVariable(setting, "1");
+            Environment.SetEnvironmentVariable(separate, null);
             Click(main, "OpenTraining");
             var flight = main.OwnedWindows.OfType<FlightWindow>().Single();
             var station = flight.OwnedWindows.OfType<InstructorStation>().Single();
@@ -76,10 +81,42 @@ internal static class InstructorStationSmoke
                 throw new Exception("Core did not accept an independently reviewed readback.");
             Click(flight, "EndButton");
             flight.Close();
+
+            Environment.SetEnvironmentVariable(separate, "1");
+            Click(main, "OpenTraining");
+            flight = main.OwnedWindows.OfType<FlightWindow>().Single();
+            station = flight.OwnedWindows.OfType<InstructorStation>().Single();
+            pilot = (ComboBox)flight.FindName("Pilot");
+            Click(flight, "StartButton");
+            var receiver = flight.OwnedWindows.OfType<ReceiverStation>().Single();
+            if (((ComboBox)station.FindName("Operation")).Items.Contains(InstructorAction.Accept))
+                throw new Exception("Issuing instructor can still act as receiving station.");
+            flight.Publish(new(DateTimeOffset.UtcNow, true, 50, 0, 0)
+                { Simulator = new(1, "A320", "Synthetic A320") });
+            Click(station, "RefreshFrame");
+            Submit("正在推出");
+            Click(station, "RefreshFrame");
+            if (!((Button)receiver.FindName("Accept")).IsEnabled ||
+                ((Button)receiver.FindName("Complete")).IsEnabled)
+                throw new Exception("The active handoff did not reach the receiving console.");
+            ((ComboBox)receiver.FindName("Actor")).SelectedItem = ControllerPosition.Ground;
+            Click(receiver, "Accept");
+            Click(station, "RefreshFrame");
+            if (!((Button)receiver.FindName("Complete")).IsEnabled)
+                throw new Exception("Separate receiver acceptance was not observed.");
+            ((ComboBox)receiver.FindName("Actor")).SelectedItem = ControllerPosition.Ground;
+            Click(receiver, "Complete");
+            Click(station, "RefreshFrame");
+            if (!((TextBlock)receiver.FindName("Situation")).Text.Contains("Owner: Ground", StringComparison.Ordinal))
+                throw new Exception("Core did not transfer to Ground after separate confirmation.");
+            Click(flight, "EndButton");
+            if (receiver.IsVisible) throw new Exception("Receiver survived the flight.");
+            flight.Close();
         }
         finally
         {
             Environment.SetEnvironmentVariable(setting, saved);
+            Environment.SetEnvironmentVariable(separate, savedSeparate);
             main.Close();
         }
     }
