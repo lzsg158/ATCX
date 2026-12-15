@@ -83,6 +83,7 @@ public sealed class SimulationControllerDriver
             catch (Exception) { verificationFailed = true; return false; }
         }
         Automation = new(session, Verify, runway, resumedAt);
+        Automation.Clearances.RequireGroundEndpoints();
         Recorder = new(Automation, recordingCapacity);
         Automation.Clearances.Recorder = Recorder;
     }

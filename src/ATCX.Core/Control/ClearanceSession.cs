@@ -164,6 +164,7 @@ public sealed partial class ClearanceSession
             return Deny(ClearanceFailure.InsufficientEvidence);
         }
         if (!Recheck(context, now)) return false;
+        if (!GroundCompletionAllowed(Current, now)) return Deny(ClearanceFailure.InsufficientEvidence);
         if (IsAltitude(Current.Instruction) && !ReachedAltitude(Current))
             return Deny(ClearanceFailure.InsufficientEvidence);
         Finish(ClearanceStatus.Completed, now);
@@ -370,7 +371,12 @@ public sealed partial class ClearanceSession
         if (observation.Sample is not { } sample ||
             sample.OnGround != (flight.Phase is FlightPhase.AtStand or FlightPhase.Pushback or
                 FlightPhase.TaxiOut or FlightPhase.TaxiIn)) return false;
-        if (!Open) observedSource = source;
+        if (!Open)
+        {
+            observedSource = source;
+            issuedGroundBinding = value.Kind is ClearanceKind.Pushback or ClearanceKind.Taxi ? observation.Binding : null;
+            groundEndpoint = null;
+        }
         if (NeedsNavigation(value) && flight.Navigation?.Compare(Flight) != NavigationMode.MatchingLabels)
             return false;
         if (value.Route is not null && routeVerified?.Invoke(value) != true) return false;

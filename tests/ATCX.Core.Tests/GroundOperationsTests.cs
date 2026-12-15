@@ -217,6 +217,91 @@ public sealed class GroundOperationsTests
     }
 
     [Theory]
+    [InlineData(FlightPhase.AtStand, "P1", FlightMilestoneKind.PushbackStopped)]
+    [InlineData(FlightPhase.TaxiOut, "A1", FlightMilestoneKind.HoldingPoint)]
+    [InlineData(FlightPhase.TaxiIn, "I1", FlightMilestoneKind.StandReached)]
+    public void GroundFinishRequiresIndependentEndpointAfterReadbackAndMotion(
+        FlightPhase phase, string route, FlightMilestoneKind endpoint)
+    {
+        var s = new Scenario(phase);
+        var airport = phase == FlightPhase.TaxiIn ? "DEST" : "TEST";
+        s.Issue(1, new(phase == FlightPhase.AtStand ? ClearanceKind.Pushback : ClearanceKind.Taxi, route));
+        void Denied()
+        {
+            var active = s.Core.Current;
+            Assert.False(s.Core.TryComplete(1, s.Evidence, s.Sample.At));
+            Assert.Equal(ClearanceFailure.InsufficientEvidence, s.Core.Failure);
+            Assert.Same(active, s.Core.Current);
+            Assert.True(s.Core.BlocksHandoff);
+        }
+        void Observe(long seq, FlightMilestoneKind kind, string at, string? runway = null)
+        {
+            var now = s.Sample.At;
+            Assert.NotNull(s.Host.Observe(new(Identity, seq, s.Session.Inputs.Observe(now), kind, at, runway),
+                now, Language.InternationalEnglish));
+        }
+
+        Denied(); // Acknowledgment is not execution.
+        s.Publish(T.AddSeconds(1));
+        Observe(1, endpoint, airport);
+        Denied(); // An endpoint without post-readback movement is not sufficient.
+        s.Publish(T.AddSeconds(2), 4);
+        if (phase == FlightPhase.AtStand) Observe(2, FlightMilestoneKind.PushbackStarted, airport);
+        Denied();
+        s.Publish(T.AddSeconds(3));
+        if (phase != FlightPhase.TaxiIn)
+            s.Host.Receive(phase == FlightPhase.AtStand ? "pushback complete" : "at holding point",
+                Language.InternationalEnglish, s.Sample.At);
+        Denied(); // Stopped telemetry and a radio report cannot prove location.
+        Observe(3, endpoint, "XXXX");
+        Denied();
+        s.Publish(T.AddSeconds(4));
+        Observe(4, endpoint, airport, "17L");
+        Denied();
+        s.Publish(T.AddSeconds(5));
+        Observe(5, endpoint, airport);
+        Assert.Equal(ClearanceStatus.Active, s.Core.Current!.Status); // Never auto-complete.
+        s.Publish(T.AddSeconds(6));
+        Assert.True(s.Core.TryComplete(1, s.Evidence, s.Sample.At));
+        Assert.Equal(ClearanceStatus.Completed, s.Core.Current.Status);
+    }
+
+    [Theory]
+    [InlineData("motion")]
+    [InlineData("expired-stop")]
+    [InlineData("replaced")]
+    [InlineData("binding")]
+    [InlineData("wrong-event")]
+    public void PreviousStopCannotBeReusedToCompleteTaxiIn(string fault)
+    {
+        var s = new Scenario(FlightPhase.TaxiIn);
+        var instruction = new ClearanceInstruction(ClearanceKind.Taxi, "I1");
+        s.Issue(1, instruction);
+        s.Publish(T.AddSeconds(1), 6);
+        var now = T.AddSeconds(2);
+        s.Publish(now);
+        var kind = fault == "wrong-event" ? FlightMilestoneKind.HoldingPoint : FlightMilestoneKind.StandReached;
+        Assert.NotNull(s.Host.Observe(new(Identity, 1, s.Session.Inputs.Observe(now), kind, "DEST"),
+            now, Language.InternationalEnglish));
+        if (fault == "motion") s.Publish(T.AddSeconds(3), 3); // Between controller polls.
+        if (fault == "binding")
+        {
+            s.Session.Inputs.Publish(FlightSource.AircraftAdapter, s.Sample, now);
+            s.Session.Inputs.Publish(FlightSource.AircraftAdapter, null, now);
+        }
+        if (fault == "replaced")
+        {
+            Assert.True(s.Core.TryCancel(1, now));
+            Assert.True(s.Core.TryIssue(2, instruction, s.Evidence, now));
+            Assert.True(s.Core.TryReadback(2, Identity.Callsign, instruction, s.Evidence, now));
+        }
+        s.Publish(T.AddSeconds(fault == "expired-stop" ? 6 : 4));
+        Assert.False(s.Core.TryComplete(s.Core.Current!.Id, s.Evidence, s.Sample.At));
+        Assert.Equal(ClearanceFailure.InsufficientEvidence, s.Core.Failure);
+        Assert.Equal(ClearanceStatus.Active, s.Core.Current.Status);
+    }
+
+    [Theory]
     [InlineData("report")]
     [InlineData("pending")]
     [InlineData("wrong-airport")]

@@ -57,6 +57,8 @@ public sealed record FlightObservation(TrackingMode Mode, FlightSample? Sample)
     // A→B→A can reuse the same sample object but not the same binding.
     internal object? Binding { get; init; }
     public long SourceRevision { get; init; }
+    // A movement between two controller polls invalidates a previously observed stop.
+    internal DateTimeOffset? LastGroundMotion { get; init; }
 }
 
 /// <summary>Thread-safe latest-sample mailbox. Independent telemetry producers may publish concurrently.</summary>
@@ -71,10 +73,12 @@ public sealed class FlightInputs
     private long adapterRevision, simulatorRevision;
     private DateTimeOffset? simulatorWithdrawal;
     private long lastGeneration;
+    private DateTimeOffset? lastGroundMotion;
 
     private void RotateSimulator()
     {
         simulatorRevision++;
+        lastGroundMotion = null;
         binding = new();
     }
 
@@ -161,6 +165,11 @@ public sealed class FlightInputs
         {
             disputed.Remove(source);
             recent[source] = value;
+            if (source == FlightSource.Simulator)
+            {
+                if (!value.OnGround) lastGroundMotion = null;
+                else if (value.GroundSpeedKnots > 1) lastGroundMotion = value.At;
+            }
         }
         else if (last.At == value.At && last != value && disputed.Add(source))
         {
@@ -188,7 +197,8 @@ public sealed class FlightInputs
                  (Math.Sign(primary.VerticalSpeedFpm) != Math.Sign(backup.VerticalSpeedFpm) &&
                   Math.Min(Math.Abs(primary.VerticalSpeedFpm), Math.Abs(backup.VerticalSpeedFpm)) > 300)))
                 return new(TrackingMode.Conflicting, null);
-            if (primary is not null) return new(TrackingMode.Simulator, primary) { SourceRevision = simulatorRevision, Binding = binding };
+            if (primary is not null) return new(TrackingMode.Simulator, primary)
+                { SourceRevision = simulatorRevision, Binding = binding, LastGroundMotion = lastGroundMotion };
             if (backup is not null) return new(TrackingMode.AircraftAdapter, backup) { SourceRevision = adapterRevision, Binding = binding };
             return new(TrackingMode.PilotReports, null);
         }

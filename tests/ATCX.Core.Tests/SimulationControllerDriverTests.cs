@@ -21,11 +21,17 @@ public sealed class SimulationControllerDriverTests
     private static readonly ClearanceInstruction Route = new(ClearanceKind.Route, "SIM-R");
     private static readonly ClearanceInstruction Approach = new(ClearanceKind.Approach, "SIM-A");
 
+    // These fixture-only references are not simulator airport geometry or real taxi routes.
+    private static readonly ClearanceInstruction Push = new(ClearanceKind.Pushback, "SIM-ZBAD-P");
+    private static readonly ClearanceInstruction TaxiOut = new(ClearanceKind.Taxi, "SIM-ZBAD-OUT");
+    private static readonly ClearanceInstruction TaxiIn = new(ClearanceKind.Taxi, "SIM-ZSJN-IN");
+
     private sealed class Fixture : ISimulationController
     {
         public Func<SimulationFrame, Input?>? Next;
         public SimulationFrame? Last;
         public bool FailReview;
+        public bool GroundReviewed;
         public NavigationEvidence Verified = Reviewed;
         public Input? Poll(SimulationFrame frame)
         {
@@ -38,7 +44,17 @@ public sealed class SimulationControllerDriverTests
         public bool VerifyReference(FlightIdentity flight, NavigationEvidence navigation, ClearanceInstruction instruction)
         {
             if (FailReview) throw new InvalidOperationException();
-            return flight == Flight && navigation == Verified && (instruction == Route || instruction == Approach);
+            if (flight != Flight || navigation != Verified) return false;
+            if (instruction == Route || instruction == Approach) return true;
+            if (!GroundReviewed || Last?.Owner != ControllerPosition.Ground) return false;
+            return Last.State.Phase switch
+            {
+                FlightPhase.AtStand => instruction == Push,
+                FlightPhase.Pushback => instruction == Push || (Last.State.PushbackComplete && instruction == TaxiOut),
+                FlightPhase.TaxiOut => instruction == TaxiOut,
+                FlightPhase.TaxiIn => instruction == TaxiIn,
+                _ => false
+            };
         }
     }
 
@@ -96,17 +112,28 @@ public sealed class SimulationControllerDriverTests
         string? plan, string? aircraft, NavigationMode expected) =>
         Replay(Import(plan, aircraft, 1, DateTimeOffset.UnixEpoch), expected, true, fixedNavigation: true);
 
+    [Fact]
+    public void Cca1234SixSeatGateToGateWithGroundClearances() =>
+        Replay(Reviewed, NavigationMode.MatchingLabels, disruptions: false, strictGround: true);
+
+    [Fact]
+    public void Cca1234SixSeatGateToGateWithGroundClearancesAndRecovery() =>
+        Replay(Import("2612", "2612", 1, DateTimeOffset.UnixEpoch), NavigationMode.MatchingLabels,
+            disruptions: true, strictGround: true);
+
     private static void Replay(NavigationEvidence initial, NavigationMode expected, bool disruptions,
-        bool fixedNavigation = false)
+        bool fixedNavigation = false, bool strictGround = false)
     {
         long revision = 1;
         // Short synthetic profile so real one-second samples fit the baseline controller window.
-        var cruise = disruptions ? 2500 : 18000;
-        var lower = disruptions ? 1300 : 6000;
+        var explicitLevels = disruptions || strictGround;
+        var cruise = explicitLevels ? 2500 : 18000;
+        var lower = explicitLevels ? 1300 : 6000;
         var session = new FlightContinuityEngine(Flight) { Navigation = initial, Levels = new(cruise, lower) };
         int withheld = 0;
         var contacts = new HashSet<FlightPhase>();
-        var fixture = new Fixture();
+        var fixture = new Fixture { GroundReviewed = strictGround };
+        SimulatorSource? simulator = strictGround ? new(1, Flight.Aircraft, "Offline CCA1234") : null;
         var driver = new SimulationControllerDriver(session, fixture);
         var now = DateTimeOffset.UnixEpoch;
         var onGround = true;
@@ -120,7 +147,8 @@ public sealed class SimulationControllerDriverTests
         {
             fixture.Next = input;
             now = now.AddSeconds(1);
-            session.Inputs.Publish(FlightSource.Simulator, new(now, onGround, altitude, rate, speed), now);
+            session.Inputs.Publish(FlightSource.Simulator, new(now, onGround, altitude, rate, speed)
+                { Simulator = simulator }, now);
             var result = driver.Tick(now, En);
             if (result is not null)
             {
@@ -146,11 +174,50 @@ public sealed class SimulationControllerDriverTests
             return result;
         }
 
-        void Move(FlightMilestoneKind kind, int knots, OperationalContext? strip = null)
+        void Move(FlightMilestoneKind kind, int knots, OperationalContext? strip = null, string? airport = null)
         {
             speed = knots;
             Step(f => new Input.Movement(f, new(Flight, ++seq, f.Observation, kind,
-                strip?.AirportIcao, strip?.ActiveRunway)));
+                airport ?? strip?.AirportIcao, strip?.ActiveRunway)));
+        }
+
+        void CheckOpen(long id, ClearanceInstruction instruction, ClearanceStatus status)
+        {
+            var issued = control.Current!;
+            Assert.Equal(id, issued.Id);
+            Assert.Equal(seats.Owner, issued.Owner);
+            Assert.Equal(seats.Id, issued.OwnerRevision);
+            Assert.Equal(session.Phase, issued.Phase);
+            Assert.Equal(instruction, issued.Instruction);
+            Assert.Equal(status, issued.Status);
+            Assert.True(control.BlocksHandoff);
+        }
+
+        ClearanceRecord OpenGround(long id, ClearanceInstruction instruction, OperationalContext context)
+        {
+            Assert.Equal(ControllerPosition.Ground, seats.Owner);
+            Assert.True(id > control.Current!.Id);
+            Step(f => new Input.Issue(f, id, instruction, context));
+            CheckOpen(id, instruction, ClearanceStatus.AwaitingReadback);
+            if (disruptions)
+            {
+                Step(f => new Input.Readback(f, id, Flight.Callsign, instruction with { Route = "SIM-WRONG" }, context));
+                CheckOpen(id, instruction, ClearanceStatus.AwaitingReadback);
+            }
+            Step(f => new Input.Readback(f, id, Flight.Callsign, instruction, context));
+            CheckOpen(id, instruction, ClearanceStatus.Active);
+            return control.Current;
+        }
+
+        void FinishGround(ClearanceRecord active, OperationalContext context, FlightPhase phase)
+        {
+            Assert.Equal(phase, session.Phase);
+            Assert.Equal(active with { Phase = phase }, control.Current);
+            Assert.Equal(0, fixture.Last!.Observation.Sample!.GroundSpeedKnots);
+            Step(f => new Input.Finish(f, active.Id, context));
+            Assert.Equal(active.Id, control.Current!.Id);
+            Assert.Equal(ClearanceStatus.Completed, control.Current.Status);
+            Assert.False(control.BlocksHandoff);
         }
 
         void Receiver(ControllerPosition to)
@@ -162,6 +229,7 @@ public sealed class SimulationControllerDriverTests
             Assert.Equal(AccHandoffStatus.Pending, seats.Pending!.Status);
             Step(f => new Input.Respond(f, f.HandoffId, to, AccHandoffStatus.Accepted));
             Assert.Equal(owner, seats.Owner);
+            Assert.Equal(AccHandoffStatus.Accepted, seats.Pending!.Status);
             Step(f => new Input.Respond(f, f.HandoffId, to, AccHandoffStatus.Completed));
             Assert.Equal(to, seats.Owner);
         }
@@ -224,11 +292,11 @@ public sealed class SimulationControllerDriverTests
                 Assert.Equal(ClearanceStatus.Interrupted, control.Current.Status);
                 Step(f => new Input.Issue(f, ++id, value, context));
             }
-            Assert.Equal(ClearanceStatus.AwaitingReadback, control.Current!.Status);
+            CheckOpen(id, value, ClearanceStatus.AwaitingReadback);
             Step(f => new Input.Readback(f, id, Flight.Callsign, value, context));
-            Assert.Equal(ClearanceStatus.Active, control.Current.Status);
+            CheckOpen(id, value, ClearanceStatus.Active);
             Step(f => new Input.Finish(f, id, context));
-            Assert.Equal(ClearanceStatus.Completed, control.Current.Status);
+            Assert.Equal(ClearanceStatus.Completed, control.Current!.Status);
             Assert.Null(fixture.Last!.AwaitingReview);
         }
 
@@ -236,29 +304,36 @@ public sealed class SimulationControllerDriverTests
         {
             if (!fixedNavigation) session.Navigation = initial;
             var instruction = new ClearanceInstruction(kind, AltitudeFeet: feet);
-            var old = fixture.Last!;
-            now = now.AddSeconds(7);
-            session.Inputs.Publish(FlightSource.Simulator, null, now);
-            var loss = driver.Tick(now, En)!;
-            Assert.Equal(TrackingMode.PilotReports, loss.Tracking);
-            Assert.Contains("Telemetry unavailable", loss.Message);
-            Assert.Equal(expected, loss.Navigation);
-            Assert.False(control.Current?.Status is ClearanceStatus.Active or ClearanceStatus.AwaitingReadback);
-            session.Inputs.Publish(FlightSource.Simulator, new(now.AddSeconds(-1), false, altitude, rate, speed), now);
-            Assert.Equal(TrackingMode.PilotReports, session.Inputs.Observe(now).Mode);
-            Assert.NotEmpty(driver.Receive("收到", Language.ChineseMandarin, now).Message);
-            Assert.Contains("Input declined", Step(_ => new Input.Issue(old, id, instruction, Origin))!.Message);
-            Assert.NotEqual(id, control.Current?.Id);
-            // The current vertical owner must explicitly sign the new instruction.
-            Assert.Contains("Input declined", Step(f => new Input.Issue(f, id, instruction, Origin))!.Message);
+            if (disruptions)
+            {
+                var old = fixture.Last!;
+                now = now.AddSeconds(7);
+                session.Inputs.Publish(FlightSource.Simulator, null, now);
+                var loss = driver.Tick(now, En)!;
+                Assert.Equal(TrackingMode.PilotReports, loss.Tracking);
+                Assert.Contains("Telemetry unavailable", loss.Message);
+                Assert.Equal(expected, loss.Navigation);
+                Assert.False(control.Current?.Status is ClearanceStatus.Active or ClearanceStatus.AwaitingReadback);
+                session.Inputs.Publish(FlightSource.Simulator, new(now.AddSeconds(-1), false, altitude, rate, speed), now);
+                Assert.Equal(TrackingMode.PilotReports, session.Inputs.Observe(now).Mode);
+                Assert.NotEmpty(driver.Receive("收到", Language.ChineseMandarin, now).Message);
+                if (simulator != null) simulator = simulator with { Generation = simulator.Generation + 1 };
+                Assert.Contains("Input declined", Step(_ => new Input.Issue(old, id, instruction, Origin))!.Message);
+                Assert.NotEqual(id, control.Current?.Id);
+                // The current vertical owner must explicitly sign the new instruction.
+                Assert.Contains("Input declined", Step(f => new Input.Issue(f, id, instruction, Origin))!.Message);
+            }
             var issued = Step(f => new Input.Issue(f, id, instruction, Origin, f.VerticalOwner));
             Assert.Contains(feet.ToString(), issued!.Message);
-            Assert.Equal(ClearanceStatus.AwaitingReadback, control.Current!.Status);
+            CheckOpen(id, instruction, ClearanceStatus.AwaitingReadback);
             var accepted = Step(f => new Input.Readback(f, id, Flight.Callsign, instruction, Origin));
             Assert.Contains("Correct readback", accepted!.Message);
-            Assert.Equal(ClearanceStatus.Active, control.Current.Status);
-            Step(f => new Input.Finish(f, id, Origin, f.VerticalOwner));
-            Assert.Equal(ClearanceStatus.Active, control.Current.Status);
+            CheckOpen(id, instruction, ClearanceStatus.Active);
+            if (disruptions)
+            {
+                Step(f => new Input.Finish(f, id, Origin, f.VerticalOwner));
+                Assert.Equal(ClearanceStatus.Active, control.Current!.Status);
+            }
             var direction = kind == ClearanceKind.Climb ? 1 : -1;
             var startingAltitude = altitude;
             var samples = Math.Abs(feet - altitude) / 20;
@@ -269,31 +344,53 @@ public sealed class SimulationControllerDriverTests
                 rate = altitude == feet ? 0 : direction * 1200;
                 var call = Step();
                 Assert.Equal(startingAltitude + direction * i * 20, fixture.Last!.Observation.Sample!.AltitudeFeet);
-                if (i == 1) Assert.Equal(ClearanceStatus.Active, control.Current.Status);
-                Assert.Equal(ClearanceStatus.Active, control.Current.Status);
+                if (i == 1) Assert.Equal(ClearanceStatus.Active, control.Current!.Status);
+                Assert.Equal(ClearanceStatus.Active, control.Current!.Status);
                 Assert.Equal(id, control.Current.Id);
                 Assert.NotNull(control.GetVerifiedAltitude(now));
             }
             Assert.Equal(feet, altitude);
             Step(f => new Input.Finish(f, id, Origin, f.VerticalOwner));
-            Assert.Equal(ClearanceStatus.Completed, control.Current.Status);
+            Assert.Equal(ClearanceStatus.Completed, control.Current!.Status);
             Assert.Equal(kind == ClearanceKind.Climb ? FlightPhase.Climb : FlightPhase.Descent, session.Phase);
         }
 
         ReviewedRequest(1, Route, Origin);
         Receiver(ControllerPosition.Ground);
-        Move(FlightMilestoneKind.PushbackStarted, 3);
-        Move(FlightMilestoneKind.PushbackStopped, 0);
-        Move(FlightMilestoneKind.TaxiOutStarted, 8);
-        Move(FlightMilestoneKind.HoldingPoint, 0);
+        // Route reissue can use IDs 1..3. Reserve 4 and 5 for the two Ground legs.
+        var originAirport = strictGround ? Flight.Origin : null;
+        var push = strictGround ? OpenGround(4, Push, Origin) : null;
+        Move(FlightMilestoneKind.PushbackStarted, 3, airport: originAirport);
+        if (push is not null) Assert.Equal(push with { Phase = FlightPhase.Pushback }, control.Current);
+        Move(FlightMilestoneKind.PushbackStopped, 0, airport: originAirport);
+        if (push is not null)
+        {
+            Assert.True(session.Capture(now).PushbackComplete);
+            FinishGround(push, Origin, FlightPhase.Pushback);
+        }
+        var outbound = strictGround ? OpenGround(5, TaxiOut, Origin) : null;
+        Move(FlightMilestoneKind.TaxiOutStarted, 8, airport: originAirport);
+        if (outbound is not null) Assert.Equal(outbound with { Phase = FlightPhase.TaxiOut }, control.Current);
+        Move(FlightMilestoneKind.HoldingPoint, 0, airport: originAirport);
+        if (outbound is not null)
+        {
+            Assert.True(session.Capture(now).AtHoldingPoint);
+            FinishGround(outbound, Origin, FlightPhase.TaxiOut);
+        }
         Receiver(ControllerPosition.Tower);
-        Assert.Contains("Runway clearance withheld", Step(f => new Input.IssueRunway(f, 3, ClearanceKind.Takeoff, "17L"))!.Message);
+        var takeoffId = strictGround ? 7 : 4;
+        if (!strictGround || disruptions)
+            Assert.Contains("Runway clearance withheld",
+                Step(f => new Input.IssueRunway(f, takeoffId - 1, ClearanceKind.Takeoff, "17L"))!.Message);
         Assert.Equal(RunwayStatus.Unknown, driver.Automation.Runway.Inspect("ZBAD", "17L", now));
         Step(f => new Input.Publish(f, new(Origin, now, now, false)));
-        Step(f => new Input.IssueRunway(f, 4, ClearanceKind.Takeoff, "17L"));
-        Step(f => new Input.Readback(f, 4, Flight.Callsign, new(ClearanceKind.Takeoff, Runway: "17L"), Origin));
-        Assert.Equal(ClearanceStatus.Active, control.Current!.Status);
+        Step(f => new Input.IssueRunway(f, takeoffId, ClearanceKind.Takeoff, "17L"));
+        var takeoff = new ClearanceInstruction(ClearanceKind.Takeoff, Runway: "17L");
+        CheckOpen(takeoffId, takeoff, ClearanceStatus.AwaitingReadback);
+        Step(f => new Input.Readback(f, takeoffId, Flight.Callsign, takeoff, Origin));
+        CheckOpen(takeoffId, takeoff, ClearanceStatus.Active);
         Move(FlightMilestoneKind.TakeoffRoll, 110, Origin);
+        Assert.Equal(ClearanceStatus.Executing, control.Current!.Status);
         (onGround, altitude, rate, speed) = (false, 500, 1200, 170);
         Step(f => new Input.Publish(f, new(Origin, now, now, false)));
         Step();
@@ -301,12 +398,12 @@ public sealed class SimulationControllerDriverTests
         Assert.Equal(FlightPhase.Climb, session.Phase);
         Assert.Equal(ClearanceStatus.Completed, control.Current.Status);
         Receiver(ControllerPosition.Departure);
-        if (disruptions) ExplicitLevel(10, ClearanceKind.Climb, cruise);
+        if (explicitLevels) ExplicitLevel(10, ClearanceKind.Climb, cruise);
         (altitude, rate) = (cruise, 0);
         for (int i = 0; i < 16; i++) Step();
         Assert.Equal(FlightPhase.Cruise, session.Phase);
         Receiver(ControllerPosition.Center);
-        if (disruptions) ExplicitLevel(11, ClearanceKind.Descend, lower);
+        if (explicitLevels) ExplicitLevel(11, ClearanceKind.Descend, lower);
         else
         {
             (altitude, rate) = (17000, -1200);
@@ -317,9 +414,9 @@ public sealed class SimulationControllerDriverTests
         Assert.Equal(FlightPhase.Descent, session.Phase);
         Receiver(ControllerPosition.Approach);
         ReviewedRequest(20, Approach, Destination);
-        (altitude, rate) = (disruptions ? 1100 : 4000, -500);
+        (altitude, rate) = (explicitLevels ? 1100 : 4000, -500);
         Move(FlightMilestoneKind.ApproachEstablished, 180);
-        altitude = disruptions ? 700 : 1400;
+        altitude = explicitLevels ? 700 : 1400;
         Move(FlightMilestoneKind.FinalEstablished, 150);
         Receiver(ControllerPosition.Tower);
         if (disruptions)
@@ -342,8 +439,10 @@ public sealed class SimulationControllerDriverTests
         }
         Step(f => new Input.Publish(f, new(Destination, now, now, false)));
         Step(f => new Input.IssueRunway(f, 40, ClearanceKind.Land, "19"));
-        Step(f => new Input.Readback(f, 40, Flight.Callsign, new(ClearanceKind.Land, Runway: "19"), Destination));
-        Assert.Equal(ClearanceStatus.Active, control.Current.Status);
+        var landing = new ClearanceInstruction(ClearanceKind.Land, Runway: "19");
+        CheckOpen(40, landing, ClearanceStatus.AwaitingReadback);
+        Step(f => new Input.Readback(f, 40, Flight.Callsign, landing, Destination));
+        CheckOpen(40, landing, ClearanceStatus.Active);
         (onGround, altitude, rate, speed) = (true, 0, 0, 90);
         Move(FlightMilestoneKind.Touchdown, 90, Destination);
         Step(f => new Input.Publish(f, new(Destination, now, now, false)));
@@ -352,8 +451,20 @@ public sealed class SimulationControllerDriverTests
         Assert.Equal(ClearanceStatus.Executing, control.Current.Status);
         Move(FlightMilestoneKind.RunwayVacated, 10, Destination);
         Assert.Equal(ClearanceStatus.Completed, control.Current.Status);
+        if (strictGround) speed = 0; // Stop clear of the runway while awaiting Ground.
         Receiver(ControllerPosition.Ground);
-        Move(FlightMilestoneKind.ParkedAtStand, 0);
+        if (strictGround)
+        {
+            Assert.Equal(FlightPhase.TaxiIn, session.Phase);
+            var inbound = OpenGround(41, TaxiIn, Destination);
+            speed = 6;
+            Step();
+            Assert.Equal(inbound, control.Current);
+            // A bound stand observation precedes controller closure; parking is a separate event.
+            Move(FlightMilestoneKind.StandReached, 0, airport: Flight.Destination);
+            FinishGround(inbound, Destination, FlightPhase.TaxiIn);
+        }
+        Move(FlightMilestoneKind.ParkedAtStand, 0, airport: strictGround ? Flight.Destination : null);
         Assert.Equal(FlightPhase.Parked, session.Phase);
         Assert.Equal(Enum.GetValues<FlightPhase>().Length, phases.Count);
         Assert.Equal(6, owners.Count);
@@ -363,6 +474,39 @@ public sealed class SimulationControllerDriverTests
             Assert.Same(initial, session.Navigation);
             Assert.Equal(Enum.GetValues<FlightPhase>().Length, contacts.Count);
         }
+    }
+
+    [Fact]
+    public void AnonymousSimulatorSampleCannotCompleteGroundClearanceThroughDriver()
+    {
+        var now = DateTimeOffset.UnixEpoch;
+        var session = new FlightContinuityEngine(Flight) { Navigation = Reviewed };
+        var fixture = new Fixture { GroundReviewed = true };
+        var driver = new SimulationControllerDriver(session, fixture);
+        var control = driver.Automation.Clearances;
+        FlightContact? Send(Func<SimulationFrame, Input> next)
+        {
+            now = now.AddSeconds(1);
+            // A fresh stationary sample, but no generation, aircraft or event binding.
+            session.Inputs.Publish(FlightSource.Simulator, new(now, true, 0, 0, 0), now);
+            fixture.Next = next;
+            return driver.Tick(now, En);
+        }
+
+        const ControllerPosition ground = ControllerPosition.Ground;
+        Send(f => new Input.Offer(f, ground));
+        Send(f => new Input.Respond(f, f.HandoffId, ground, AccHandoffStatus.Accepted));
+        Send(f => new Input.Respond(f, f.HandoffId, ground, AccHandoffStatus.Completed));
+        Assert.Equal(ground, driver.Automation.Handoffs.Owner);
+        Send(f => new Input.Issue(f, 1, Push, Origin));
+        Assert.Equal(ClearanceStatus.AwaitingReadback, control.Current!.Status);
+        Send(f => new Input.Readback(f, 1, Flight.Callsign, Push, Origin));
+        var active = control.Current;
+        Assert.Equal(ClearanceStatus.Active, active.Status);
+        Assert.Contains("Input declined", Send(f => new Input.Finish(f, 1, Origin))!.Message);
+        Assert.Equal(active, control.Current);
+        Assert.True(control.BlocksHandoff);
+        Assert.Equal(FlightPhase.AtStand, session.Phase);
     }
 
     [Fact]
