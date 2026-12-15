@@ -81,6 +81,7 @@ internal static class Program
         ControllerDriverSmoke.Check();
         VoiceHostSmoke.Check();
         InstructorStationSmoke.Check();
+        VerticalRegistrationSmoke.Check();
         GroundMapIsolationSmoke.Check();
         FlightReplaySmoke.Check();
         var identity = new FlightIdentity("ZBAD", "ZSJN", "CCA1234", "A320");
