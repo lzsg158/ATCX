@@ -18,6 +18,9 @@ public sealed partial class ClearanceSession
     /// altitude authority fails closed; runway and text reporting remain independent.</summary>
     public bool AltitudeAuditPersistenceFaulted { get; private set; }
 
+    /// <summary>Fail closed when the trusted host cannot initialize its local audit store.</summary>
+    public void MarkAltitudeAuditPersistenceUnavailable() => AltitudeAuditPersistenceFaulted = true;
+
     /// <summary>Attach the trusted host's durable writer before controller activity.
     /// The writer receives an immutable, historical-only snapshot; it never receives a live permit.</summary>
     public void AttachAltitudeAuditPersistence(Func<byte[], bool> persist, DateTimeOffset now)
