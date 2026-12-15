@@ -56,20 +56,31 @@ public sealed class AircraftAdapterCoordinatorTests
         Assert.Contains("InvalidOperationException", coordinator.Health.Single(x => x.Id == "fenix").LastError);
     }
 
+    private sealed class ManualFreshnessClock(DateTimeOffset start) : TimeProvider
+    {
+        private long ticks = start.UtcTicks;
+        public override DateTimeOffset GetUtcNow() => new(Interlocked.Read(ref ticks), TimeSpan.Zero);
+        public void Advance(TimeSpan elapsed) => Interlocked.Add(ref ticks, elapsed.Ticks);
+    }
+
     [Fact]
     public async Task ExpiredAdapterSampleIsWithdrawnAndPilotReportFallbackRemainsAvailable()
     {
         var inputs = new FlightInputs();
         var adapter = new ChannelAdapter("generic", 1);
+        var clock = new ManualFreshnessClock(DateTimeOffset.UtcNow);
+        var freshness = TimeSpan.FromMilliseconds(100);
         await using var coordinator = new AircraftAdapterCoordinator(
-            inputs, [adapter], freshness: TimeSpan.FromMilliseconds(100),
-            pollInterval: TimeSpan.FromMilliseconds(10));
+            inputs, [adapter], freshness: freshness, pollInterval: TimeSpan.FromMilliseconds(10),
+            timeProvider: clock);
         await coordinator.StartAsync();
-        adapter.Publish(Sample(DateTimeOffset.UtcNow));
+        adapter.Publish(Sample(clock.GetUtcNow()));
 
         await WaitUntilAsync(() => coordinator.SelectedAdapterId == "generic");
+        Assert.Equal(TrackingMode.AircraftAdapter, inputs.Observe(clock.GetUtcNow()).Mode);
+        clock.Advance(freshness + TimeSpan.FromMilliseconds(1));
         await WaitUntilAsync(() => coordinator.SelectedAdapterId is null);
-        Assert.Equal(TrackingMode.PilotReports, inputs.Observe(DateTimeOffset.UtcNow).Mode);
+        Assert.Equal(TrackingMode.PilotReports, inputs.Observe(clock.GetUtcNow()).Mode);
     }
 
     [Fact]

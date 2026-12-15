@@ -1,25 +1,32 @@
 using ATCX.Core.Plans;
-using System.Speech.Recognition;
+using ATCX.Speech.Doubao;
+using ATCX.Speech.VoicePro;
+using ATCX.Speech.Audio;
+using ATCX.Audio.Windows;
+using System.Windows.Controls.Primitives;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
-using ATCX.Audio.Windows;
 using ATCX.Core.Continuity;
 using ATCX.Core.Vertical;
 using ATCX.Core.Engine;
-using ATCX.Speech.Audio;
-using ATCX.Speech.Doubao;
 using AtcLanguage = ATCX.Core.Domain.Language;
 
 namespace ATCX.Desktop;
 
 public partial class FlightWindow : Window
 {
+    public ATCX.Core.Traffic.ITrafficPicture? Traffic { get; init; }
+
+    private void ShowTraffic() => TrafficStatus.Text =
+        session?.ObserveTraffic(DateTimeOffset.UtcNow)?.Describe(Selected) ?? "";
     private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly IReadOnlyList<SeatRow> seats;
-    private readonly FlightVoice voice = new(new DoubaoTtsProvider(DoubaoTtsOptions.FromEnvironment()), new WindowsAudioOutput());
+    private readonly DoubaoCredentialSettings doubaoCredentials;
+    private readonly AltitudeAuditStore? injectedAltitudeAuditStore;
+    private readonly bool allowAltitudeAuditRestorePrompt;
     private NavigationEvidence plan = new();
     private FlightContinuityEngine? session;
     // A single gate per host. Without a trusted provider, no runway evidence is published.
@@ -35,16 +42,39 @@ public partial class FlightWindow : Window
     private FlightSample? latestAircraftAdapter;
     private readonly List<IAircraftTelemetryAdapter> aircraftAdapters = new();
     private AircraftAdapterCoordinator? adapterCoordinator;
-    private CancellationTokenSource? playback, listening;
     private int planRevision;
     private AtcLanguage Selected => Locale.SelectedIndex == 0 ? AtcLanguage.ChineseMandarin : AtcLanguage.InternationalEnglish;
 
+    private static string FirstNonBlank(params string?[] values) =>
+        values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim() ?? string.Empty;
+
     public FlightWindow(IReadOnlyList<SeatRow> rows)
+        : this(rows, new DoubaoCredentialSettings(), null, allowAltitudeAuditRestorePrompt: true) { }
+
+    public FlightWindow(IReadOnlyList<SeatRow> rows, DoubaoCredentialSettings credentials)
+        : this(rows, credentials, null, allowAltitudeAuditRestorePrompt: true) { }
+
+    public FlightWindow(IReadOnlyList<SeatRow> rows, DoubaoCredentialSettings credentials,
+        AltitudeAuditStore? auditStore, bool allowAltitudeAuditRestorePrompt = true)
     {
         seats = rows;
+        doubaoCredentials = credentials ?? new DoubaoCredentialSettings();
+        injectedAltitudeAuditStore = auditStore;
+        this.allowAltitudeAuditRestorePrompt = allowAltitudeAuditRestorePrompt;
+        var environment = DoubaoTtsOptions.FromEnvironment();
+        var ttsOptions = new DoubaoTtsOptions
+        {
+            ApiKey = FirstNonBlank(doubaoCredentials.TtsApiKey, environment.ApiKey),
+            ResourceId = FirstNonBlank(doubaoCredentials.TtsResourceId, environment.ResourceId),
+            Model = environment.Model,
+            OutputFormat = environment.OutputFormat,
+            SampleRate = environment.SampleRate
+        };
+        voice = new FlightVoice(new DoubaoTtsProvider(ttsOptions), new WindowsAudioOutput(new RadioEffectSettings()));
         InitializeComponent();
         Pilot.ItemsSource = FlightDialogue.Vocabulary(Selected);
         clock.Tick += (_, _) => Pulse();
+        Pilot.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler(OnPilotTextChanged));
     }
 
     /// <summary>Attach a trusted, nonblocking training adapter before Start/Resume.
@@ -80,6 +110,7 @@ public partial class FlightWindow : Window
     {
         var now = DateTimeOffset.UtcNow;
         var inputs = session?.Inputs ?? standbyInputs;
+        if (sample is null) driver?.Recorder.TrafficUnavailable(now);
         inputs.Publish(FlightSource.Simulator, sample, now);
         SyncSimulator(inputs, now);
         if (sample is null || !ReferenceEquals(sample, latest)) return;
@@ -160,12 +191,13 @@ public partial class FlightWindow : Window
         if (sender == ResumeButton && !next.TryResume(checkpoint, now, confirmed: true))
         { Feedback.Text = "无法恢复，请核对航班身份、时间与地空状态。"; return; }
         session = next;
+        session.Traffic = Traffic;
         observedRevision = next.Inputs.SimulatorState(now).Revision;
         checkpoint = null;
         ResumeButton.IsEnabled = false;
-        driver = new SimulationControllerDriver(session, controller, runwayGate, resumedAt: sender == ResumeButton ? now : null);
+        StartVoice(now, sender == ResumeButton);
         lastAltitudeAudit = null;
-        var bindingFailed = runwayProvider is not null && !driver.BindRunwayRecovery(runwayProvider, now);
+        var bindingFailed = runwayProvider is not null && !driver!.BindRunwayRecovery(runwayProvider, now);
         if (aircraftAdapters.Count > 0)
         {
             try
@@ -188,6 +220,7 @@ public partial class FlightWindow : Window
             ? "未核验模拟场景和飞机身份，无法恢复遗留跑道占用。"
             : "Scenario and aircraft identity unverified. Prior runway occupancy cannot be recovered.");
         if (sender == ResumeButton) Write("ATCX", "已按确认恢复训练阶段，重新核对导航及遥测。");
+        ConfigureAltitudeAuditPersistence(now, sender == ResumeButton);
         clock.Start();
         Pulse();
     }
@@ -198,11 +231,11 @@ public partial class FlightWindow : Window
     private async Task StopFlightAsync()
     {
         clock.Stop();
-        playback?.Cancel();
-        listening?.Cancel();
+        StopVoice();
         var now = DateTimeOffset.UtcNow;
         // Ending a session withdraws authority; unconfirmed runway motion remains protected.
         driver?.Close(now);
+        if (driver is not null) endedRecorder = driver.Recorder;
         if (driver is { } closing && closing.Automation.Clearances.AltitudeAudit.Count > 0)
         {
             try { lastAltitudeAudit = closing.Automation.Clearances.ExportAltitudeAudit(now); }
@@ -221,6 +254,7 @@ public partial class FlightWindow : Window
         var coordinator = adapterCoordinator;
         adapterCoordinator = null;
         session = null;
+        ShowTraffic();
         standbyInputs = new();
         observedRevision = 0;
         latest = null;
@@ -280,7 +314,7 @@ public partial class FlightWindow : Window
     private void SwitchLanguage(object sender, SelectionChangedEventArgs e)
     {
         if (Pilot is null) return;
-        listening?.Cancel();
+        ChangeVoiceLanguage();
         Pilot.Text = "";
         Pilot.ItemsSource = FlightDialogue.Vocabulary(Selected);
         Pulse();
@@ -328,12 +362,18 @@ public partial class FlightWindow : Window
         Pulse();
     }
 
+    internal void InstructorPulse() => Pulse();
+
     private void Pulse()
     {
         if (session is null || driver is null) return;
         session.Navigation = CurrentPlan();
         var now = DateTimeOffset.UtcNow;
-        if (driver.Tick(now, Selected) is { } call) Display(call);
+        driver.Automation.Clearances.RetryAltitudeAuditPersistence(now);
+        var call = driver.Tick(now, Selected);
+        SynchronizeVoice(now);
+        if (call is not null) Display(call);
+        ShowTraffic();
         ShowVertical(now);
     }
 
@@ -363,6 +403,10 @@ public partial class FlightWindow : Window
         }
         if ((int)vertical.Compliance.Alerts != 0)
             state += zh ? " 存在高度或速度事项，需复核。" : " Review altitude or speed observations.";
+        if (driver.Automation.Clearances.AltitudeAuditPersistenceFaulted)
+            state += zh
+                ? " 高度审计无法安全保存；高度许可已暂停，请检查本机磁盘权限和空间。"
+                : " Altitude audit could not be saved; altitude clearances are suspended. Check local disk access and space.";
         VerticalStatus.Text = label + state;
     }
 
@@ -377,16 +421,7 @@ public partial class FlightWindow : Window
     {
         if (session is null || driver is null) { Feedback.Text = "请先开始航班。"; return; }
         if (string.IsNullOrWhiteSpace(Pilot.Text)) return;
-        listening?.Cancel();
-        var input = Pilot.Text.Trim();
-        Pilot.SelectedIndex = -1;
-        Pilot.Text = "";
-        Feedback.Text = "";
-        Write("PILOT", input);
-        session.Navigation = CurrentPlan();
-        var now = DateTimeOffset.UtcNow;
-        Display(driver.Receive(input, Selected, now));
-        ShowVertical(now);
+        SubmitPilotText(Pilot.Text.Trim());
     }
 
     private void Write(string source, string text)
@@ -394,92 +429,6 @@ public partial class FlightWindow : Window
         if (Transcript.Text.Length > 48000) Transcript.Text = Transcript.Text[^36000..];
         Transcript.AppendText($"{DateTime.UtcNow:HH:mm:ss}Z  {source}    {text}\n");
         Transcript.ScrollToEnd();
-    }
-
-    private void Mute(object sender, RoutedEventArgs e)
-    {
-        playback?.Cancel();
-        AudioInfo.Text = "仅文字";
-    }
-
-    private async void Display(FlightContact contact)
-    {
-        var situation = session?.Unable == true ? "无法执行" : session?.IsHolding == true ? "等待" :
-            session?.InGoAround == true ? "复飞" : "";
-        Summary.Text = $"{situation} {contact.Phase}   /   {contact.Seat}     ·     {contact.Tracking}     ·     NAV  {contact.Navigation}";
-        Write(contact.Seat.ToString(), contact.Message);
-        playback?.Cancel();
-        if (driver?.Automation.Clearances.Connected == false)
-        {
-            AudioInfo.Text = "通信中断，仅文字跟进";
-            return;
-        }
-        if (Speak.IsChecked != true || listening is not null) return;
-        var assignments = new ControllerVoiceAssignments();
-        foreach (var row in seats)
-            assignments.SetSelection(new(row.Position, row.Chinese?.Trim(), row.English?.Trim()));
-        using var job = new CancellationTokenSource();
-        playback = job;
-        AudioInfo.Text = "合成中…";
-        var result = await voice.SpeakAsync(contact, assignments, job.Token);
-        if (playback != job) return;
-        playback = null;
-        AudioInfo.Text = result switch
-        {
-            VoiceResult.Played => "播放完成",
-            VoiceResult.Cancelled => "已停止",
-            VoiceResult.Unassigned => "席位未配音色，仅文字",
-            _ => "语音不可用，仅文字"
-        };
-    }
-
-    private async void Listen(object sender, RoutedEventArgs e)
-    {
-        if (session is null) { Feedback.Text = "请先开始航班。"; return; }
-        if (listening is not null) { listening.Cancel(); return; }
-        playback?.Cancel();
-        var language = Selected;
-        var flightCallsign = session.Flight.Callsign;
-        using var job = new CancellationTokenSource(TimeSpan.FromSeconds(12));
-        listening = job;
-        Mic.Content = "停止收音";
-        Feedback.Text = "正在启动本地识别…";
-        try
-        {
-            var token = job.Token;
-            var result = await Task.Run(() =>
-            {
-                var culture = language == AtcLanguage.ChineseMandarin ? "zh-CN" : "en-US";
-                var info = SpeechRecognitionEngine.InstalledRecognizers().First(x => x.Culture.Name == culture);
-                using var engine = new SpeechRecognitionEngine(info);
-                var grammar = new GrammarBuilder { Culture = info.Culture };
-                grammar.Append(new Choices(PilotSpeech.Vocabulary(language, flightCallsign)));
-                engine.LoadGrammar(new Grammar(grammar));
-                token.ThrowIfCancellationRequested();
-                engine.SetInputToDefaultAudioDevice();
-                var completion = new TaskCompletionSource<RecognitionResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
-                engine.RecognizeCompleted += (_, args) =>
-                {
-                    if (args.Error is { } error) completion.TrySetException(error);
-                    else completion.TrySetResult(args.Cancelled ? null : args.Result);
-                };
-                token.ThrowIfCancellationRequested();
-                engine.RecognizeAsync(RecognizeMode.Single);
-                Dispatcher.InvokeAsync(() => { if (listening == job) Feedback.Text = "请说一句下拉列表中的通话用语…"; });
-                try { return completion.Task.WaitAsync(token).GetAwaiter().GetResult(); }
-                finally { if (token.IsCancellationRequested) engine.RecognizeAsyncCancel(); }
-            }, token).WaitAsync(token);
-            if (job.IsCancellationRequested) return;
-            var accepted = PilotSpeech.Recognize(result?.Text, result?.Confidence ?? 0f, language, flightCallsign);
-            if (accepted is null)
-            { Feedback.Text = "未清晰识别，请重试或键入。"; return; }
-            Pilot.Text = accepted;
-            listening = null;
-            Send(sender, e);
-        }
-        catch (OperationCanceledException) { Feedback.Text = "收音已停止或超时。"; }
-        catch (Exception) { Feedback.Text = "请检查 Windows 本地识别语言包及默认麦克风，仍可键入。"; }
-        finally { listening = null; Mic.Content = "单次收音 / Mic"; }
     }
 
     protected override async void OnClosed(EventArgs e)

@@ -1,0 +1,39 @@
+name: Dot AI Voice Pro verification
+on:
+  push:
+    branches: [feature/dot-ai-voice-pro]
+  pull_request:
+    branches: [integration/core-vertical-navigation]
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'tools/ATCX.VoiceProbe/**'
+      - 'tools/voice-evaluation/**'
+      - '.github/workflows/dot-ai-voice-pro.yml'
+permissions:
+  contents: read
+jobs:
+  voice-regression:
+    if: github.event_name == 'push' || github.head_ref == 'feature/dot-ai-voice-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet restore ATCX.sln
+      - run: dotnet build ATCX.sln -c Release --no-restore
+      - run: dotnet test ATCX.sln -c Release --no-build --logger "console;verbosity=normal"
+      - run: python3 -B -m unittest discover -s tools/voice-evaluation -v
+  windows-offline:
+    if: github.event_name == 'push' || github.head_ref == 'feature/dot-ai-voice-pro'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet run --project tests/ATCX.Desktop.Smoke -c Release
+      - run: dotnet build tools/ATCX.VoiceProbe -c Release

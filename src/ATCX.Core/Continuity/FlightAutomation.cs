@@ -14,7 +14,9 @@ public enum FlightMilestoneKind
     CrossingStarted, CrossingCompleted,
     // Physical airport + runway direction from the simulation provider, never
     // copied from the clearance. Deliver before Tick on the first ground frame.
-    Touchdown
+    Touchdown,
+    // Independent destination-stand observation before closing taxi-in. Not a parking report.
+    StandReached
 }
 
 public sealed record FlightMilestone(FlightIdentity Flight, long Sequence, FlightObservation Observation,
@@ -29,6 +31,8 @@ public sealed partial class FlightAutomation
 {
     private readonly FlightDialogue dialogue;
     private DateTimeOffset? lastEvent, lastMilestone;
+    // Pilot reports can update rehearsal state, never substitute for this physical stop.
+    private FlightObservation? pushbackStop;
     private readonly Dictionary<TrackingMode, (long Revision, long Last)> counters = new();
 
     public FlightContinuityEngine Session { get; }
@@ -189,10 +193,30 @@ public sealed partial class FlightAutomation
                     Session.Report(FlightPhase.Climb, now, language),
                 (FlightPhase.Landing, FlightMilestoneKind.RunwayVacated, true) =>
                     Session.Report(FlightPhase.TaxiIn, now, language),
+                (FlightPhase.TaxiIn, FlightMilestoneKind.StandReached, true) when !moving =>
+                    Session.Contact(now, language),
                 (FlightPhase.TaxiIn, FlightMilestoneKind.ParkedAtStand, true) when !moving =>
                     Session.Report(FlightPhase.Parked, now, language),
                 _ => null
             };
+        }
+        if (e.Kind is FlightMilestoneKind.PushbackStopped or FlightMilestoneKind.HoldingPoint or FlightMilestoneKind.StandReached)
+            Clearances.ObserveGroundEndpoint(call is null ? null : e, now);
+        if (call != null && e.Kind == FlightMilestoneKind.PushbackStopped)
+            // Independent stop for a subsequent taxi start (including resumed flights),
+            // not authority to complete any previous pushback clearance.
+            pushbackStop = live.Mode == TrackingMode.Simulator && sample.Simulator?.CanCorrelate == true &&
+                now - sample.At <= TimeSpan.FromSeconds(3) &&
+                e.Airport == Session.Flight.Origin && e.Runway is null ? live : null;
+        if (before.Phase != Session.Phase && e.Kind is
+            FlightMilestoneKind.PushbackStarted or FlightMilestoneKind.TaxiOutStarted)
+        {
+            if (e.Kind == FlightMilestoneKind.PushbackStarted ||
+                (pushbackStop is { Sample: { } stopped } && ReferenceEquals(pushbackStop.Binding, live.Binding) &&
+                 pushbackStop.SourceRevision == live.SourceRevision && stopped.At < sample.At &&
+                 Clearances.Current is { } taxi && stopped.At <= taxi.IssuedAt))
+                Clearances.ObserveGroundStart(e, now);
+            pushbackStop = null;
         }
         ObserveRunway(before.Phase, e, now, language, ref call);
         call ??= Session.Contact(now, language, "阶段证据不符，请核对。", "Verify phase evidence.");

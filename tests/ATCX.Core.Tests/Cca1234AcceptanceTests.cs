@@ -152,7 +152,7 @@ public class Cca1234AcceptanceTests
         Assert.Equal(FlightPhase.Parked, engine.Phase);
     }
 
-    private sealed class RecordingAudio : ITtsProvider, IAudioOutput
+    internal sealed class RecordingAudio : ITtsProvider, IAudioOutput
     {
         public string Name => "offline";
         public SpeechRequest? Last { get; private set; }

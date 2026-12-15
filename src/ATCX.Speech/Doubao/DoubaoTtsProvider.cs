@@ -34,8 +34,9 @@ public sealed class DoubaoTtsProvider : ITtsProvider
         if (string.IsNullOrWhiteSpace(request.Text))
             throw new ArgumentException("TTS text cannot be empty.", nameof(request));
 
-        var apiKey = Environment.GetEnvironmentVariable(DoubaoTtsOptions.ApiKeyEnvironmentVariable);
-        if (string.IsNullOrWhiteSpace(apiKey)) apiKey = _options.ApiKey;
+        var apiKey = string.IsNullOrWhiteSpace(_options.ApiKey)
+            ? Environment.GetEnvironmentVariable(DoubaoTtsOptions.ApiKeyEnvironmentVariable)
+            : _options.ApiKey;
         if (string.IsNullOrWhiteSpace(apiKey))
             throw new InvalidOperationException($"Missing Doubao API key. Set {DoubaoTtsOptions.ApiKeyEnvironmentVariable}.");
         if (!double.IsFinite(request.Speed) || request.Speed < 0.5 || request.Speed > 2.0)
@@ -45,8 +46,9 @@ public sealed class DoubaoTtsProvider : ITtsProvider
         if (string.IsNullOrWhiteSpace(voiceId))
             throw new InvalidOperationException("No voice selected for this controller seat and language. Select one in ATCX settings.");
 
-        var resourceId = Environment.GetEnvironmentVariable(DoubaoTtsOptions.ResourceIdEnvironmentVariable);
-        if (string.IsNullOrWhiteSpace(resourceId)) resourceId = _options.ResourceId;
+        var resourceId = string.IsNullOrWhiteSpace(_options.ResourceId)
+            ? Environment.GetEnvironmentVariable(DoubaoTtsOptions.ResourceIdEnvironmentVariable)
+            : _options.ResourceId;
         if (string.IsNullOrWhiteSpace(resourceId)) resourceId = "seed-tts-2.0";
 
         var requestId = Guid.NewGuid().ToString();
