@@ -211,6 +211,7 @@ public partial class FlightWindow : Window
             ? "未核验模拟场景和飞机身份，无法恢复遗留跑道占用。"
             : "Scenario and aircraft identity unverified. Prior runway occupancy cannot be recovered.");
         if (sender == ResumeButton) Write("ATCX", "已按确认恢复训练阶段，重新核对导航及遥测。");
+        ConfigureAltitudeAuditPersistence(now, sender == ResumeButton);
         clock.Start();
         Pulse();
     }
@@ -392,6 +393,10 @@ public partial class FlightWindow : Window
         }
         if ((int)vertical.Compliance.Alerts != 0)
             state += zh ? " 存在高度或速度事项，需复核。" : " Review altitude or speed observations.";
+        if (driver.Automation.Clearances.AltitudeAuditPersistenceFaulted)
+            state += zh
+                ? " 高度审计无法安全保存；高度许可已暂停，请检查本机磁盘权限和空间。"
+                : " Altitude audit could not be saved; altitude clearances are suspended. Check local disk access and space.";
         VerticalStatus.Text = label + state;
     }
 
