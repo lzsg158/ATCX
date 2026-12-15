@@ -15,6 +15,11 @@ internal static class CredentialStoreSmoke
                 "tts-secret-smoke-value", "asr-secret-smoke-value", "seed-tts-2.0");
             store.Save(expected);
             if (store.Load() != expected) throw new Exception("DPAPI credential round-trip failed.");
+            var diagnostic = expected.ToString();
+            if (diagnostic.Contains(expected.TtsApiKey, StringComparison.Ordinal) ||
+                diagnostic.Contains(expected.AsrApiKey, StringComparison.Ordinal) ||
+                !diagnostic.Contains("<redacted>", StringComparison.Ordinal))
+                throw new Exception("Credential settings diagnostics exposed a secret.");
 
             var encrypted = File.ReadAllBytes(store.EncryptedFilePath);
             var storedText = Encoding.UTF8.GetString(encrypted);
