@@ -87,7 +87,12 @@ public partial class MainWindow : Window
     private void OpenFlight(object sender, RoutedEventArgs e)
     {
         if (flightWindow is not null) { flightWindow.Activate(); return; }
-        flightWindow = new FlightWindow(rows, doubaoCredentials) { Owner = this, Traffic = Traffic };
+        flightWindow = new FlightWindow(rows, doubaoCredentials)
+        {
+            Owner = this, Traffic = Traffic,
+            CurrentRouteGeneration = generation => simConnectClient is { IsConnected: true } active &&
+                active.Generation == generation
+        };
         flightWindow.RegisterVerticalEvidence(new SimulatorVerticalSource(
             generation => simConnectClient is { IsConnected: true } current && current.Generation == generation,
             flightWindow.ReadVerticalTraffic, verticalPlanning));
@@ -305,7 +310,8 @@ public partial class MainWindow : Window
                                 telemetry.AircraftTitle, telemetry.LoadEventsAvailable)
                         };
                         flightWindow?.Publish(sample, telemetry.Gps, telemetry.FbwPhaseHint.HasValue,
-                            telemetry.IndicatedAirspeedKnots);
+                            telemetry.IndicatedAirspeedKnots,
+                            new ATCX.Core.Acc.GeoPoint(telemetry.LatitudeDegrees, telemetry.LongitudeDegrees));
                         if (telemetry.LatitudeDegrees is >= -90 and <= 90 &&
                             telemetry.LongitudeDegrees is >= -180 and <= 180 &&
                             telemetry.TrueHeadingDegrees is >= 0 and < 360 && sample.IsUsable(DateTimeOffset.UtcNow))
