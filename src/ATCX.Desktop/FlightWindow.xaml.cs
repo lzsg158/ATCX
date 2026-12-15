@@ -25,6 +25,8 @@ public partial class FlightWindow : Window
     private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly IReadOnlyList<SeatRow> seats;
     private readonly DoubaoCredentialSettings doubaoCredentials;
+    private readonly AltitudeAuditStore? injectedAltitudeAuditStore;
+    private readonly bool allowAltitudeAuditRestorePrompt;
     private NavigationEvidence plan = new();
     private FlightContinuityEngine? session;
     // A single gate per host. Without a trusted provider, no runway evidence is published.
@@ -46,12 +48,19 @@ public partial class FlightWindow : Window
     private static string FirstNonBlank(params string?[] values) =>
         values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim() ?? string.Empty;
 
-    public FlightWindow(IReadOnlyList<SeatRow> rows) : this(rows, new DoubaoCredentialSettings()) { }
+    public FlightWindow(IReadOnlyList<SeatRow> rows)
+        : this(rows, new DoubaoCredentialSettings(), null, allowAltitudeAuditRestorePrompt: true) { }
 
     public FlightWindow(IReadOnlyList<SeatRow> rows, DoubaoCredentialSettings credentials)
+        : this(rows, credentials, null, allowAltitudeAuditRestorePrompt: true) { }
+
+    public FlightWindow(IReadOnlyList<SeatRow> rows, DoubaoCredentialSettings credentials,
+        AltitudeAuditStore? auditStore, bool allowAltitudeAuditRestorePrompt = true)
     {
         seats = rows;
         doubaoCredentials = credentials ?? new DoubaoCredentialSettings();
+        injectedAltitudeAuditStore = auditStore;
+        this.allowAltitudeAuditRestorePrompt = allowAltitudeAuditRestorePrompt;
         var environment = DoubaoTtsOptions.FromEnvironment();
         var ttsOptions = new DoubaoTtsOptions
         {
