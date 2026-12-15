@@ -56,7 +56,7 @@
 - [ ] Integrate the clearance lifecycle manager with ATC Core / Vertical Management and persistent storage through an approved integration change.
 - [x] Aircraft-aware climb/descent performance estimator implemented with altitude/weight performance-grid interpolation, wind-adjusted groundspeed, explicit clearance matching and stale-data guards (12 focused tests; CI passed). Uses supplied aircraft profiles; no validated real-aircraft profile dataset is included yet.
 - [ ] Populate and validate aircraft-specific performance profiles from traceable aircraft data sources; confirm values against aircraft documentation and simulator telemetry.
-- [ ] TOD recomputation on route, wind, speed, altitude or destination changes.
+- [x] TOD recomputation on route, wind, speed, altitude or destination changes — recalculated from each fresh route/telemetry snapshot; 6 focused tests / 14 cases cover route revision, equal-distance reroute, destination diversion, current/forecast wind, groundspeed, altitude, data revision, invalidation and recovery; present in `integration/core-vertical-navigation@53201cca`; full joint CI #49425323675 passed 1276/1276 at `ccf02fe3`.
 - [ ] Published STAR/approach altitude and speed constraints.
 - [ ] Descent clearance limits and restriction compliance monitor.
 - [ ] Vertical conflict prediction integrated with traffic picture.
@@ -259,7 +259,7 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 
 - `main` remains `6b53e416df8b9ed7e6619d12256af4f1998a7760`; PR #30 candidate is 224 commits ahead of main. No code from the joint candidate has been merged into main.
 - All 26 PRs currently listed by GitHub remain open Draft; 0 merged.
-- Current sections 1–9: 69 checklist items have code/CI evidence, 63 remain open (132 total). This is not a product-completion percentage.
+- Current sections 1–9: 72 checklist items have code/CI evidence, 74 remain open (146 total). This is not a product-completion percentage.
 - PR #30 CI passed: Release 1215/1215, 0 warnings / 0 errors; voice scorer 6/6, installer policy 5/5, packaging 8/8; Windows WPF smoke and Windows Runner installer lifecycle passed.
 - PR #13 latest head is `1450d027`, but PR #30/report still pins Work Traffic `34aa1d49`; the latest Work commit is not in the joint candidate.
 - Main branch API currently reports branch protection disabled.
@@ -295,7 +295,7 @@ All PRs remain Draft and unmerged. PR #25 is stacked on PR #24; PR #29 is stacke
 
 ## Verified repository snapshot — 2026-12-15 (UTC+8)
 
-- Current module sections 1–9 contain **132 tracked checklist items: 69 with code/CI evidence and 63 still open**. This is an implementation-evidence ratio, not a released-feature percentage; real MSFS/device/online-provider acceptance remains separately unchecked.
+- Current module sections 1–9 contain **146 tracked checklist items: 72 with code/CI evidence and 74 still open**. This is an implementation-evidence ratio, not a released-feature percentage; real MSFS/device/online-provider acceptance remains separately unchecked.
 
 - PR #10: `a12c50d2` → integration/core-vertical-navigation; Draft; CI 868/868.
 - PR #13: `1450d027` → parallel/i-integration; Draft; CI 359/359, traffic 54/54, Windows WPF passed; still needs sync. Fixed-base joint branch `485c121d` CI 863/863.
