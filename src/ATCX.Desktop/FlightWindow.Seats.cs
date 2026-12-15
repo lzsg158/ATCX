@@ -7,6 +7,22 @@ public partial class FlightWindow
 {
     private ReceiverStation? receivingStation;
 
+    private (ISimulationRouteAuthority Authority, ISimulationRouteReviewer Reviewer)? routeServices;
+
+    // Host-only registration. The two providers must be trusted independently.
+    // No UI flag, plan import or credentials create either approval.
+    public void RegisterReviewedRouteServices(ISimulationRouteAuthority authority, ISimulationRouteReviewer reviewer)
+    {
+        Dispatcher.VerifyAccess();
+        ArgumentNullException.ThrowIfNull(authority);
+        ArgumentNullException.ThrowIfNull(reviewer);
+        if (ReferenceEquals(authority, reviewer))
+            throw new ArgumentException("Use independent route services.", nameof(reviewer));
+        if (session is not null || routeServices is not null)
+            throw new InvalidOperationException("Register one route service pair before starting.");
+        routeServices = (authority, reviewer);
+    }
+
     // Local, physically supervised simulation only. No setting can create
     // instructor authority. Default and independently injected controllers
     // must remain unchanged. A fresh desk is bound per Start/Resume.
@@ -19,7 +35,10 @@ public partial class FlightWindow
         var desk = new SupervisedSeatDesk();
         receivingStation = new ReceiverStation(desk, InstructorPulse) { Owner = this };
         foreach (var station in OwnedWindows.OfType<InstructorStation>()) station.UseReceivingDesk(true);
-        return new VoiceAutomaticSeatController(instructor, desk.Receivers);
+        IVoiceReadbackController source = instructor;
+        if (routeServices is { } services)
+            source = new VoiceReviewedRouteController(session!, services.Authority, services.Reviewer, instructor);
+        return new VoiceAutomaticSeatController(source, desk.Receivers);
     }
 
     private void StopSeatCoordination()

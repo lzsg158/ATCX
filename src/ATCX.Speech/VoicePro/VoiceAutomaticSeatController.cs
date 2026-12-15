@@ -18,6 +18,8 @@ public sealed class VoiceAutomaticSeatController : IVoiceReadbackController
         this.source = source;
     }
 
+    public bool RouteReviewPending => seats.RouteReviewPending;
+
     public SimulationInput? Poll(SimulationFrame frame) => seats.Poll(frame);
 
     public bool VerifyReference(FlightIdentity flight, NavigationEvidence navigation,
