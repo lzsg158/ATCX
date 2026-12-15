@@ -19,6 +19,10 @@ class PackagingTests(unittest.TestCase):
         with patch.object(p, 'build', fake_build):
             p.prepare(*self.args)
 
+    def test_version_specific_release_notes_are_selected(self):
+        self.assertEqual(p.notes_path('0.2.0').name, 'notes-0.2.0.md')
+        self.assertEqual(p.notes_path('1.2.3').name, 'notes-template.md')
+
     def test_deterministic_inventory(self):
         first = p.describe(*self.args)
         self.assertEqual(first, p.describe(*self.args))
