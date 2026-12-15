@@ -84,7 +84,7 @@ public sealed class AltitudeAuditStore
 
     /// <summary>Create a new immutable run slot. The returned writer atomically
     /// replaces only this run's file, leaving all earlier flight audits intact.</summary>
-    public Func<byte[], bool> CreateSessionWriter(FlightIdentity flight)
+    public AltitudeAuditSessionWriter CreateSessionWriter(FlightIdentity flight)
     {
         ArgumentNullException.ThrowIfNull(flight);
         var directory = FlightDirectory(flight);
@@ -92,10 +92,10 @@ public sealed class AltitudeAuditStore
         var name = DateTime.UtcNow.ToString("yyyyMMdd'T'HHmmssfffffff'Z'") + "-" +
             Guid.NewGuid().ToString("N") + ".audit.dpapi";
         var path = Path.Combine(directory, name);
-        return archive => TrySave(path, archive);
+        return new AltitudeAuditSessionWriter(this, path);
     }
 
-    private bool TrySave(string path, byte[] archive)
+    internal bool TrySave(string path, byte[] archive)
     {
         if (archive is null || archive.Length is 0 or > MaximumArchiveBytes) return false;
         string? temporary = null;
@@ -137,4 +137,21 @@ public sealed class AltitudeAuditStore
         var digest = Convert.ToHexString(SHA256.HashData(identity));
         return Path.Combine(root, digest);
     }
+}
+
+
+/// <summary>Atomic writer bound to one immutable training-run file.</summary>
+public sealed class AltitudeAuditSessionWriter
+{
+    private readonly AltitudeAuditStore store;
+
+    internal AltitudeAuditSessionWriter(AltitudeAuditStore store, string encryptedFilePath)
+    {
+        this.store = store;
+        EncryptedFilePath = encryptedFilePath;
+    }
+
+    public string EncryptedFilePath { get; }
+
+    public bool Save(byte[] archive) => store.TrySave(EncryptedFilePath, archive);
 }
