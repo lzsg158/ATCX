@@ -2,6 +2,7 @@ using ATCX.Speech.VoicePro;
 using System.Collections.ObjectModel;
 using System.IO;
 using ATCX.Speech;
+using ATCX.Speech.Asr;
 using ATCX.Speech.Settings;
 using ATCX.Speech.Audio;
 using ATCX.Audio.Windows;
@@ -33,7 +34,11 @@ public partial class MainWindow : Window
         new("大益", "zh_male_dayi_uranus_bigtts", "中文", "男声")
     ];
 
-    private readonly VoicePreviewService preview = new(new DoubaoTtsProvider(DoubaoTtsOptions.FromEnvironment()), new WindowsAudioOutput());
+    private readonly DoubaoCredentialStore credentialStore = new();
+    private DoubaoCredentialSettings doubaoCredentials = new();
+    private bool credentialStoreLoadError;
+    private LiveVoiceRecognitionService? activeAsrTest;
+    private Task<List<SpeechRecognitionResult>>? asrTestTask;
     private CancellationTokenSource? previewCancellation;
     private SimConnectNativeClient? simConnectClient;
     private CancellationTokenSource? simulatorLifetime;
@@ -69,7 +74,7 @@ public partial class MainWindow : Window
     private void OpenFlight(object sender, RoutedEventArgs e)
     {
         if (flightWindow is not null) { flightWindow.Activate(); return; }
-        flightWindow = new FlightWindow(rows) { Owner = this, Traffic = Traffic };
+        flightWindow = new FlightWindow(rows, doubaoCredentials) { Owner = this, Traffic = Traffic };
         flightWindow.Closed += (_, _) => flightWindow = null;
         // An explicit instructor station is the only source of simulation actions.
         // SimConnect, the pilot window, text, ASR and the AI cannot enable this mode.
@@ -373,6 +378,16 @@ public partial class MainWindow : Window
             try { await simulatorSupervisor; }
             catch (OperationCanceledException) { }
         }
+        if (activeAsrTest is not null)
+        {
+            try { await activeAsrTest.StopAsync(); }
+            catch (Exception) { }
+        }
+        if (asrTestTask is not null)
+        {
+            try { await asrTestTask.WaitAsync(TimeSpan.FromSeconds(8)); }
+            catch (Exception) { }
+        }
         await ReleaseSimulatorAsync();
         airportGroundMapWindow?.Close();
         airportGroundMapWindow = null;
@@ -398,6 +413,7 @@ public partial class MainWindow : Window
         try
         {
             Status.Text = "正在合成及播放试听（可能产生 API 费用）…";
+            var preview = new VoicePreviewService(new DoubaoTtsProvider(CreateTtsOptions()), new WindowsAudioOutput());
             await preview.PreviewAsync(id.Trim(), language, PreviewSpeed.Value, cancellation.Token);
             Status.Text = "试听完成。";
         }
@@ -411,9 +427,215 @@ public partial class MainWindow : Window
         trafficPicture = new TrafficPicture(out trafficRegistry);
         Traffic = new TrafficView(trafficPicture);
         InitializeComponent();
+        try { doubaoCredentials = credentialStore.Load(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Security.Cryptography.CryptographicException)
+        {
+            credentialStoreLoadError = true;
+            DoubaoCredentialStatus.Text = "本机密钥文件无法解密或读取。可重新输入密钥并保存，原文件不会被自动覆盖。";
+        }
+        TtsResourceId.Text = ResolveTtsResourceId();
+        RefreshDoubaoCredentialStatus();
         VoiceResults.ItemsSource = voiceResults;
         StartRunLog();
         StartMultiplayer();
+    }
+
+    private string ResolveTtsApiKey(string? entered = null) => FirstNonBlank(
+        entered, doubaoCredentials.TtsApiKey,
+        Environment.GetEnvironmentVariable(DoubaoTtsOptions.ApiKeyEnvironmentVariable));
+
+    private string ResolveAsrApiKey(string? entered = null) => FirstNonBlank(
+        entered, doubaoCredentials.AsrApiKey,
+        Environment.GetEnvironmentVariable(DoubaoAsrOptions.ApiKeyEnvironmentVariable));
+
+    private string ResolveTtsResourceId(string? entered = null) => FirstNonBlank(
+        entered, doubaoCredentials.TtsResourceId,
+        Environment.GetEnvironmentVariable(DoubaoTtsOptions.ResourceIdEnvironmentVariable), "seed-tts-2.0");
+
+    private static string FirstNonBlank(params string?[] values) =>
+        values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim() ?? string.Empty;
+
+    private DoubaoTtsOptions CreateTtsOptions()
+    {
+        var environment = DoubaoTtsOptions.FromEnvironment();
+        return new DoubaoTtsOptions
+        {
+            ApiKey = ResolveTtsApiKey(TtsApiKey.Password),
+            ResourceId = ResolveTtsResourceId(TtsResourceId.Text),
+            Model = environment.Model,
+            OutputFormat = environment.OutputFormat,
+            SampleRate = environment.SampleRate
+        };
+    }
+
+    private void RefreshDoubaoCredentialStatus()
+    {
+        if (credentialStoreLoadError)
+        {
+            DoubaoCredentialStatus.Text = "本机加密密钥读取失败；重新输入并保存可覆盖损坏文件。";
+            return;
+        }
+        TtsCredentialStatus.Text = !string.IsNullOrWhiteSpace(doubaoCredentials.TtsApiKey)
+            ? "已使用 Windows DPAPI 加密保存"
+            : !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(DoubaoTtsOptions.ApiKeyEnvironmentVariable))
+                ? "未保存到本机；检测到环境变量备用凭据"
+                : "未配置 TTS API Key";
+        AsrCredentialStatus.Text = !string.IsNullOrWhiteSpace(doubaoCredentials.AsrApiKey)
+            ? "已使用 Windows DPAPI 加密保存"
+            : !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(DoubaoAsrOptions.ApiKeyEnvironmentVariable))
+                ? "未保存到本机；检测到环境变量备用凭据"
+                : "未配置 ASR API Key";
+        DoubaoCredentialStatus.Text = "密钥不会回显；输入新密钥后保存。留空会保留已保存的密钥。";
+    }
+
+    private void SaveDoubaoCredentials(object sender, RoutedEventArgs e)
+    {
+        if (flightWindow is not null || activeAsrTest is not null || previewCancellation is not null)
+        {
+            Status.Text = "请先关闭训练窗口并停止语音测试，再修改豆包凭据。";
+            return;
+        }
+        try
+        {
+            var next = new DoubaoCredentialSettings(
+                FirstNonBlank(TtsApiKey.Password, doubaoCredentials.TtsApiKey),
+                FirstNonBlank(AsrApiKey.Password, doubaoCredentials.AsrApiKey),
+                ResolveTtsResourceId(TtsResourceId.Text));
+            credentialStore.Save(next);
+            doubaoCredentials = next;
+            credentialStoreLoadError = false;
+            TtsApiKey.Clear();
+            AsrApiKey.Clear();
+            TtsResourceId.Text = ResolveTtsResourceId();
+            RefreshDoubaoCredentialStatus();
+            Status.Text = "豆包凭据已使用 Windows DPAPI 加密保存；请分别测试 TTS 和 ASR。";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or System.Security.Cryptography.CryptographicException)
+        {
+            Status.Text = "豆包凭据保存失败；请检查本机权限和 Windows 用户配置。未记录密钥内容。";
+        }
+    }
+
+    private void ClearDoubaoCredentials(object sender, RoutedEventArgs e)
+    {
+        if (flightWindow is not null || activeAsrTest is not null || previewCancellation is not null)
+        {
+            Status.Text = "请先关闭训练窗口并停止语音测试，再清除豆包凭据。";
+            return;
+        }
+        try
+        {
+            credentialStore.Clear();
+            doubaoCredentials = new DoubaoCredentialSettings();
+            credentialStoreLoadError = false;
+            TtsApiKey.Clear();
+            AsrApiKey.Clear();
+            TtsResourceId.Text = ResolveTtsResourceId();
+            RefreshDoubaoCredentialStatus();
+            Status.Text = "已清除本机 DPAPI 密钥；如仍设置环境变量，程序会继续使用环境变量备用凭据。";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Status.Text = "无法清除本机密钥文件，请检查文件权限。";
+        }
+    }
+
+    private async void TestTtsConnection(object sender, RoutedEventArgs e)
+    {
+        if (flightWindow is not null || activeAsrTest is not null)
+        {
+            Status.Text = "请先关闭训练窗口并停止 ASR 测试，再测试 TTS。";
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(ResolveTtsApiKey(TtsApiKey.Password)))
+        {
+            Status.Text = "请先输入或保存 TTS API Key。";
+            return;
+        }
+        await RunPreviewAsync(true);
+    }
+
+    private async void TestAsrConnection(object sender, RoutedEventArgs e)
+    {
+        if (activeAsrTest is not null)
+        {
+            Status.Text = "ASR 测试正在运行；请先停止当前测试。";
+            return;
+        }
+        if (flightWindow is not null || previewCancellation is not null)
+        {
+            Status.Text = "请先关闭训练窗口并停止 TTS 试听，再测试 ASR 麦克风。";
+            return;
+        }
+        var apiKey = ResolveAsrApiKey(AsrApiKey.Password);
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            Status.Text = "请先输入或保存 ASR API Key。";
+            return;
+        }
+
+        var session = new ContinuousSpeechSession(new DoubaoRealtimeAsrProvider(new DoubaoAsrOptions { ApiKey = apiKey }));
+        var service = new LiveVoiceRecognitionService(new WindowsMicrophoneCapture(), session);
+        activeAsrTest = service;
+        TestAsrButton.IsEnabled = false;
+        StopAsrButton.IsEnabled = true;
+        try
+        {
+            var languageHint = TargetLanguage.SelectedIndex == 0 ? "zh-CN" : "en-US";
+            DoubaoCredentialStatus.Text = $"ASR 正在连接。请在 15 秒内说一句{(languageHint == "zh-CN" ? "普通话" : "航空英语")}；麦克风音频会发送到豆包，不会保存录音。";
+            var task = CollectAsrTestAsync(service, languageHint);
+            asrTestTask = task;
+            var completed = await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(15)));
+            if (!ReferenceEquals(completed, task))
+                await service.StopAsync();
+            var results = await task.WaitAsync(TimeSpan.FromSeconds(8));
+            var final = results.LastOrDefault(result => result.IsFinal);
+            if (final is null)
+                DoubaoCredentialStatus.Text = "ASR 会话已结束，但没有收到最终识别文本。请检查麦克风权限、输入设备、账户服务权限后重试。";
+            else
+            {
+                var transcript = string.Concat(final.Text.Where(ch => !char.IsControl(ch)).Take(160));
+                DoubaoCredentialStatus.Text = "ASR 连接与识别成功（仅本窗口显示，不写入日志）： " + transcript;
+            }
+        }
+        catch (Exception ex)
+        {
+            DoubaoCredentialStatus.Text = $"ASR 测试未通过（{ex.GetType().Name}）。请检查 API Key、服务权限、网络和麦克风；未记录凭据或音频。";
+        }
+        finally
+        {
+            activeAsrTest = null;
+            asrTestTask = null;
+            TestAsrButton.IsEnabled = true;
+            StopAsrButton.IsEnabled = false;
+            await session.DisposeAsync();
+        }
+    }
+
+    private static async Task<List<SpeechRecognitionResult>> CollectAsrTestAsync(
+        LiveVoiceRecognitionService service, string languageHint)
+    {
+        var results = new List<SpeechRecognitionResult>();
+        await foreach (var result in service.RecognizeMicrophoneAsync(
+            new AudioCaptureOptions(), new AsrRequestOptions(languageHint, Guid.NewGuid().ToString("N"))))
+        {
+            if (result.IsFinal) results.Add(result);
+        }
+        return results;
+    }
+
+    private async void StopAsrConnection(object sender, RoutedEventArgs e)
+    {
+        if (activeAsrTest is null) return;
+        try
+        {
+            await activeAsrTest.StopAsync();
+            DoubaoCredentialStatus.Text = "正在结束麦克风输入并等待 ASR 最终结果……";
+        }
+        catch (Exception ex)
+        {
+            DoubaoCredentialStatus.Text = $"停止 ASR 测试失败（{ex.GetType().Name}）。";
+        }
     }
 
     private void SetProfileBusy(bool value)

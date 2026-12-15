@@ -1,4 +1,8 @@
 using ATCX.Core.Plans;
+using ATCX.Speech.Doubao;
+using ATCX.Speech.VoicePro;
+using ATCX.Speech.Audio;
+using ATCX.Audio.Windows;
 using System.Windows.Controls.Primitives;
 using System.Text.RegularExpressions;
 using System.Windows;
@@ -20,6 +24,7 @@ public partial class FlightWindow : Window
         session?.ObserveTraffic(DateTimeOffset.UtcNow)?.Describe(Selected) ?? "";
     private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly IReadOnlyList<SeatRow> seats;
+    private readonly DoubaoCredentialSettings doubaoCredentials;
     private NavigationEvidence plan = new();
     private FlightContinuityEngine? session;
     // A single gate per host. Without a trusted provider, no runway evidence is published.
@@ -38,9 +43,25 @@ public partial class FlightWindow : Window
     private int planRevision;
     private AtcLanguage Selected => Locale.SelectedIndex == 0 ? AtcLanguage.ChineseMandarin : AtcLanguage.InternationalEnglish;
 
-    public FlightWindow(IReadOnlyList<SeatRow> rows)
+    private static string FirstNonBlank(params string?[] values) =>
+        values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim() ?? string.Empty;
+
+    public FlightWindow(IReadOnlyList<SeatRow> rows) : this(rows, new DoubaoCredentialSettings()) { }
+
+    public FlightWindow(IReadOnlyList<SeatRow> rows, DoubaoCredentialSettings credentials)
     {
         seats = rows;
+        doubaoCredentials = credentials ?? new DoubaoCredentialSettings();
+        var environment = DoubaoTtsOptions.FromEnvironment();
+        var ttsOptions = new DoubaoTtsOptions
+        {
+            ApiKey = FirstNonBlank(doubaoCredentials.TtsApiKey, environment.ApiKey),
+            ResourceId = FirstNonBlank(doubaoCredentials.TtsResourceId, environment.ResourceId),
+            Model = environment.Model,
+            OutputFormat = environment.OutputFormat,
+            SampleRate = environment.SampleRate
+        };
+        voice = new FlightVoice(new DoubaoTtsProvider(ttsOptions), new WindowsAudioOutput(new RadioEffectSettings()));
         InitializeComponent();
         Pilot.ItemsSource = FlightDialogue.Vocabulary(Selected);
         clock.Tick += (_, _) => Pulse();

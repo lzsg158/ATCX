@@ -20,7 +20,7 @@ namespace ATCX.Desktop;
 
 public partial class FlightWindow
 {
-    private readonly FlightVoice voice = new(new DoubaoTtsProvider(DoubaoTtsOptions.FromEnvironment()), new WindowsAudioOutput(new RadioEffectSettings()));
+    private readonly FlightVoice voice;
     private VoiceDiagnostics? voiceLog;
     private VoiceTransport? transport;
     private VoiceRadio? radio;
@@ -304,7 +304,10 @@ public partial class FlightWindow
         if (scheduler.IsBusy)
         { Feedback.Text = Cn ? "等待播报结束再发送，或现在键入。" : "Wait for playback to finish, or type now."; return; }
 
-        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(DoubaoAsrOptions.ApiKeyEnvironmentVariable)))
+        var asrApiKey = string.IsNullOrWhiteSpace(doubaoCredentials.AsrApiKey)
+            ? Environment.GetEnvironmentVariable(DoubaoAsrOptions.ApiKeyEnvironmentVariable)
+            : doubaoCredentials.AsrApiKey;
+        if (string.IsNullOrWhiteSpace(asrApiKey))
         {
             channel.Fallback(channel.Generation, VoiceStage.Recognition, VoiceFault.Authentication);
             scheduler.Suspend();
@@ -331,7 +334,7 @@ public partial class FlightWindow
         var completed = false;
         try
         {
-            completed = await channel.ListenAsync(generation, new WindowsMicrophoneCapture(), new DoubaoRealtimeAsrProvider(),
+            completed = await channel.ListenAsync(generation, new WindowsMicrophoneCapture(), new DoubaoRealtimeAsrProvider(new DoubaoAsrOptions { ApiKey = asrApiKey }),
                 new AsrRequestOptions(language == AtcLanguage.ChineseMandarin ? "zh-CN" : "en-US", sessionId, callsign),
                 result =>
                 {
