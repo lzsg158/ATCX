@@ -54,7 +54,9 @@ jobs:
       - name: Build and run WPF offline smoke (includes DPAPI credential tests)
         run: dotnet run --project tests/ATCX.Desktop.Smoke -c Release
 
+  # Packaging is deliberately manual-only; do not build candidate installers during feature development.
   windows-installer-candidate:
+    if: github.event_name == 'workflow_dispatch'
     needs: [release, windows-offline]
     runs-on: windows-latest
     timeout-minutes: 35
