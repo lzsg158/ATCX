@@ -82,6 +82,8 @@ jobs:
             choco install innosetup --yes --no-progress
             if ($LASTEXITCODE -ne 0) { throw 'Inno Setup install failed' }
           }
+      - name: Disposable Windows install, upgrade, repair, rollback and uninstall lifecycle
+        run: python -B installer/lifecycle.py
       - name: Build versioned unsigned release candidate
         shell: pwsh
         run: |
